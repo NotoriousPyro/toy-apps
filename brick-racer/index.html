@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>Brick Racer</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <div id="startScreen" class="screen">
+    <h1>Brick Racer</h1>
+    <p class="tagline">Drive the studded-brick car.</p>
+    <ul class="controls">
+      <li><b>Arrow keys</b> or <b>WASD</b> — drive</li>
+      <li><b>On a phone</b> — use the touch buttons</li>
+      <li><b>R</b> — restart the race</li>
+    </ul>
+    <button id="startButton" class="brick-button" type="button">Start</button>
+  </div>
+
+  <div id="finishScreen" class="screen" hidden>
+    <h1>Finished!</h1>
+    <div id="finishTimes" class="times"></div>
+    <button id="restartButton" class="brick-button" type="button">Restart</button>
+  </div>
+
+  <div id="touchControls" aria-hidden="true">
+    <div class="pad">
+      <button type="button" data-input="left" aria-label="Steer left">&#9664;</button>
+      <button type="button" data-input="right" aria-label="Steer right">&#9654;</button>
+    </div>
+    <div class="pad">
+      <button type="button" data-input="up" aria-label="Accelerate">&#9650;</button>
+      <button type="button" data-input="down" aria-label="Brake">&#9660;</button>
+    </div>
+  </div>
+
+  <!-- Load order: core.js, car.js, track.js, powerups.js. -->
+  <script src="js/core.js"></script>
+  <script src="js/car.js"></script>
+  <script src="js/track.js"></script>
+  <script src="js/powerups.js"></script>
+</body>
+</html>

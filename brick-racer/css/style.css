@@ -1,0 +1,136 @@
+/* Brick Racer — page, screens and touch controls. Blocky brick look. */
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #1d1d27;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: #f5f5f7;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Column layout: the canvas takes the space above the touch-control bar,
+   so on phones the buttons sit below the track and cover none of it. */
+body {
+  display: flex;
+  flex-direction: column;
+}
+
+#game {
+  display: block;
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  touch-action: none;
+}
+
+/* Full-screen overlays: start and finish */
+.screen {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  background: rgba(20, 20, 30, 0.88);
+  text-align: center;
+  padding: 24px;
+}
+
+.screen[hidden] {
+  display: none;
+}
+
+.screen h1 {
+  margin: 0;
+  font-size: 44px;
+  letter-spacing: 2px;
+  color: #ffd23f;
+  text-shadow: 0 4px 0 #b8860b;
+}
+
+.tagline {
+  margin: 0;
+  font-size: 18px;
+  color: #cfd2dc;
+}
+
+.controls {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 16px;
+  line-height: 1.9;
+  color: #e8e9ee;
+}
+
+.times {
+  font-size: 18px;
+  line-height: 1.8;
+  color: #e8e9ee;
+}
+
+/* Blocky brick buttons */
+.brick-button {
+  font: inherit;
+  font-weight: 700;
+  font-size: 22px;
+  padding: 14px 42px;
+  color: #fff;
+  background: #e03b3b;
+  border: none;
+  border-radius: 6px;
+  border-bottom: 6px solid #9c2626;
+  cursor: pointer;
+}
+
+.brick-button:active {
+  border-bottom-width: 2px;
+  transform: translateY(4px);
+}
+
+/* Touch controls: their own layout bar at the bottom (not an overlay),
+   shown only on touch screens. */
+#touchControls {
+  flex: 0 0 auto;
+  z-index: 5;
+  display: none;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 20px calc(10px + env(safe-area-inset-bottom, 0px));
+  background: #14141e;
+  border-top: 3px solid #2c2c3a;
+}
+
+#touchControls .pad {
+  display: flex;
+  gap: 14px;
+}
+
+#touchControls button {
+  width: 68px;
+  height: 68px;
+  font-size: 26px;
+  color: #fff;
+  background: rgba(224, 59, 59, 0.85);
+  border: none;
+  border-radius: 10px;
+  border-bottom: 5px solid rgba(120, 30, 30, 0.9);
+  touch-action: none;
+}
+
+#touchControls button:active {
+  background: rgba(255, 210, 63, 0.9);
+  color: #1d1d27;
+}
+
+@media (pointer: coarse) {
+  #touchControls {
+    display: flex;
+  }
+}

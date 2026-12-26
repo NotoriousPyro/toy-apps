@@ -1,0 +1,248 @@
+/* Meal Planner — phone-first, big colorful touch targets. */
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: 'Comic Sans MS', 'Chalkboard SE', 'Segoe UI', sans-serif;
+  background: #fff6ec;
+  color: #333;
+}
+
+.app-header {
+  background: linear-gradient(90deg, #ffb300, #ff7043);
+  color: #fff;
+  padding: 14px 16px;
+  text-align: center;
+}
+.app-header h1 { margin: 0; font-size: 26px; }
+
+.tabs {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: #fff6ec;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  max-width: 640px;
+  margin: 0 auto;
+}
+.tab {
+  flex: 1 1 auto;
+  min-height: 56px;
+  font-size: 15px;
+  line-height: 1.15;
+  font-family: inherit;
+  font-weight: bold;
+  border-radius: 14px;
+  border: 3px solid;
+  background: #fff;
+  padding: 6px 8px;
+  cursor: pointer;
+}
+.tab-likes { color: #d81b60; border-color: #d81b60; background: #f8bbd0; }
+.tab-schedule { color: #1e88e5; border-color: #1e88e5; background: #bbdefb; }
+.tab-plan { color: #43a047; border-color: #43a047; background: #c8e6c9; }
+.tab-shopping { color: #fb8c00; border-color: #fb8c00; background: #ffe0b2; }
+.tab.active { color: #fff; }
+.tab-likes.active { background: #d81b60; }
+.tab-schedule.active { background: #1e88e5; }
+.tab-plan.active { background: #43a047; }
+.tab-shopping.active { background: #fb8c00; }
+
+main#content {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 12px;
+}
+
+.panel h2 { font-size: 22px; margin: 8px 0 12px; }
+.panel h3 { font-size: 19px; margin: 16px 0 8px; color: #ef6c00; }
+
+.hint {
+  font-size: 18px;
+  color: #666;
+  background: #fff;
+  border-radius: 14px;
+  padding: 14px;
+  margin: 10px 0;
+}
+
+.big {
+  min-height: 56px;
+  font-size: 20px;
+  font-family: inherit;
+  font-weight: bold;
+  color: #fff;
+  border: none;
+  border-radius: 14px;
+  padding: 12px 18px;
+  cursor: pointer;
+}
+.big-pink { background: #d81b60; }
+.big-green { background: #43a047; }
+.big-blue { background: #1e88e5; }
+.big-grey { background: #757575; }
+
+.like-add { display: flex; gap: 8px; margin-bottom: 14px; }
+.like-add input {
+  flex: 1;
+  min-width: 0;
+  min-height: 56px;
+  font-size: 20px;
+  font-family: inherit;
+  padding: 10px 14px;
+  border: 3px solid #d81b60;
+  border-radius: 14px;
+  background: #fff;
+}
+
+.chips { display: flex; flex-wrap: wrap; gap: 10px; }
+.chip {
+  display: inline-flex;
+  align-items: center;
+  background: #fce4ec;
+  border: 2px solid #d81b60;
+  color: #ad1457;
+  border-radius: 999px;
+  padding: 6px 6px 6px 16px;
+  font-size: 20px;
+  font-weight: bold;
+}
+.chip-x {
+  width: 44px;
+  height: 44px;
+  margin-left: 8px;
+  border: none;
+  border-radius: 50%;
+  background: #d81b60;
+  color: #fff;
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.check-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: #fff;
+  border: 3px solid #e0e0e0;
+  border-radius: 14px;
+  padding: 12px 14px;
+  font-size: 20px;
+  font-weight: bold;
+  cursor: pointer;
+  min-height: 60px;
+}
+.check-row input[type='checkbox'] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  margin: 0;
+  border: 3px solid #90a4ae;
+  border-radius: 12px;
+  background: #fff;
+  cursor: pointer;
+  position: relative;
+}
+.check-row input[type='checkbox']:checked::after {
+  content: '';
+  position: absolute;
+  left: 13px;
+  top: 6px;
+  width: 11px;
+  height: 21px;
+  border: solid #fff;
+  border-width: 0 4px 4px 0;
+  transform: rotate(45deg);
+}
+.check-row input[data-check]:checked { background: #1e88e5; border-color: #1e88e5; }
+.check-row input[data-tick]:checked { background: #fb8c00; border-color: #fb8c00; }
+
+.day { margin-top: 18px; }
+.day-name { font-size: 22px; margin: 0 0 8px; color: #ef6c00; }
+
+.slot {
+  position: relative;
+  overflow: hidden;
+  background: #fff;
+  border-radius: 16px;
+  padding: 14px 14px 14px 26px;
+  margin: 10px 0;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+}
+.slot::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  background: #90caf9;
+}
+.slot-chosen { background: #f1f8e9; }
+.slot-chosen::before { background: #43a047; }
+.slot-skipped { background: #f5f5f5; }
+.slot-skipped::before { background: #757575; }
+.slot-type {
+  font-size: 15px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: #1e88e5;
+  font-weight: bold;
+}
+.slot-meal { font-size: 22px; font-weight: bold; margin: 6px 0 10px; }
+.slot-note {
+  font-size: 17px;
+  font-weight: bold;
+  color: #c62828;
+  margin: 0 0 10px;
+}
+.slot-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+.slot-buttons .big {
+  flex: 1;
+  min-width: 96px;
+  min-height: 52px;
+  font-size: 18px;
+  padding: 10px;
+}
+.slot-badge {
+  display: inline-block;
+  background: #43a047;
+  color: #fff;
+  font-weight: bold;
+  font-size: 18px;
+  border-radius: 999px;
+  padding: 8px 18px;
+}
+
+.shop-list { list-style: none; margin: 0; padding: 0; }
+.shop-item {
+  background: #fff;
+  border-radius: 14px;
+  margin: 8px 0;
+  border: 3px solid #ffe0b2;
+}
+.shop-item .check-row { border: none; background: transparent; }
+.shop-item.ticked .check-label { text-decoration: line-through; color: #666; }
+
+@media (min-width: 600px) {
+  .tab { font-size: 19px; }
+}
+
+/* Two check columns cannot fit "Wednesday" on a phone
+   (the grid overflowed the screen at 390px); one full-width column
+   keeps every row inside the screen and the touch targets big. */
+@media (max-width: 479px) {
+  .check-grid { grid-template-columns: 1fr; }
+}
