@@ -1,0 +1,275 @@
+/* Chore Chart — phone-first, big colorful touch targets.
+ * Tab bar: sticky, content-sized tabs that wrap rows, so no label can
+ * ever spill outside its button at any width or font. */
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: 'Comic Sans MS', 'Chalkboard SE', 'Segoe UI', sans-serif;
+  background: #f3f7fb;
+  color: #333;
+}
+
+.app-header {
+  background: linear-gradient(90deg, #26c6da, #7e57c2);
+  color: #fff;
+  padding: 14px 16px;
+  text-align: center;
+}
+.app-header h1 { margin: 0; font-size: 26px; }
+
+.tabs {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: #f3f7fb;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  max-width: 640px;
+  margin: 0 auto;
+}
+.tab {
+  flex: 1 1 auto;
+  min-height: 56px;
+  font-size: 17px;
+  line-height: 1.15;
+  font-family: inherit;
+  font-weight: bold;
+  border-radius: 14px;
+  border: 3px solid;
+  background: #fff;
+  padding: 6px 10px;
+  cursor: pointer;
+  overflow-wrap: break-word;
+}
+.tab-setup { color: #8e24aa; border-color: #8e24aa; background: #f3e5f5; }
+.tab-week { color: #00897b; border-color: #00897b; background: #e0f2f1; }
+.tab-earnings { color: #ef6c00; border-color: #ef6c00; background: #fff3e0; }
+.tab-parent { color: #3949ab; border-color: #3949ab; background: #e8eaf6; }
+.tab.active { color: #fff; }
+.tab-setup.active { background: #8e24aa; }
+.tab-week.active { background: #00897b; }
+.tab-earnings.active { background: #ef6c00; }
+.tab-parent.active { background: #3949ab; }
+
+main#content {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 12px 12px 28px;
+}
+
+.panel h2 { font-size: 22px; margin: 14px 0 10px; }
+.panel h3 { font-size: 19px; margin: 18px 0 8px; color: #5e35b1; }
+
+.hint {
+  font-size: 18px;
+  color: #666;
+  background: #fff;
+  border-radius: 14px;
+  padding: 14px;
+  margin: 10px 0;
+}
+
+.big {
+  min-height: 56px;
+  font-size: 20px;
+  font-family: inherit;
+  font-weight: bold;
+  color: #fff;
+  border: none;
+  border-radius: 14px;
+  padding: 12px 18px;
+  cursor: pointer;
+}
+.big-purple { background: #8e24aa; }
+.big-teal { background: #00897b; }
+.big-blue { background: #1e88e5; }
+.big-green { background: #43a047; }
+.big-grey { background: #757575; }
+.big-orange { background: #ef6c00; }
+
+.rows { display: flex; flex-direction: column; gap: 8px; }
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: #fff;
+  border: 3px solid #e0e0e0;
+  border-radius: 14px;
+  padding: 10px 14px;
+  min-height: 60px;
+  font-size: 20px;
+  font-weight: bold;
+}
+.row-name { flex: 1; min-width: 0; overflow-wrap: break-word; }
+.row-meta { font-size: 17px; color: #666; font-weight: bold; }
+.row-money { font-size: 20px; color: #ef6c00; }
+.row-x {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border: none;
+  border-radius: 50%;
+  background: #c62828;
+  color: #fff;
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+}
+/* Armed remove button (first tap) asks for a second tap. It replaces the
+   row's badge/meta/x, so the name column never shrinks. */
+.row-confirm {
+  flex: none;
+  height: 44px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 3px solid #c62828;
+  background: #fff;
+  color: #c62828;
+  font-size: 16px;
+  font-weight: bold;
+  cursor: pointer;
+}
+/* Loss warning inside an armed remove row. Full row width, so it wraps to
+   its own line and never squeezes the name column. */
+.row-loss {
+  flex: 1 0 100%;
+  font-size: 15px;
+  color: #c62828;
+  font-weight: bold;
+}
+
+.badge {
+  display: inline-block;
+  font-size: 15px;
+  font-weight: bold;
+  border-radius: 999px;
+  padding: 5px 12px;
+  color: #fff;
+}
+.role-kid { background: #00897b; }
+.role-parent { background: #3949ab; }
+.badge-paid { background: #43a047; }
+.st-badge-open { background: #757575; }
+.st-badge-ticked { background: #ef6c00; }
+.st-badge-approved { background: #43a047; }
+
+.form {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 10px 0 4px;
+}
+.form input {
+  flex: 1;
+  min-width: 120px;
+  min-height: 56px;
+  font-size: 20px;
+  font-family: inherit;
+  padding: 10px 14px;
+  border: 3px solid #90a4ae;
+  border-radius: 14px;
+  background: #fff;
+}
+.form input[type='number'] { max-width: 110px; }
+.form-grid { align-items: flex-end; }
+.mini-field { display: flex; flex-direction: column; gap: 4px; }
+.mini-label { font-size: 15px; font-weight: bold; color: #666; }
+#currency { max-width: 90px; flex: none; }
+
+.role-picker { display: flex; gap: 8px; }
+.role-btn {
+  min-height: 56px;
+  min-width: 92px;
+  font-size: 19px;
+  font-family: inherit;
+  font-weight: bold;
+  border-radius: 14px;
+  border: 3px solid #90a4ae;
+  background: #fff;
+  color: #555;
+  cursor: pointer;
+}
+.role-btn.active { border-color: #8e24aa; background: #f3e5f5; color: #8e24aa; }
+
+.week-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.week-head h2 { margin: 14px 0 10px; }
+
+.day {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 20px;
+}
+.day-name { font-size: 21px; margin: 0; color: #00897b; }
+.day-empty { font-size: 16px; color: #999; margin: 0; }
+
+.inst {
+  position: relative;
+  overflow: hidden;
+  background: #fff;
+  border-radius: 16px;
+  padding: 12px 14px 12px 26px;
+  margin: 0;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+}
+.inst::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  background: #b0bec5;
+}
+.inst.st-open::before { background: #90a4ae; }
+.inst.st-ticked { background: #fff8f0; }
+.inst.st-ticked::before { background: #ef6c00; }
+.inst.st-approved { background: #f1f8e9; }
+.inst.st-approved::before { background: #43a047; }
+.inst-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+.inst-chore { font-size: 21px; font-weight: bold; overflow-wrap: break-word; }
+.inst-worth { font-size: 18px; font-weight: bold; color: #ef6c00; }
+.inst-mid {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 6px 0 10px;
+}
+.inst-member { font-size: 18px; font-weight: bold; color: #555; }
+.inst-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+.inst-buttons .big {
+  flex: 1;
+  min-width: 96px;
+  min-height: 52px;
+  font-size: 18px;
+  padding: 10px;
+}
+
+.swap-panel {
+  background: #e8eaf6;
+  border: 3px solid #3949ab;
+  border-radius: 16px;
+  padding: 14px;
+  margin: 0;
+}
+.swap-title { font-size: 19px; font-weight: bold; margin: 0 0 6px; }
+.swap-note { font-size: 16px; color: #555; margin: 0 0 10px; }
+.swap-panel .big { display: block; width: 100%; margin: 8px 0; }

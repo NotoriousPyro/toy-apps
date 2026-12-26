@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Toy Apps</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: #fff8ee; color: #333;
+      font-family: 'Comic Sans MS', 'Chalkboard SE', 'Segoe UI', sans-serif;
+    }
+    header {
+      background: linear-gradient(90deg, #ff9a3d, #ff6f91);
+      color: #fff; text-align: center; padding: 22px 12px;
+    }
+    header h1 { margin: 0; font-size: 30px; }
+    header p { margin: 6px 0 0; font-size: 15px; }
+    main {
+      max-width: 880px; margin: 0 auto; padding: 18px 14px 40px;
+      display: grid; gap: 18px;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    }
+    .card {
+      display: block; background: #fff; border: 3px solid #ffe0b8;
+      border-radius: 18px; overflow: hidden; text-decoration: none;
+      color: inherit; box-shadow: 0 3px 0 #f0d9bd;
+    }
+    .card:hover { border-color: #ffb35c; }
+    .card img { display: block; width: 100%; height: auto; background: #eee; }
+    .card .body { padding: 12px 14px 16px; }
+    .card h2 { margin: 0 0 6px; font-size: 22px; color: #e2603f; }
+    .card p { margin: 0; font-size: 15px; line-height: 1.45; }
+    .card .go { display: inline-block; margin-top: 10px; font-weight: bold; color: #fff;
+      background: #37a86e; padding: 8px 16px; border-radius: 999px; font-size: 15px; }
+    footer { text-align: center; color: #999; font-size: 13px; padding: 0 12px 26px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Toy Apps</h1>
+    <p>Small browser apps — no install, no login.</p>
+  </header>
+  <main id="apps"></main>
+  <footer>Everything runs in your browser and saves on your device.</footer>
+
+  <script>
+    /* To add another app: copy its folder next to the others, put a
+       picture in img/, and add one entry to this list. That is all. */
+    var APPS = [
+      {
+        folder: 'brick-racer',
+        name: 'Brick Racer',
+        img: 'img/brick-racer.png',
+        line: 'A top-down racing game built from studded toy bricks: drive 3 laps, grab powerups, beat your best lap. Arrow keys or touch buttons.'
+      },
+      {
+        folder: 'meal-planner',
+        name: 'Meal Planner',
+        img: 'img/meal-planner.png',
+        line: 'Plan the week\u2019s dinners around what the family likes, approve the meals, and get one combined shopping list.'
+      },
+      {
+        folder: 'chore-chart',
+        name: 'Chore Chart',
+        img: 'img/chore-chart.png',
+        line: 'Share the week\u2019s chores fairly between the kids, tick them off, and let a parent approve them so pocket money counts.'
+      }
+    ];
+
+    (function () {
+      var main = document.getElementById('apps');
+      APPS.forEach(function (app) {
+        var a = document.createElement('a');
+        a.className = 'card';
+        a.href = app.folder + '/';
+        var img = document.createElement('img');
+        img.src = app.img;
+        img.alt = app.name;
+        var body = document.createElement('div');
+        body.className = 'body';
+        var h = document.createElement('h2');
+        h.textContent = app.name;
+        var p = document.createElement('p');
+        p.textContent = app.line;
+        var go = document.createElement('span');
+        go.className = 'go';
+        go.textContent = 'Open ' + app.name;
+        body.appendChild(h);
+        body.appendChild(p);
+        body.appendChild(go);
+        a.appendChild(img);
+        a.appendChild(body);
+        main.appendChild(a);
+      });
+    })();
+  </script>
+</body>
+</html>
