@@ -29,6 +29,7 @@ window.BG = window.BG || {};
     _hudKey: null,
     _hudShown: false,
     _lastPower: 0,
+    _camHole: null,
 
     start: function () {
       if (this._started) return;
@@ -126,7 +127,7 @@ window.BG = window.BG || {};
           } else if ((state === 'aim' || state === 'custom') && !hinted) {
             hinted = true;
             if (BG.ui && BG.ui.toast) {
-              BG.ui.toast('Drag back from the ball, then release to shoot');
+              BG.ui.toast('Press anywhere, drag back, release to shoot');
             }
           }
         });
@@ -141,16 +142,52 @@ window.BG = window.BG || {};
       this.showMenu();
     },
 
-    /* camera follows the ball; slight zoom-out with the drag power.
+    /* Camera: while aiming, frame BOTH the ball and the cup (engine.frame)
+     * so the player sees where the hole is before every shot; while the
+     * ball rolls, follow the ball with a slight zoom-out on drag power.
      * While the builder is open, center the 16x16 grid instead (the ball
      * is hidden then, and the grid spans world 0..16). */
     _followCamera: function () {
       if (!BG.engine || !BG.engine.follow) return;
       if (BG.builder && BG.builder.isOpen) {
         BG.engine.follow({ x: 8, y: 0, z: 8 }, 1);
+        this._camHole = null;
         return;
       }
       if (!BG.ball || !BG.ball.position) return;
+      var state = BG.game ? BG.game.state : null;
+      var rt = (state === 'aim' && BG.game.currentHole) ? BG.game.currentHole() : null;
+      if (rt && rt.hole && typeof BG.engine.frame === 'function') {
+        var bp = BG.ball.position();
+        var power = (BG.input && typeof BG.input.power === 'function') ? BG.input.power() : 0;
+        /* snap when a different hole runtime takes over (new hole, new
+         * game, custom hole): the cup must be visible at once at tee-off */
+        var snap = rt !== this._camHole;
+        this._camHole = rt;
+        /* keep the cup clear of the HUD bar: the bar can grow taller on
+         * narrow screens (long hole names wrap), so measure it */
+        var topMargin;
+        var hud = document.getElementById('bg-hud');
+        if (hud) {
+          var hr = hud.getBoundingClientRect();
+          if (hr.height > 0) {
+            var hudBottomNdc = 1 - 2 * (hr.bottom / window.innerHeight);
+            topMargin = Math.min(0.72, hudBottomNdc - 0.06);
+          }
+        }
+        BG.engine.frame(
+          { x: bp.x, y: bp.y, z: bp.z },
+          { x: rt.hole.x, y: 0, z: rt.hole.z },
+          {
+            snap: snap,
+            power: power,
+            topMargin: topMargin,
+            ballRadius: (BG.ball.state && BG.ball.state.radius) || 0.35
+          }
+        );
+        return;
+      }
+      this._camHole = null;
       var power = 0;
       if (BG.input && typeof BG.input.power === 'function') power = BG.input.power();
       else if (BG.game && BG.game.state === 'rolling') power = this._lastPower;

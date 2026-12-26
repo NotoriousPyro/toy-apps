@@ -23,8 +23,10 @@ audio may play).
 - **1-4 players, hot-seat** on one screen: players take turns, each playing
   until their ball drops. Enter names on the setup screen (only the first is
   required).
-- **Drag back from the ball and release to shoot** — mouse or finger. The
-  further you pull, the harder the hit; a power meter shows the strength.
+- **Press anywhere, drag back, and release to shoot** — mouse or finger.
+  The further you pull, the harder the hit; a power meter shows the
+  strength. (Pressing higher up the screen leaves more room to pull back
+  for a full-power shot.)
 - **Scoring**: fewest strokes wins. Par is shown per hole, the scorecard
   appears after every hole, and the winner (or a tie) is announced at the end
   with a little confetti party. To-par is shown next to each total.
