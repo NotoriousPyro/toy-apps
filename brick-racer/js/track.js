@@ -381,7 +381,7 @@
     totalLen: 0,
     pointAt: null,
 
-    // HUD contract (read by core.js, only if present):
+    // HUD fields read by core.js, only if present:
     lap: 1, // current lap, 1-based
     totalLaps: TOTAL_LAPS,
     lapTimes: [], // seconds per completed lap

@@ -42,7 +42,7 @@
  * unless 'parent' is passed. Ids are url-friendly slugs of the name,
  * made unique with -2, -3, ... when the name repeats.
  *
- * Internal hooks for js/plan.js (documented so the page part knows they
+ * Internal hooks for js/plan.js (documented so plan.js knows they
  * are not public API):
  *   CC.store._peek()         -> a copy of the state WITHOUT the rollover
  *                               check (plan.js generate() must not

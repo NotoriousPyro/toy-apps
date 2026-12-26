@@ -311,7 +311,7 @@
       if (BR.track && BR.track.raceState === 'finished') showFinish();
     }
 
-    // contract: call each part only if present
+    // call each module only if present
     if (BR.car && BR.car.update) BR.car.update(dt, BR.input);
     if (BR.track && BR.track.update) BR.track.update(dt);
     if (BR.powerups && BR.powerups.update) BR.powerups.update(dt);
