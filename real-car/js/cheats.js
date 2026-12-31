@@ -1,0 +1,69 @@
+/* Session-only switches. The host publishes settings and grants in LAN. */
+window.RC = window.RC || {};
+RC.cheats = (function () {
+  'use strict';
+
+  var invincible = false, infiniteAmmo = false;
+  var lan = RC.lan;
+
+  function editable() {
+    return !lan || lan.role !== 'guest';
+  }
+
+  function publish(grant, peer) {
+    if (lan && lan.role === 'host') lan.send('cheats', [invincible, infiniteAmmo, grant], peer);
+  }
+
+  function set(name, value) {
+    if (!editable()) return;
+    if (name === 'invincible') invincible = !!value;
+    else if (name === 'infiniteAmmo') infiniteAmmo = !!value;
+    else return;
+    publish(false);
+  }
+
+  function grant() {
+    if (!editable()) return;
+    RC.weapons.grantAll();
+    publish(true);
+  }
+
+  if (lan) {
+    lan.define('cheats', { valid: function (data) {
+      return Array.isArray(data) && data.length === 3 &&
+        data.every(function (value) { return typeof value === 'boolean'; }) ? data : null;
+    } });
+    lan.on('cheats', function (data, from) {
+      if (lan.role !== 'guest' || from !== 1) return;
+      invincible = data[0];
+      infiniteAmmo = data[1];
+      if (data[2]) RC.weapons.grantAll();
+    });
+    lan.on('join', function (peer) { publish(false, peer); });
+    lan.on('end', function () { invincible = infiniteAmmo = false; });
+  }
+
+  /* Find firm ground outside the wreck and nearby static obstacles. */
+  function escape(position, heading, reach) {
+    for (var step = 0; step < 6; step++) {
+      for (var i = 0; i < 8; i++) {
+        var angle = heading + Math.PI * i / 4;
+        var x = position.x + Math.cos(angle) * (reach + step * 2);
+        var z = position.z - Math.sin(angle) * (reach + step * 2);
+        var blocked = RC.car.solidsNear(x, z, 2).some(function (solid) {
+          var dx = x - solid.x, dz = z - solid.z;
+          return Math.abs(dx * solid.cos - dz * solid.sin) < solid.hx + 0.6 &&
+            Math.abs(dx * solid.sin + dz * solid.cos) < solid.hz + 0.6;
+        });
+        if (!blocked) return new THREE.Vector3(x, 0, z);
+      }
+    }
+    return RC.world.startPose().pos.clone();
+  }
+
+  return {
+    editable: editable, set: set, grant: grant, escape: escape,
+    get invincible() { return invincible; },
+    get infiniteAmmo() { return infiniteAmmo; }
+  };
+})();

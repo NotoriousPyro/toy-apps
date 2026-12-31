@@ -1,5 +1,5 @@
 // The gallery's version. The number changes with a new milestone only.
-var APP_VERSION = '0.1';
+var APP_VERSION = '0.2';
 // Git fills this in when the files are packed (see .gitattributes).
 var APP_BUILD = '$Format:%h$';
 
