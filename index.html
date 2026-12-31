@@ -19,21 +19,25 @@
     main {
       max-width: 880px; margin: 0 auto; padding: 18px 14px 40px;
       display: grid; gap: 18px;
-      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      grid-template-columns: minmax(0, 1fr);
     }
+    @media (min-width: 620px) { main { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     .card {
       display: block; background: #fff; border: 3px solid #ffe0b8;
       border-radius: 18px; overflow: hidden; text-decoration: none;
       color: inherit; box-shadow: 0 3px 0 #f0d9bd;
     }
     .card:hover { border-color: #ffb35c; }
-    .card img { display: block; width: 100%; height: auto; background: #eee; }
+    .card img { display: block; width: 100%; height: auto;
+      aspect-ratio: 16 / 9; object-fit: cover; background: #eee; }
     .card .body { padding: 12px 14px 16px; }
     .card h2 { margin: 0 0 6px; font-size: 22px; color: #e2603f; }
     .card p { margin: 0; font-size: 15px; line-height: 1.45; }
     .card .go { display: inline-block; margin-top: 10px; font-weight: bold; color: #fff;
       background: #37a86e; padding: 8px 16px; border-radius: 999px; font-size: 15px; }
-    footer { text-align: center; color: #999; font-size: 13px; padding: 0 12px 26px; }
+    .more { text-align: center; margin: -22px 0 30px; padding: 0 14px; font-size: 15px; }
+    .more a { color: #1f7a4a; font-weight: bold; }
+    footer { text-align: center; color: #6b6b6b; font-size: 13px; padding: 0 12px 26px; }
   </style>
 </head>
 <body>
@@ -42,8 +46,10 @@
     <p>Small browser apps — no install, no login.</p>
   </header>
   <main id="apps"></main>
-  <footer>Everything runs in your browser and saves on your device.</footer>
+  <p class="more"><a href="real-car/play-together/">Real Car with friends: get the host program for Windows, Mac or Linux</a></p>
+  <footer>Everything runs in your browser and saves on your device.<br>Toy Apps <span id="version"></span></footer>
 
+  <script src="version.js"></script>
   <script>
     /* To add another app: copy its folder next to the others, put a
        picture in img/, and add one entry to this list. That is all. */
@@ -58,7 +64,7 @@
         folder: 'meal-planner',
         name: 'Meal Planner',
         img: 'img/meal-planner.png',
-        line: 'Plan the week\u2019s dinners around what the family likes, approve the meals, and get one combined shopping list.'
+        line: 'Plan the week\u2019s meals around what the family likes, approve them, and get one combined shopping list.'
       },
       {
         folder: 'chore-chart',
@@ -71,8 +77,17 @@
         name: 'Block Golf',
         img: 'img/block-golf.png',
         line: 'Mini golf where every hole is built of toy blocks: drag back from the ball, sink it in as few strokes as possible, or build your own hole in the block builder.'
+      },
+      {
+        folder: 'real-car',
+        name: 'Real Car',
+        img: 'img/real-car.jpg',
+        line: 'Drive a car through a living city, get out and walk, on your own or with up to four players on your home network.'
       }
     ];
+
+    document.getElementById('version').textContent =
+      versionLabel(APP_VERSION, APP_BUILD, location.hostname);
 
     (function () {
       var main = document.getElementById('apps');

@@ -1,0 +1,782 @@
+/* Real Car — app: the state machine (menu/intro/play/dead/busted/passed) and the
+   glue between all parts. All of its DOM is created here, from JS.
+   Menu camera: 45-degree lens on a 16 m orbit, aim raised so frame-edge
+   verticals read upright (see the menu branch in update). */
+window.RC = window.RC || {};
+RC.app = (function () {
+  'use strict';
+
+  var state = 'menu';
+  var save = null;
+  var menuEl = null;
+  var continueBtn = null;
+  var passedEl = null;
+  var passedTitleEl = null;
+  var passedSubEl = null;
+  var passedBtnEl = null;
+  var passedGoesToMenu = true;   /* racing round screen; mission passes dismiss to free roam */
+  var menuAngle = 0;
+  var MENU_FOV = 45;       /* menu orbit lens; play keeps the camera's own fov */
+  var menuFovSaved = 0;    /* play fov captured before the menu narrows it */
+  var introActive = false;   /* intro.js is running; survives the pause detour */
+  var playViewWarmed = false; /* one warm-up render done while the menu is up */
+  var arrestWarmed = false;   /* and the arrest's, a frame later */
+  var playViewWarmedIntro = false; /* and one on the first intro frame */
+  var holdScene = true;       /* nothing is drawn until the menu has built the shaders */
+  var waiting = null;         /* what New game or Continue will do once they are built */
+  var warmCam = null;
+  var shaderQueue = null;    /* meshes whose shaders the menu still has to build */
+  var shaderList = null, lampCount = 0, lampCounts = [];   /* once per number of emergency lamps */
+  var shaderSeen = {};       /* materials and ways of drawing them already queued */
+  var lateQueue = [], lateWait = 0;   /* added to the town since */
+  var chaseParts = null;     /* a police car and smoke, never drawn, see below */
+  var chaseBuilt = false;
+
+  function el(tag, className, text) {
+    var e = document.createElement(tag);
+    if (className) e.className = className;
+    if (text) e.textContent = text;
+    return e;
+  }
+
+  /* The intro hides the whole live world, so the road scene's shader
+     programs and textures would otherwise compile and upload on the
+     skip frame (~0.2-0.3 s once). Render one frame from the play view
+     while the menu is up - the same camera calls startRound makes, so
+     this is the view skip lands on - and restore the camera; the menu
+     branch re-poses it every frame, so nothing on screen changes. Runs
+     once, once the car's paint texture (the shared packed colormap)
+     has decoded: before that its upload would not happen yet. */
+  function carPaintDecoded() {
+    if (!RC.car || !RC.car.mesh || !RC.car.mesh.traverse) return true;
+    var found = false, ready = true;
+    RC.car.mesh.traverse(function (o) {
+      if (found || !o.isMesh || o.name !== 'body-paint' || !o.material) return;
+      found = true;
+      var img = o.material.map && o.material.map.image;
+      ready = !!img && img.complete !== false;
+    });
+    /* primitive fallback car: no body-paint mesh, nothing async to wait for */
+    return found ? ready : true;
+  }
+
+  /* One warm-up render from the play view; draw(cam) does the drawing. */
+  function warmUpPlayView(draw) {
+    var cam = RC.camera && RC.camera.camera;
+    if (!cam || !RC.core.renderer || !RC.core.scene || !RC.car || !RC.car.state) return;
+    var savedPos = cam.position.clone();
+    var savedQuat = cam.quaternion.clone();
+    var savedFov = cam.fov;
+    RC.camera.snap(RC.car.state);
+    /* Re-run the distance culling from this pose: props the menu camera
+       culled but the play view sees would otherwise first render (and
+       compile) on the skip frame. The next world tick re-culls from the
+       live camera within 200 ms. */
+    if (RC.world && typeof RC.world.cullDistantProps === 'function') {
+      RC.world.cullDistantProps();
+    }
+    draw(cam);
+    cam.position.copy(savedPos);
+    cam.quaternion.copy(savedQuat);
+    if (cam.fov !== savedFov) {
+      cam.fov = savedFov;
+      cam.updateProjectionMatrix();
+    }
+    cam.updateMatrixWorld(true);
+  }
+
+  /* The play view, then what only an arrest shows. */
+  function warmPlayViews() {
+    if (!playViewWarmed && carPaintDecoded()) {
+      playViewWarmed = true;
+      warmUpPlayView(function (view) { RC.core.renderer.render(RC.core.scene, view); });
+    }
+    if (playViewWarmed && !arrestWarmed) {
+      arrestWarmed = true;
+      warmUpPlayView(function (view) {
+        RC.arrest.warmUp(view);
+        RC.models.patientStretcher.warmUp(view);
+        RC.armyResponse.warmUp(view);
+      });
+      RC.models.interiors.warmPlayer(RC.core.renderer);
+      warmUpPlayView(RC.core.warmShadows);
+    }
+  }
+
+  /* Prebuild police lights, smoke and car fire before the first chase.
+     Keep these off-scene materials alive: three.js drops a shader
+     together with the last material that uses it. */
+  function makeChaseParts() {
+    if (chaseParts) return;
+    chaseParts = RC.models.vehicles.cruiser();
+    if (RC.world.grassSample) chaseParts.add(RC.world.grassSample());
+    var walker = RC.pedestrians && RC.pedestrians.sample && RC.pedestrians.sample();
+    if (walker) chaseParts.add(walker);
+    [RC.policeGlowRed, RC.policeGlowBlue].forEach(function (asset) {
+      if (!asset) return;
+      chaseParts.add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({
+        map: asset.texture(), transparent: true, blending: THREE.AdditiveBlending,
+        depthWrite: false, fog: false, toneMapped: false
+      })));
+    });
+    /* Match car-firefx.js quadMat. Flames and explosion embers share
+       this program, even after the burning car's materials are disposed. */
+    chaseParts.add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({
+      map: RC.policeGlowRed ? RC.policeGlowRed.texture() : new THREE.Texture(),
+      transparent: true, depthWrite: false, side: THREE.DoubleSide
+    })));
+    chaseParts.add(new THREE.Sprite(new THREE.SpriteMaterial({
+      map: RC.policeGlowRed ? RC.policeGlowRed.texture() : null,
+      transparent: true, depthWrite: false
+    })));
+  }
+
+  /* For a round started before the menu got to them. */
+  function buildChaseShaders() {
+    if (chaseBuilt) return;
+    chaseBuilt = true;
+    makeChaseParts();
+    var part = Object.create(RC.core.scene);
+    part.traverse = function (visit) { chaseParts.traverse(visit); };
+    var compile = function () { RC.core.renderer.compile(part, RC.camera.camera); };
+    compile();
+    RC.emergencyLighting.eachCount(compile);
+  }
+
+  /* one mesh for each material and way of drawing it */
+  function queueUnseen(root, queue) {
+    root.traverse(function (o) {
+      [].concat(o.material || []).forEach(function (m) {
+        var key = [m.uuid, o.receiveShadow, !!o.isInstancedMesh, !!o.instanceColor,
+          !!o.isSkinnedMesh].join();
+        if (shaderSeen[key]) return;
+        shaderSeen[key] = true;
+        queue.push(o);
+      });
+    });
+  }
+
+  /* Grass, the near faces of houses and new people join the town after the
+     menu. Drawn first, they get a shader for the lamps lit at that moment
+     only, and when a lamp then goes out or comes on they are all built in
+     one frame. So look for newcomers every second and a half, and build
+     theirs for each number of lamps: what 3 ms allow each frame, and after
+     a mesh that needed a new shader no more until the next. */
+  function warmNewcomers() {
+    var renderer = RC.core.renderer, scene = RC.core.scene, cam = RC.camera.camera;
+    if (!lateQueue.length) {
+      if (++lateWait >= 90) {
+        lateWait = 0;
+        queueUnseen(scene, lateQueue);
+      }
+      return;
+    }
+    var next, built = renderer.info.programs.length;
+    var until = performance.now() + 3;
+    var part = Object.create(scene);
+    part.traverse = function (visit) { visit(next); };
+    var compile = function () { renderer.compile(part, cam); };
+    do {
+      next = lateQueue.pop();
+      compile();
+      RC.emergencyLighting.eachCount(compile);
+    } while (lateQueue.length && renderer.info.programs.length === built &&
+             performance.now() < until);
+  }
+
+  /* Each shader program takes about 0.05 s to build, and a town has some
+     hundred. Built by the first frame that draws them, the page would hang
+     for seconds and ignore its buttons. So the menu builds them one a
+     frame, all that the game has, and only then draws the town. */
+  function buildNextShader() {
+    var renderer = RC.core.renderer, scene = RC.core.scene, cam = RC.camera.camera;
+    if (shaderQueue && !shaderQueue.length && lampCounts.length) {
+      /* all built for one number of emergency lamps: now for the next */
+      lampCount = lampCounts.shift();
+      shaderQueue = shaderList.slice();
+    }
+    if (!shaderQueue) {
+      /* one mesh for each material and way of drawing it */
+      shaderQueue = [];
+      makeChaseParts();
+      queueUnseen(scene, shaderQueue);
+      queueUnseen(chaseParts, shaderQueue);
+      shaderList = shaderQueue.slice();
+      for (var n = 0; n <= RC.emergencyLighting.count; n++) lampCounts.push(n);
+      lampCount = lampCounts.shift();
+    }
+    if (!shaderQueue.length) return;
+    /* compile() takes lights and fog from the scene it is given, but builds
+       every mesh in it at once: hand it the scene with a shorter list. */
+    var built = renderer.info.programs.length;
+    var until = performance.now() + 4;
+    var part = Object.create(scene);
+    part.traverse = function (visit) {
+      while (shaderQueue.length && renderer.info.programs.length === built &&
+             performance.now() < until) visit(shaderQueue.pop());
+    };
+    RC.emergencyLighting.withCount(lampCount, function () { renderer.compile(part, cam); });
+  }
+
+  /* Second warm-up pass, on the first intro frame: startRound has just
+     respawned traffic and built the round's props, so this render covers
+     what the skip frame will see that the menu pass could not. The intro
+     has hidden the world, so unhide it for this one render (the vignette
+     group stays hidden) and cull from this pose; the vignette render
+     later in the same frame overwrites the buffer, so nothing shows. */
+  function warmUpIntroFrame() {
+    var renderer = RC.core && RC.core.renderer;
+    var scene = RC.core && RC.core.scene;
+    if (!renderer || !scene || !RC.car || !RC.car.state || !RC.car.state.pos) return;
+    if (!warmCam) warmCam = new THREE.PerspectiveCamera(70, 1, 0.1, 2000);
+    var st = RC.car.state;
+    var h = st.heading || 0;
+    var bx = Math.sin(h), bz = Math.cos(h);   /* behind the car (cars face -Z) */
+    var el = renderer.domElement;
+    warmCam.aspect = (el.clientWidth || 1) / (el.clientHeight || 1);
+    warmCam.position.set(st.pos.x + bx * 7, (st.pos.y || 0) + 2.6, st.pos.z + bz * 7);
+    warmCam.lookAt(st.pos.x - bx * 3, (st.pos.y || 0) + 1.0, st.pos.z - bz * 3);
+    warmCam.updateProjectionMatrix();
+    warmCam.updateMatrixWorld(true);
+    var vis = [];
+    scene.children.forEach(function (c) {
+      vis.push([c, c.visible]);
+      c.visible = c.name !== 'intro-vignette';
+    });
+    var prevCam = RC.camera ? RC.camera.camera : null;
+    if (RC.camera) RC.camera.camera = warmCam;   /* cullDistantProps reads this */
+    if (RC.world && typeof RC.world.cullDistantProps === 'function') {
+      RC.world.cullDistantProps();
+    }
+    /* what the menu had no time for, or what has been added since */
+    renderer.compile(scene, warmCam);
+    RC.emergencyLighting.eachCount(function () { renderer.compile(scene, warmCam); });
+    renderer.render(scene, warmCam);
+    if (RC.camera) RC.camera.camera = prevCam;
+    vis.forEach(function (p) { p[0].visible = p[1]; });
+  }
+
+  function init() {
+    save = RC.save.load();
+
+    if (RC.core.init(document.body) === false) return;
+    RC.emergencyLighting.init(RC.core.scene);
+    if (RC.dealership && typeof RC.dealership.init === 'function') RC.dealership.init();
+    RC.world.init(RC.core.scene);
+    RC.car.init(RC.core.scene);
+    if (RC.impactDebris) RC.impactDebris.init();
+    var pose = RC.world.startPose();
+    RC.car.reset(pose.pos, pose.heading);
+    if (RC.player && typeof RC.player.init === 'function') RC.player.init();
+    RC.camera.init();
+    RC.traffic.init(RC.core.scene);
+    RC.police.init(RC.core.scene);
+    if (RC.emergency && typeof RC.emergency.init === 'function') RC.emergency.init();
+    if (RC.fire && typeof RC.fire.init === 'function') RC.fire.init();
+    RC.missions.init(RC.core.scene);
+    RC.armyBunker.init(RC.core.scene);
+    RC.hud.init();
+
+    RC.audio.setMuted(!!save.muted);
+    RC.hud.setMuted(!!save.muted);
+    RC.camera.setMode(save.cameraMode);
+
+    buildMenu();
+    buildPassed();
+    bindKeys();
+    RC.lanWorld.init();
+
+    /* The muzzle flash lamp joins before the first rendered frame, so no
+       runtime light-count change ever rebuilds shaders mid-session. */
+    if (RC.weapons && typeof RC.weapons.preloadLamp === 'function') {
+      RC.weapons.preloadLamp();
+    }
+    RC.core.start(update);
+    setState('menu');
+  }
+
+  function shadersBuilt() {
+    return !!shaderQueue && !shaderQueue.length && !lampCounts.length;
+  }
+
+  /* A round started now would build the shaders that are left in one go and
+     hang the page, so the button says so and the menu goes on with them. */
+  function whenBuilt(button, start) {
+    if (shadersBuilt()) { start(); return; }
+    if (waiting) return;
+    var label = button.textContent;
+    button.textContent = 'Loading\u2026';
+    waiting = function () {
+      button.textContent = label;
+      start();
+    };
+  }
+
+  function buildMenu() {
+    menuEl = el('div', 'overlay menu preparing');
+    menuEl.id = 'menu';
+    var box = el('div', 'menu-box');
+    box.appendChild(el('h1', 'title', 'Real Car'));
+
+    var newBtn = el('button', 'big-btn', 'New game');
+    newBtn.id = 'btn-new';
+    newBtn.type = 'button';
+    newBtn.addEventListener('click', function () {
+      RC.audio.init();
+      RC.audio.click();
+      whenBuilt(newBtn, newGame);
+    });
+    function newGame() {
+      if (!RC.save.load().introSeen && RC.intro && typeof RC.intro.start === 'function') {
+        /* Defer past this click: intro.js binds its advance listener on
+           window during start(), and this same click is still bubbling
+           up, so it would advance past card 1 before the player sees
+           it. audio.init() above still unlocks sound on this gesture. */
+        setTimeout(function () {
+          startRound();
+          setState('intro');
+          introActive = true;
+          RC.intro.start();
+        }, 0);
+      } else {
+        startRound();
+      }
+    }
+    box.appendChild(newBtn);
+
+    continueBtn = el('button', 'big-btn', 'Continue');
+    continueBtn.id = 'btn-continue';
+    continueBtn.type = 'button';
+    continueBtn.addEventListener('click', function () {
+      RC.audio.init();
+      RC.audio.click();
+      whenBuilt(continueBtn, startRound);
+    });
+    box.appendChild(continueBtn);
+
+    menuEl.appendChild(box);
+    document.body.appendChild(menuEl);
+  }
+
+  function buildPassed() {
+    passedEl = el('div', 'overlay passed');
+    passedEl.id = 'passed';
+    var box = el('div', 'menu-box');
+    passedTitleEl = el('h1', 'title', 'Round complete');
+    box.appendChild(passedTitleEl);
+    passedSubEl = el('p', 'subtitle', '');
+    box.appendChild(passedSubEl);
+    var backBtn = el('button', 'big-btn', 'Back to menu');
+    backBtn.id = 'btn-menu';
+    backBtn.type = 'button';
+    backBtn.addEventListener('click', function () {
+      RC.audio.click();
+      setState(passedGoesToMenu ? 'menu' : 'play');
+    });
+    passedBtnEl = backBtn;
+    box.appendChild(backBtn);
+    passedEl.appendChild(box);
+    document.body.appendChild(passedEl);
+  }
+
+  function refreshContinue() {
+    if (continueBtn) {
+      continueBtn.style.display = RC.save.hasProgress() ? 'block' : 'none';
+    }
+  }
+
+  /* Freeze the view at the point of death, even from a cockpit. */
+  function die(position) {
+    if (state !== 'play' && state !== 'busted') return false;
+    if (RC.flight.active()) return RC.flight.destroy(RC.flight.craft);
+    if (RC.cheats && RC.cheats.invincible) return false;
+    var ps = RC.player.state, cam = RC.camera.camera;
+    ps.pos.copy(position);
+    ps.speed = 0;
+    RC.player.hideBody(true);
+    RC.audio.engine(0);
+    setState('dead');
+    RC.satnavHealth.empty();
+    cam.up.set(0, 1, 0);
+    var angle = ps.heading - 0.75;
+    cam.position.set(position.x + 12 * Math.sin(angle), position.y + 10,
+      position.z + 12 * Math.cos(angle));
+    cam.lookAt(position.x, position.y + 0.6, position.z);
+    return true;
+  }
+
+  function setState(s) {
+    if (s !== 'play') RC.emergencyLighting.clear();
+    if (s !== 'play' && RC.car.hideFireWarning) RC.car.hideFireWarning();
+    if (introActive && s !== 'intro' && s !== 'pause' &&
+        RC.intro && typeof RC.intro.stop === 'function') {
+      introActive = false;
+      RC.intro.stop();
+    }
+    var respawning = state === 'busted' || state === 'dead';
+    if (respawning && s !== state && s !== 'dead') {
+      RC.hud.hideBusted();
+      if (state === 'dead') {
+        RC.flight.recover();
+        RC.player.hideBody(false);
+      }
+      /* police.respawn already moved the car to the nearby spawn. */
+      RC.player.init();
+      RC.satnavHealth.reset();
+      if (s === 'play') RC.weapons.restock();
+    }
+    if (s === 'busted' || s === 'dead' || s === 'menu') RC.gangConflicts.reset();
+    var charge = s === 'busted' && state !== 'busted' ? RC.weapons.payFine() : null;
+
+    state = s;
+    if (RC.arrest.active) {
+      if (s === 'play' || s === 'pause') RC.arrest.setPaused(s === 'pause');
+      else RC.arrest.clear();
+    }
+    /* the on-foot touch button follows the app state (it must not
+       stick out behind the main menu) */
+    if (RC.player && typeof RC.player.syncTouchButton === 'function') {
+      RC.player.syncTouchButton();
+    }
+    if (RC.weapons && typeof RC.weapons.syncButton === 'function') {
+      RC.weapons.syncButton();
+    }
+    /* closes the shop's panel for an arrest and behind the menus */
+    if (RC.fenceShop && typeof RC.fenceShop.update === 'function') RC.fenceShop.update();
+    if (RC.burglary) RC.burglary.update(0);
+    if (RC.bankRobbery) RC.bankRobbery.update(0);
+    var cam = RC.camera.camera;
+    if (cam && s !== 'menu' && menuFovSaved && cam.fov !== menuFovSaved) {
+      cam.fov = menuFovSaved;
+      cam.updateProjectionMatrix();
+    }
+    if (s !== 'play' && RC.launcherGuide) RC.launcherGuide.hide();
+    if (s !== 'play' && RC.warhead) RC.warhead.hide();
+    if (menuEl) menuEl.style.display = s === 'menu' ? 'flex' : 'none';
+    if (passedEl) passedEl.style.display = s === 'passed' ? 'flex' : 'none';
+    RC.hud.show(s === 'play' || s === 'passed' || s === 'busted' || s === 'intro');
+    if (s === 'busted' || s === 'dead') RC.hud.showBusted(s === 'dead');
+    if (s === 'dead') RC.jobs.end('death');
+    if (charge) {
+      document.querySelector('#busted-screen .subtitle').textContent = 'Fine: $' + charge.fine +
+        (charge.paid === charge.fine ? '' : charge.paid ? ', you had only $' + charge.paid :
+          ', but you had no cash') +
+        '. You respawn nearby.';
+    }
+    if (s === 'busted') RC.jobs.end('arrest');
+    if (s === 'menu') {
+      RC.jobs.end('reset');
+      RC.missions.stopRound();
+      RC.audio.engine(0);
+      refreshContinue();
+    }
+  }
+
+  function startRound() {
+    if (RC.impactDebris) RC.impactDebris.clear();
+    if (RC.melee) RC.melee.reset();
+    RC.satnavHealth.reset();
+    if (RC.buildingDamage) RC.buildingDamage.clear();
+    if (RC.furnitureImpact) RC.furnitureImpact.clear();
+    if (RC.blast) RC.blast.reset();
+    RC.tankEntry.reset();
+    RC.tankDrive.reset();
+    RC.armyResponse.reset();
+    RC.models.bank.reset();
+    if (RC.bankRobbery) RC.bankRobbery.clear();
+    RC.flight.reset();
+    if (RC.minimap3d) RC.minimap3d.collapse();
+    holdScene = false;
+    var pose = RC.world.startPose();
+    RC.car.reset(pose.pos, pose.heading);
+    if (RC.dealership && RC.dealership.clearStart) RC.dealership.clearStart();
+    if (RC.player && typeof RC.player.init === 'function') RC.player.init();
+    /* the join arms the pistol each round (equip is idempotent; ammo
+       persists across rounds per weapons.js) */
+    if (RC.weapons && typeof RC.weapons.equip === 'function') RC.weapons.equip();
+    RC.traffic.reset();
+    RC.police.reset();
+    if (RC.pedestrians && typeof RC.pedestrians.reset === 'function') RC.pedestrians.reset();
+    RC.gangs.reset();
+    RC.armyBunker.reset();
+    RC.warhead.reset();
+    RC.gangConflicts.reset();
+    if (RC.emergency && typeof RC.emergency.reset === 'function') RC.emergency.reset();
+    RC.missions.startRound();
+    RC.satnav.stop();
+    RC.jobs.end('reset');
+    RC.camera.setMode(save.cameraMode);
+    RC.camera.snap(RC.car.state);
+    if (!arrestWarmed) {
+      arrestWarmed = true;
+      RC.arrest.warmUp(RC.camera.camera);
+      RC.models.patientStretcher.warmUp(RC.camera.camera);
+      RC.armyResponse.warmUp(RC.camera.camera);
+      RC.models.interiors.warmPlayer(RC.core.renderer);
+      RC.core.warmShadows(RC.camera.camera);
+    }
+    buildChaseShaders();
+    RC.hud.update(RC.car.state);
+    setState('play');
+  }
+
+  function onRoundComplete() {
+    save.roundsCompleted += 1;
+    RC.save.save();
+    RC.audio.engine(0);
+    RC.audio.click();
+    passedTitleEl.textContent = 'Round complete';
+    passedSubEl.textContent = 'Rounds completed: ' + save.roundsCompleted;
+    passedGoesToMenu = true;
+    passedBtnEl.textContent = 'Back to menu';
+    setState('passed');
+  }
+
+  /* Mission pass overlay: renders the given mission text in place of the
+     racing round language. The old racing caller above keeps working
+     unchanged; missions switch to this when they pass a quest. The quest
+     module saves its own completion, so nothing is saved here. The
+     dismissal button reads 'Continue' and returns to free roam (play),
+     not the menu. */
+  function showPassed(text) {
+    passedTitleEl.textContent = 'Mission passed';
+    passedSubEl.textContent = text;
+    passedGoesToMenu = false;
+    passedBtnEl.textContent = 'Continue';
+    RC.audio.engine(0);
+    setState('passed');
+  }
+
+  function toggleCamera() {
+    /* Walking keeps the chase view. Flight handles its own camera. */
+    var ps = RC.player && RC.player.state;
+    if (ps && ps.mode === 'foot') return;
+    var next = RC.camera.getMode() === 'chase' ? 'cockpit' : 'chase';
+    RC.camera.setMode(next);
+    save.cameraMode = next;
+    RC.save.save();
+    if (state === 'play' || state === 'passed') RC.camera.snap(RC.car.state);
+  }
+
+  function toggleMute() {
+    var m = !RC.audio.isMuted();
+    RC.audio.setMuted(m);
+    save.muted = m;
+    RC.save.save();
+    RC.hud.setMuted(m);
+  }
+
+  function bindKeys() {
+    window.addEventListener('keydown', function (e) {
+      if (e.repeat) return;
+      if (RC.data.inputMap.keys.camera.indexOf(e.code) !== -1 && !RC.flight.active() &&
+          (state === 'play' || state === 'passed')) {
+        toggleCamera();
+      }
+      if (e.code === 'KeyM') toggleMute();
+    });
+  }
+
+  function update(dt) {
+    RC.lanWorld.update(dt);
+    if (state === 'play') RC.flight.ambient(dt);
+    else {
+      RC.flight.quiet();
+      RC.airPursuit.quiet();
+    }
+    /* the weapons, which keep its line up to date, stand still then */
+    if (state !== 'play' || RC.flight.active()) RC.launcherGuide.hide();
+    if (state === 'play' && RC.flight.active()) {
+      /* aloft: the town goes on below; walking, weapons and the police wait */
+      RC.car.update(dt, { steer: 0, throttle: 0, brake: 0 });
+      RC.flight.update(dt);
+      if (state === 'dead') return;
+      RC.airPursuit.update(dt);
+      RC.traffic.update(dt);
+      if (RC.impactDebris) RC.impactDebris.update(dt);
+      if (RC.buildingDamage) RC.buildingDamage.update(dt);
+      if (RC.furnitureImpact) RC.furnitureImpact.update(dt);
+      if (RC.blast) RC.blast.update(dt);
+      if (RC.vehicleRoll.update) RC.vehicleRoll.update(dt);
+      if (RC.carLod && typeof RC.carLod.update === 'function') RC.carLod.update();
+      if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
+      if (RC.emergency && typeof RC.emergency.update === 'function') RC.emergency.update(dt);
+      if (RC.fire && typeof RC.fire.update === 'function') RC.fire.update(dt);
+      RC.satnav.update(dt);
+      RC.satnavGuidance.update();
+      RC.hud.update(RC.car.state);
+      return;
+    }
+    if (state === 'play') {
+      var input = RC.core.input.state();
+      var pstate = RC.player && RC.player.state;
+      /* On foot the module moves the character and chases the camera
+         itself (player.js header); driving, the shell drives RC.car and
+         the chase camera. The car still gets a zero-input update on
+         foot so traffic collisions and the ground query keep resolving
+         around the parked car — it just never takes the walk input. */
+      /* a passenger drives nothing either, a car he is jumping from drives
+         itself no more than a parked one, and a tank takes the pedals for itself */
+      var onFoot = !!(pstate && pstate.mode !== 'driving');
+      /* dealership before the car: its display cars join the world group
+         now, so car.js collects them as solid obstacles on this first
+         update (the static list is built lazily, once) */
+      if (RC.dealership && typeof RC.dealership.update === 'function') RC.dealership.update(dt);
+      /* The horn bypasses the neutral input above and polls raw keys.
+         Release it on exit and discard presses while walking. */
+      if (onFoot) {
+        var bindings = RC.data.inputMap.keys;
+        var horn = bindings.horn || [];
+        for (var i = 0; i < horn.length; i++) RC.core.input.keys[horn[i]] = false;
+      }
+      RC.car.update(dt, onFoot || RC.vehicleEntry.active ? { steer: 0, throttle: 0, brake: 0 } :
+        RC.player.pilot(input));
+      if (state === 'dead') return;
+      if (!onFoot) RC.camera.update(dt, RC.car.state);
+      RC.models.bank.update(dt);
+      RC.tankDrive.update(dt);
+      if (RC.melee) RC.melee.restore();
+      if (RC.arrest.unpose) RC.arrest.unpose();
+      if (RC.player && typeof RC.player.update === 'function') RC.player.update(dt);
+      RC.traffic.update(dt);
+      if (RC.impactDebris) RC.impactDebris.update(dt);
+      if (RC.buildingDamage) RC.buildingDamage.update(dt);
+      if (RC.furnitureImpact) RC.furnitureImpact.update(dt);
+      if (RC.blast) RC.blast.update(dt);
+      RC.vehicleRoll.update(dt);
+      if (RC.carLod && typeof RC.carLod.update === 'function') RC.carLod.update();
+      if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
+      if (RC.emergency && typeof RC.emergency.update === 'function') RC.emergency.update(dt);
+      if (RC.fire && typeof RC.fire.update === 'function') RC.fire.update(dt);
+      RC.police.update(dt);
+      RC.airPursuit.update(dt);
+      RC.armyResponse.update(dt);
+      RC.emergencyLighting.update();
+      if (RC.garage && typeof RC.garage.update === 'function') RC.garage.update(dt);
+      if (RC.fenceShop && typeof RC.fenceShop.update === 'function') RC.fenceShop.update();
+      if (RC.burglary) RC.burglary.update(RC.arrest.active ? 0 : dt);
+      if (RC.bankRobbery) RC.bankRobbery.update(RC.arrest.active ? 0 : dt);
+      /* Resolve the trigger before checking the last cuff frame. */
+      RC.weapons.update(dt);
+      if (RC.melee) RC.melee.update(dt);
+      var walker = RC.player.state;
+      RC.satnavHealth.update(dt, walker.mode === 'foot' && RC.hospital.inLobby(walker.pos));
+      RC.gangs.update(dt);
+      RC.warhead.update(dt);
+      RC.armyBunker.update(dt);
+      if (state === 'busted') return;
+      RC.arrest.update(dt);
+      if (state === 'busted') return;
+      RC.missions.update(dt, RC.car.state);
+      RC.jobs.update(dt);
+      RC.gangConflicts.update(dt);
+      RC.satnav.update(dt);
+      RC.satnavGuidance.update();
+      RC.hud.update(RC.tankDrive.dials(RC.lanAircraft.dials(RC.lanVehicles.dials(RC.car.state))));
+      RC.audio.engine(RC.car.state.rpm);
+      warmNewcomers();
+    } else if (state === 'intro') {
+      if (!playViewWarmedIntro) {
+        playViewWarmedIntro = true;
+        warmUpIntroFrame();
+      }
+      if (RC.intro && typeof RC.intro.update === 'function') RC.intro.update(dt);
+    } else if (state === 'menu') {
+      menuAngle += dt * 0.06;
+      if (!shadersBuilt()) {
+        buildNextShader();
+      } else if (waiting) {
+        var start = waiting;
+        waiting = null;
+        start();
+        return true;
+      } else {
+        warmPlayViews();
+      }
+      var cam = RC.camera.camera;
+      if (cam) {
+        /* Orbit the C22 junction with equal x/z radii, height 20 and
+           lookY 3. The road stays central and the raised view leaves
+           room for sky above the roofs. Lens stays 45 for upright
+           frame-edge verticals. */
+        var mid = RC.data.graph.nodes.C22;
+        var cx = mid.x;
+        var cz = mid.z;
+        if (cam.fov !== MENU_FOV) {
+          if (!menuFovSaved) menuFovSaved = cam.fov;
+          cam.fov = MENU_FOV;
+          cam.updateProjectionMatrix();
+        }
+        var lookY = 3;
+        cam.position.set(
+          cx + Math.cos(menuAngle + Math.PI) * 65,
+          20,
+          cz + Math.sin(menuAngle + Math.PI) * 65
+        );
+        /* Keep verticals parallel at the edges of the orbit. Shift the
+           lens down to frame the same junction as the old downward tilt.
+           The play FOV restore rebuilds the projection on menu exit. */
+        cam.lookAt(cx, cam.position.y, cz);
+        var projection = cam.projectionMatrix;
+        projection.elements[9] = (lookY - cam.position.y) / 65 * projection.elements[5];
+        cam.projectionMatrixInverse.copy(projection).invert();
+      }
+      RC.traffic.update(dt);
+      if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
+      /* The first drawings of the town and of the play view send all their
+         shapes and pictures to the graphics card, about a second each.
+         Do them before the town shows, not while it is already turning. */
+      if (holdScene && shadersBuilt() && carPaintDecoded()) {
+        if (!waiting) {
+          RC.core.renderer.render(RC.core.scene, cam);
+          warmPlayViews();
+        }
+        menuEl.classList.remove('preparing');
+        holdScene = false;
+      }
+      return !holdScene;       /* false: the loop draws nothing this frame */
+    } else if (state === 'dead') {
+      RC.carFirefx.update(dt);
+      if (RC.blast) RC.blast.update(dt);
+      if (RC.impactDebris) RC.impactDebris.update(dt);
+      if (RC.buildingDamage) RC.buildingDamage.update(dt);
+      if (RC.furnitureImpact) RC.furnitureImpact.update(dt);
+    } else if (state === 'passed' || state === 'busted') {
+      RC.car.update(dt, { steer: 0, throttle: 0, brake: 0 });
+      if (state === 'dead') return;
+      RC.camera.update(dt, RC.car.state);
+      RC.traffic.update(dt);
+      if (RC.impactDebris) RC.impactDebris.update(dt);
+      if (RC.buildingDamage) RC.buildingDamage.update(dt);
+      if (RC.furnitureImpact) RC.furnitureImpact.update(dt);
+      if (RC.blast) RC.blast.update(dt);
+      RC.vehicleRoll.update(dt);
+      if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
+      RC.hud.update(RC.car.state);
+    }
+  }
+
+  var api = {
+    init: init,
+    die: die,
+    setState: setState,
+    startRound: startRound,
+    whenBuilt: whenBuilt,
+    onRoundComplete: onRoundComplete,
+    showPassed: showPassed,
+    toggleCamera: toggleCamera,
+    toggleMute: toggleMute,
+    warmNewcomers: warmNewcomers,
+    getState: function () {
+      return state;
+    }
+  };
+
+  if (document.readyState === 'loading') {
+    window.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+
+  return api;
+})();
