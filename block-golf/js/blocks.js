@@ -357,22 +357,30 @@
       );
       cup.position.y = -0.26;
       group.add(cup);
+      /* the dark opening lies above the floor studs, which would hide the cup */
+      var opening = new THREE.Mesh(
+        new THREE.CircleGeometry(radius, 24),
+        new THREE.MeshBasicMaterial({ color: 0x14141f })
+      );
+      opening.rotation.x = -Math.PI / 2;
+      opening.position.y = STUD_H + 0.005;
+      group.add(opening);
       var rim = new THREE.Mesh(
-        new THREE.RingGeometry(radius, radius + 0.14, 24),
+        new THREE.RingGeometry(radius, radius + 0.09, 24),
         new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4, side: THREE.DoubleSide })
       );
       rim.rotation.x = -Math.PI / 2;
-      rim.position.y = 0.02;
+      rim.position.y = STUD_H + 0.01;
       group.add(rim);
       /* small flag so the cup is easy to spot */
       var pole = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.03, 0.03, 1.3, 6),
+        new THREE.CylinderGeometry(0.045, 0.045, 2.2, 8),
         studMaterial(0xf5f0e6)
       );
-      pole.position.set(radius + 0.1, 0.65, 0);
+      pole.position.set(0, 1.1, 0);
       group.add(pole);
-      var flag = box(0.42, 0.26, 0.03, 0xffd23f, 1.05);
-      flag.position.x = radius + 0.1 + 0.21;
+      var flag = box(0.75, 0.48, 0.04, 0xffd23f, 1.72);
+      flag.position.x = 0.375;
       group.add(flag);
       return {
         mesh: group,

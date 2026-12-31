@@ -47,7 +47,7 @@
   var FRAME_MARGIN_X = 0.85;
   var FRAME_MARGIN_TOP = 0.72;
   var FRAME_MARGIN_BOTTOM = -0.88;
-  var FLAG_TOP_Y = 1.35;   /* cup flag pole top (blocks.holeCup: 1.3 tall) */
+  var FLAG_TOP_Y = 2.25;   /* cup flag pole top (blocks.holeCup: 2.2 tall) */
   var BALL_Y = 0.35;       /* ball centre height when the caller passes no y */
   var LANDSCAPE_ASPECT = 1.2; /* same threshold as the fov policy in applySize */
 
