@@ -26,6 +26,10 @@ The number at the foot of the start page is in `version.js`. Run its test with `
 
 Serve the folder and open the paths, e.g. `python3 -m http.server` then http://localhost:8000/brick-racer/
 
+## Tests
+
+`node --test` checks the start page, its links and the scripts. GitHub runs it for every pull request.
+
 ## Updating Real Car
 
 `real-car/` is a copy of the game from [fair-share-example](https://github.com/NotoriousPyro/fair-share-example/tree/2ddf352e975d53909bd6a4573c2368314cd8206a/real-car). The zips in `real-car/downloads/` are built from the same copy with `node lan-host/package.js` (the Mac ones on a Mac, which signs them), each with `QUICKSTART.md`, `ASSETS.md` and Node's licence. `real-car/play-together/` shows that quick start: change them together.
