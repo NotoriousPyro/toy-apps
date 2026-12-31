@@ -16,6 +16,10 @@ Each app is a plain web page: classic scripts, no build, no server, no login. Ev
 2. Put a screenshot in `img/`.
 3. Add one entry to the `APPS` list in `index.html` (folder, name, picture, one line).
 
+## Version
+
+The number at the foot of the start page is in `version.js`. Run its test with `node --test`.
+
 ## Local check
 
 Serve the folder and open the paths, e.g. `python3 -m http.server` then http://localhost:8000/brick-racer/

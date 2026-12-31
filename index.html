@@ -42,8 +42,9 @@
     <p>Small browser apps — no install, no login.</p>
   </header>
   <main id="apps"></main>
-  <footer>Everything runs in your browser and saves on your device.</footer>
+  <footer>Everything runs in your browser and saves on your device.<br>Toy Apps <span id="version"></span></footer>
 
+  <script src="version.js"></script>
   <script>
     /* To add another app: copy its folder next to the others, put a
        picture in img/, and add one entry to this list. That is all. */
@@ -73,6 +74,9 @@
         line: 'Mini golf where every hole is built of toy blocks: drag back from the ball, sink it in as few strokes as possible, or build your own hole in the block builder.'
       }
     ];
+
+    document.getElementById('version').textContent =
+      versionLabel(APP_VERSION, APP_BUILD, location.hostname);
 
     (function () {
       var main = document.getElementById('apps');
