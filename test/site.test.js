@@ -48,7 +48,7 @@ function startPage() {
 }
 
 test('the start page has one card for each app', () => {
-  const linked = [];
+  const linked = startPage().map((card) => card.href).sort();
   assert.deepStrictEqual(linked, apps.map((d) => d + '/').sort());
 });
 
