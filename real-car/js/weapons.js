@@ -70,7 +70,7 @@
  * DOM object is created at top level — everything inside function
  * bodies, so script order never matters.
  *
- * Ammo (leader directive: LIMITED, GTA-style — this overrules the old
+ * Ammo (LIMITED, GTA-style — this overrules the old
  * unlimited-ammo note; data in RC.data.tuning.weapons.pistol): the
  * pistol carries a magazine plus a reserve. fire() spends one round
  * from the magazine; an empty magazine clicks (RC.audio.click) and

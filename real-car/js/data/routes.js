@@ -1,4 +1,4 @@
-/* Real Car — traffic routes data (data file, plan.md addendum 4).
+/* Real Car — traffic routes data (data file).
  *
  * RC.data.routes = {
  *   spawns: [ { nodeId, vehicleType, area } ],

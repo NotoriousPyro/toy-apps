@@ -98,7 +98,7 @@
  * per press); the merged input map has no horn control yet, so nothing
  * calls it in game — a documented seam for the input task.
  *
- * Button clicks follow the leader ruling M-1811: one click per button
+ * Button clicks follow one rule: one click per button
  * activation, every button except Fire, sounded on PRESS (pointerdown)
  * — hold buttons activate on press and their click event only comes at
  * release, which made the sound late and dropped second-finger presses
@@ -1087,7 +1087,7 @@ RC.audio = (function () {
     if (s && typeof s.horn === 'function') s.horn(down);
   }
 
-  /* ---- button-click mapping (leader ruling M-1811) ---- */
+  /* ---- button-click mapping  ---- */
 
   function buttonOf(ev) {
     var t = ev && ev.target;

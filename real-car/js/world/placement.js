@@ -84,7 +84,7 @@ RC.worldParts.placement = function (W) {
     });
   }
 
-  /* Placement check (matador M-3734/M-3825): no tree may stand on
+  /* Placement check: no tree may stand on
      paved paths, sidewalks or roads — trunk OR crown. Returns true
      when the position is on or too close to a paved surface. Checks
      the road graph via nearestRoad (centerline distance vs class

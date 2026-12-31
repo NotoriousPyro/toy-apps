@@ -15,7 +15,7 @@
  * authored at y = 0.03 inside the group — placement above the ground,
  * not a Y extent, the same convention as street.roadPaint.
  * userData.doorSide is N/A: these are flat, symmetric ground decals
- * with no entrance (header note per addendum 5).
+ * with no entrance.
  * Materials are created PER CALL — no module-level material or texture
  * caches — so a per-instance tint, repeat change or dispose never
  * leaks into other instances. Each call takes a fresh texture from

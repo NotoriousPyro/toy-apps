@@ -1,4 +1,4 @@
-/* Real Car — cockpit interior model (asset file, see plan.md addendum 2).
+/* Real Car — cockpit interior model (asset file).
  *
  * RC.models.cockpit = { dashboard(), wheel(), seat(), frame() }
  *

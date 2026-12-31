@@ -14,8 +14,7 @@
  * records its measured bounds.
  * userData.doorSide is the local side the entrance faces; the world
  * places POI buildings at rotation.y = 0 and never rotates them, so
- * each entrance is authored facing its canonical road (plan addendum 3,
- * map-layout.md sec.8/9).
+ * each entrance is authored facing its canonical road (* map-layout.md sec.8/9).
  * Materials are created PER CALL — no module-level material caches, so
  * a per-instance tint or dispose never leaks into other instances.
  * THREE is only touched inside function bodies, never at top level, so
@@ -350,7 +349,7 @@
     /* entrance door at the base, on -X (toward the terminal/apron) */
     g.add(door(1.2, 2.4, '#44546a', '-x', 6, 6, 0));
     /* Pale shaft reads dark at night like the terminal and the houses:
-       the same buildings.js hook T-365 used for the terminal. The beacon
+       the same buildings.js hook the terminal uses. The beacon
        keeps its emissive red either way (the tint multiplies diffuse
        only), so it still marks the tower after dark. */
     if (models.buildings && models.buildings.tintPaleBuilding) {

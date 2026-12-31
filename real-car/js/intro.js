@@ -32,7 +32,7 @@
  * figures read larger (showCard); portrait keeps the data camera, which
  * is where the NDC framing pin is measured.
  *
- * Sky and ground (T-184): each vignette gets a gradient sky dome (canvas
+ * Sky and ground: each vignette gets a gradient sky dome (canvas
  * gradient from RC.data.atmosphere sky topColor to horizonColor on the
  * inside of a large sphere, same approach as world.js buildSky) and a
  * textured ground plane large enough that the scene fog hides its edge —
@@ -698,7 +698,7 @@
     start: start,
     stop: stop,
     update: update,
-    /* Exported for missions.js showCard5 (T-221): the same sky dome
+    /* Exported for missions.js showCard5: the same sky dome
        and ground builders the vignettes use, so card 5 matches
        cards 1-4 instead of keeping its own flat-color copies.
        buildGround's cardIndex selects the surface: 4 = asphalt

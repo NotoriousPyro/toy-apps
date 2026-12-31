@@ -1,4 +1,4 @@
-/* Real Car — road graph data (data file, plan.md addendum 4).
+/* Real Car — road graph data (data file).
  *
  * RC.data.graph = { nodes: { id: {x, z, class} }, edges: [{a, b, class, oneWay}] }
  *

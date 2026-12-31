@@ -215,7 +215,7 @@
 
     /* sleepers every 0.6 m, inset half a gap from the ends — merged into
        ONE geometry: they were n separate meshes and, with the guardrail
-       posts, the largest draw-call block in the scene (review M-3906) */
+       posts, the largest draw-call block in the scene */
     var n = Math.max(2, Math.floor((L - SLEEPER_GAP) / SLEEPER_GAP) + 1);
     var sleeperMatrices = [];
     for (var i = 0; i < n; i++) {

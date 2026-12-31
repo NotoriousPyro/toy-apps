@@ -1,7 +1,7 @@
 # ASSETS.md — external asset licences
 
 Every external file shipped in this repository is listed here with its source,
-author and licence, as required by the project plan (addendum 7, section A).
+author and licence.
 All packed assets are **CC0 1.0** (public domain dedication), so no credit text
 is legally required; authors are listed anyway as courtesy.
 

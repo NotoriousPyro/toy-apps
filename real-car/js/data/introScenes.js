@@ -7,11 +7,11 @@
  * vignette: props are model instances on the ground plane (y = 0) at world
  * map coordinates, camera is a world-space position/target pair.
  *
- * Conventions (plan addendum 6, same as the other js/data files): classic
+ * Conventions (same as the other js/data files): classic
  * script, self-registers via window.RC, pure data, no THREE, no DOM.
  * Units meters; +Y up; north = -Z; east = +X (map-layout.md sec.1).
  * Model names are dotted paths under RC.models and every one exists in the
- * plan addendum 2 interface list. Models keep their authored orientation:
+ * shared interface list. Models keep their authored orientation:
  * POI buildings at rotationY 0 (final ruling v3 — never rotated), props
  * face -Z at rotationY 0.
  *

@@ -68,7 +68,7 @@ RC.data.tuning = {
     cockpitEye: { x: -0.28, y: 1.2, z: 0 }
   },
   weapons: {
-    /* Limited ammo per weapon (leader directive: GTA-style magazine +
+    /* Limited ammo per weapon (GTA-style magazine +
        reserve, R reload, world pickups, corner-shop restock with a
        wallet, no buying with an active wanted level — this overrules the
        old unlimited-ammo choice). Maker choices are documented per field. */

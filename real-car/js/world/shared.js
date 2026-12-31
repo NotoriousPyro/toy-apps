@@ -29,8 +29,7 @@ RC.worldParts.shared = function () {
   var incident = {};
   var nodeWidth = {};
   var startHeading = 0;
-  /* Distance-culling registry (occlusion culling, leader ruling
-     M-1819): small props register {obj, x, z} at build time; the tick
+  /* Distance-culling registry (occlusion culling): small props register {obj, x, z} at build time; the tick
      hides them beyond the current fog far — fully fogged means
      invisible, so drawing them is pure waste. */
   var cullables = [];

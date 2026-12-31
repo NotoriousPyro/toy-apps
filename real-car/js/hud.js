@@ -1547,7 +1547,7 @@ RC.hud = (function () {
   }
 
   /* Cash readout: the save module's wallet in the dash readout, every
-     layout (T-225 kept the desktop pixel-unchanged; the money readout is
+     layout (the desktop stays pixel-unchanged; the money readout is
      wanted on desktop too). */
   function updateMoney() {
     if (!moneyValueEl || !moneyValueEl.parentNode) return;
@@ -1906,7 +1906,7 @@ RC.hud = (function () {
       objectiveEl.textContent = text;
       /* Hide the pill when there is no objective: the .panel
          background + .objective padding would otherwise leave an
-         empty dark bar on screen (rakuuna T-75 review). */
+         empty dark bar on screen. */
       objectiveEl.style.display = text ? '' : 'none';
     }
   }

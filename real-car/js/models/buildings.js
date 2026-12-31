@@ -7,7 +7,7 @@
  * +Y up, north = -Z. Every factory returns a NEW object whose origin
  * is at the ground center of the footprint. userData.size = {x, z, height}
  * in meters (footprint along X/Z, wall height along Y), userData.doorSide
- * the side the entrance faces. Orientation rule (plan addendum 3): each
+ * the side the entrance faces. Orientation rule: each
  * POI building authors its entrance/canopy facing
  * its canonical road at rotation.y = 0, per map-layout.md sec.7-9, so the
  * world places POI buildings at the map coordinates with no rotation;
@@ -22,11 +22,11 @@
  * file — no external images (file:// rule). Factories also work with
  * global.THREE set and no document (textures fall back to plain colors).
  *
- * Distance LOD (leader ruling M-1819, plan addendum 17 — binding; bands
- * pinned across the LOD tasks, same 60/150 m as T-154 nature/backdrop
- * and T-152 world): every factory returns a THREE.LOD with three levels
+ * Distance LOD (bands
+ * pinned across the LOD tasks, same 60/150 m as nature/backdrop
+ * and world): every factory returns a THREE.LOD with three levels
  * — full detail under 60 m, mid 60-150 m, far beyond 150 m, measured
- * from the placed origin (the same reference T-154 uses) — which the
+ * from the placed origin (the same reference nature uses) — which the
  * renderer switches automatically by camera distance, so world and
  * intro placement (position/rotation/userData on the returned object)
  * works exactly as with a plain group. userData is copied from the full
@@ -52,10 +52,10 @@
  *                  auto-vs-forced readPixels diffs at 1280x720: dropped
  *                  door/panes reached max 149-204 of 255 over hundreds
  *                  of pixels; a dropped chimney changes the roofline,
- *                  which ruling M-2032 forbids). Silhouettes (walls,
+ *                  which is not wanted). Silhouettes (walls,
  *                  roofs, canopies, signs, corner trims, chimneys) stay
  *                  identical in every band.
- * Doors sit on the ground line in every band (plan addendum 41): the
+ * Doors sit on the ground line in every band: the
  * doorstep is a low threshold plate in front of the door slab, not a
  * deep plinth — the old 1 m deep step hid the door's bottom 0.2 m and
  * read as a floating door.
@@ -78,9 +78,8 @@
  * at C33 north. The frame counter reads 59-60 fps both ways on the
  * real-GPU machine — vsync-capped, so the cap, not the LOD, sets the
  * frame rate there; at street level frustum culling already hides most
- * buildings, and the remaining scene cost belongs to world.js (T-152:
- * draw distance, occlusion culling). Re-measured with the day cycle
- * active (T-153): clear day is the worst case (max 19 on the hospital);
+ * buildings, and the remaining scene cost belongs to world.js (* draw distance, occlusion culling). Re-measured with the day cycle
+ * active: clear day is the worst case (max 19 on the hospital);
  * evening measures max 12 and night 0 (dimmer sun, denser fog).
  *
  *   hospital()      60 x 50, walls 24 — city hospital, light walls with
@@ -136,8 +135,7 @@
   var RC = root.RC = root.RC || {};
   var models = RC.models = RC.models || {};
 
-  /* Distance LOD bands, pinned across the LOD tasks (leader ruling
-   * M-1819 / plan addendum 17): full detail under 60 m, mid 60-150 m,
+  /* Distance LOD bands, pinned across the LOD tasks (fixed): full detail under 60 m, mid 60-150 m,
    * far beyond 150 m, measured from the placed origin. */
   var LOD_MID = 60;
   var LOD_FAR = 150;
@@ -174,7 +172,7 @@
   /* Materials are created PER CALL — no module-level
    * material caches, so a per-instance tint or dispose must never leak
    * into other instances. The far band takes the cheaper Lambert
-   * material (leader ruling: simplified materials faraway), same color. */
+   * material (simplified materials faraway), same color. */
   /* Night wall tint: one shared uniform patched into every building
    * material's fragment shader, so walls follow the day cycle's night
    * weight without per-material bookkeeping. Materials stay per-call —
@@ -970,7 +968,7 @@
     /* threshold plate in front of the door slab (which ends at
        D/2+0.12): low and shallow so the door reads on the ground
        line — the old 1.2 m deep porch slab hid the door's bottom
-       0.25 m and read as a floating door (plan addendum 41). */
+       0.25 m and read as a floating door. */
     g.add(box(1.8, 0.06, 0.5, mat('#b8b4a8', 0.8), 0, 0, -(D / 2 + 0.37)));
     g.userData.size = { x: W, z: D, height: H };
     g.userData.doorSide = '-z';
@@ -1147,7 +1145,7 @@
     });
     /* threshold plate in front of the door slab (which ends at
        W/2+0.12): low and shallow so the door reads on the ground line
-       (plan addendum 41) */
+       */
     g.add(box(0.5, 0.06, 3, mat('#b8b4a8', 0.8), W / 2 + 0.37, 0, 0));
     g.userData.size = { x: W, z: D, height: H };
     g.userData.doorSide = '+x';
@@ -1656,7 +1654,7 @@
     /* threshold plate in front of the door slab (which ends at
        D/2+0.12): low and shallow so the door reads on the ground
        line — the old 1 m deep step hid the door's bottom 0.2 m and
-       read as a floating door (plan addendum 41) */
+       read as a floating door */
     g.add(box(1.86, 0.075, 0.72, mat('#b8b4a8', 0.8), 0, 0, front + 0.48));
     g.add(box(1.5, 0.15, 0.42, mat('#b8b4a8', 0.8), 0, 0, front + 0.24));
     g.add(box(0.9, 0.012, 0.36, mat('#685544', 0.9), 0, 0.15, front + 0.24));

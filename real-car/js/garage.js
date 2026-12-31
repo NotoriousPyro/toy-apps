@@ -67,7 +67,7 @@ RC.garage = (function () {
   var DAMAGE_PER_MS = 2;     /* damage points per m/s of speed lost */
   var DAMAGE_MAX_HIT = 35;   /* cap per single crash event */
   var CRASH_WINDOW = 0.3;    /* s a crash event stays open after the last hard frame */
-  var SMOKE_AT = 70;         /* hood smoke from this damage up (leader: not from little damage) */
+  var SMOKE_AT = 70;         /* hood smoke from this damage up (not from little damage) */
   var DECAL_STEPS = [10, 30, 50, 70, 90];
   var REPAIR_PER_POINT = 2;
   var REPAIR_MIN = 10;
@@ -215,7 +215,7 @@ RC.garage = (function () {
     }
   }
 
-  /* Respawn reset (leader): the car respawns clean — damage zeroed and
+  /* Respawn reset: the car respawns clean — damage zeroed and
    * the smoke and scratch visuals cleared at once, not when they would
    * naturally fade. Called from car.js reset on a busted respawn. */
   function resetDamage() {

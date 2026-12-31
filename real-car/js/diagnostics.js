@@ -63,7 +63,7 @@ window.addEventListener('DOMContentLoaded', function () {
   else panel.appendChild(block);
 
   /* Version + live FPS on the main menu, so a fresh session shows both
-     at a glance without opening Settings (leader report). The FPS part
+     at a glance without opening Settings. The FPS part
      follows the same Show FPS flag as the in-play counter; the menu
      renders the live scene, so its frame rate is the real one for what
      is on screen. */

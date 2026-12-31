@@ -65,8 +65,7 @@
  *     activates as soon as those RC.models.* exist — adding their
  *     <script> tags is all that is needed.
  *
- * Performance (leader ruling M-1819, plan addendum 17 — binding;
- * bands pinned across the LOD tasks: full <60 m, mid 60-150 m, far
+ * Performance (* bands pinned across the LOD tasks: full <60 m, mid 60-150 m, far
  * >150 m, measured from the placed origin):
  *   - Distance LOD: building and nature factories (models/buildings.js,
  *     models/nature.js) return THREE.LOD with the pinned bands, so
@@ -96,7 +95,7 @@
  *     per-frame InstancedMesh batches (makeTrafficLightBatch,
  *     makeStreetlightBatch) that apply the same fog + 20 m rule plus
  *     a per-part frustum test once per rendered frame.
- *   - Tree placement check (matador M-3734/M-3825): nature.tree
+ *   - Tree placement check: nature.tree
  *     placements are tested against roads (nearestRoad centerline
  *     distance vs class half-width + sidewalk + crown margin) and the
  *     two park-path decals before placement; trees on pavement are
@@ -437,7 +436,7 @@ RC.world = (function () {
     if (cam) skyDome.position.set(cam.position.x, 0, cam.position.z);
   }
 
-  /* Distance culling (occlusion culling, leader ruling M-1819): props
+  /* Distance culling (occlusion culling): props
      beyond the current fog far are fully fogged — invisible — so skip
      drawing them. three.js already frustum-culls objects outside the
      view; this catches the rest (in-frustum but beyond fog). Runs

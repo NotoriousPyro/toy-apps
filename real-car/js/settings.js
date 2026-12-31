@@ -293,7 +293,7 @@ window.addEventListener('DOMContentLoaded', function () {
   var request, start, frames;
 
   /* the version rides along so it is readable at a glance in play,
-     with or without the FPS part (leader report: both were only
+     with or without the FPS part (both were only
      findable by digging through Settings) */
   function versionTag() {
     return (RC.version || 'unknown') + ' · build ' + (RC.build || 'dev');

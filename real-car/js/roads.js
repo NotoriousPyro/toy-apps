@@ -65,7 +65,7 @@
  * can find them. The graph itself is never modified — this file only
  * draws it.
  *
- * Z-fighting fix (T-131, godly M-1473): the road surface at y = 0.02
+ * Z-fighting fix: the road surface at y = 0.02
  * z-fought the ground plane at y = 0 under software rendering — the
  * depth buffer could not resolve the 2 cm gap, so the road randomly
  * lost the depth tie and grass rendered through the pavement. Fixed
@@ -124,7 +124,7 @@ RC.roads = (function () {
     return new THREE.MeshLambertMaterial(params);
   }
 
-  /* Z-fighting fix (T-131, godly M-1473): the road surface at y = 0.02
+  /* Z-fighting fix: the road surface at y = 0.02
    * z-fights the ground plane at y = 0 under software rendering — the
    * depth buffer cannot reliably resolve the 2 cm gap at the chase
    * camera's near/far (0.1 / 700), so the road randomly loses the depth
