@@ -19,3 +19,7 @@ Each app is a plain web page: classic scripts, no build, no server, no login. Ev
 ## Local check
 
 Serve the folder and open the paths, e.g. `python3 -m http.server` then http://localhost:8000/brick-racer/
+
+## Tests
+
+`node --test` checks the start page, its links and the scripts. GitHub runs it for every pull request.
