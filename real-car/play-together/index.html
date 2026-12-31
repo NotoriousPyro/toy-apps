@@ -11,6 +11,8 @@
     table { border-collapse: collapse; width: 100%; }
     th, td { border: 1px solid #e8d2b0; padding: 6px 8px; text-align: left; overflow-wrap: anywhere; }
     code, pre { background: #fff; overflow-wrap: anywhere; }
+    code { white-space: nowrap; }
+    @media (max-width: 480px) { code { white-space: normal; } }
     pre { padding: 8px; overflow-x: auto; }
   </style>
 </head>
@@ -19,7 +21,7 @@
 <h1>Real Car: play together</h1>
 <p>Up to 4 players, on computers or phones. One computer runs a small host program; the others only need a web browser. Everybody must be on the same home network (Wi-Fi or cable). Nothing goes over the internet.</p>
 <h2>Download</h2>
-<p>Get the zip for the one computer that will host, and unzip it.</p>
+<p>Get the zip for the one computer that will host, and unzip it. On a Mac, <strong>About This Mac</strong> in the Apple menu says which chip it has. The programs are not signed by a known publisher, so Windows and Mac may warn you (see step 1).</p>
 <ul class="dl">
 <li><a href="../downloads/real-car-host-win-x64.zip" download>Windows</a></li>
 <li><a href="../downloads/real-car-host-darwin-arm64.zip" download>Mac with an Apple chip (M1 or newer)</a></li>
@@ -39,11 +41,11 @@
 <p>Type the address into the web browser, on the host computer too. No app and no QR code needed.</p>
 <ul><li>Easiest to type: the name the host window shows, usually <code>http://realcar.local:8750/</code></li><li>If that does not open, type the number address from the host window.</li><li>If the window shows another number after the last colon (such as <code>8751</code>), use that one.</li></ul>
 <h2>3. Get together</h2>
-<ol><li><strong>First player:</strong> choose <strong>Join a friend</strong>, type your name, then <strong>Host a game</strong>.</li><li><strong>Friends:</strong> choose <strong>Join a friend</strong>, type your name, then <strong>Join</strong> next to the first player's name.</li><li><strong>First player:</strong> press <strong>Let in</strong>. If you are already driving, open <strong>Pause</strong> (on a phone: <strong>More</strong> first), then <strong>Play with friends</strong>.</li><li><strong>Everybody:</strong> press <strong>Close</strong>, then <strong>Resume</strong> if the pause menu shows, and drive.</li></ol>
+<ol><li><strong>First player:</strong> choose <strong>Join a friend</strong> (the first player starts there too), type your name, then <strong>Host a game</strong>.</li><li><strong>Friends:</strong> choose <strong>Join a friend</strong>, type your name, then <strong>Join</strong> next to the first player's name.</li><li><strong>First player:</strong> press <strong>Let in</strong>. If you are already driving, open <strong>Pause</strong> (on a phone: <strong>More</strong> first), then <strong>Play with friends</strong>.</li><li><strong>Everybody:</strong> press <strong>Close</strong>, then <strong>Resume</strong> if the pause menu shows, and drive.</li></ol>
 <h2>Leaving</h2>
 <ul><li>A friend can leave with <strong>Leave game</strong>; the others keep playing. To come back, join again and be let in.</li><li>When the first player ends the game or closes the page, it ends for everyone.</li></ul>
 <h2>If it does not work</h2>
-<ul><li><strong>The address does not open:</strong> check that the phone is on the same Wi-Fi, not on mobile data or a guest network. Check that the host window is still open and the firewall allows it.</li><li><strong>The window shows more than one address</strong>, or one that nobody can open: close it and start it again with the address of your home network, for example <code>./real-car-host-linux-x64 --address 192.168.1.20</code> On Windows, open the folder with the file, type <code>cmd</code> in the folder's address bar, press Enter, then type <code>real-car-host-win-x64.exe --address 192.168.1.20</code>.</li><li><strong>"Could not connect":</strong> some guest, school and hotel networks stop devices from reaching each other. Use your home network.</li></ul>
+<ul><li><strong>The address does not open:</strong> check that the phone is on the same Wi-Fi, not on mobile data or a guest network. Check that the host window is still open and the firewall allows it.</li><li><strong>The window shows more than one address</strong>, or one that nobody can open: close it and start it again with the address of your home network, for example <code>./real-car-host-linux-x64 --address 192.168.1.20</code>.<br>On Windows, open the folder with the file, type <code>cmd</code> in the folder's address bar, press Enter, then type <code>real-car-host-win-x64.exe --address 192.168.1.20</code>.</li><li><strong>"Could not connect":</strong> some guest, school and hotel networks stop devices from reaching each other. Use your home network.</li></ul>
 <p>Progress is saved in your browser, separately for each address you open.</p>
 </body>
 </html>
