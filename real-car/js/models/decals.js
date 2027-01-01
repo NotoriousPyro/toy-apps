@@ -6,7 +6,7 @@
  * (js/textures.js) when it is loaded — touched only inside function
  * bodies, so script order never matters.
  *
- * Conventions (projects/real-car/plan.md addenda 2/3/5): units are
+ * Conventions: units are
  * meters, +Y up, north = -Z, east = +X. Every factory returns a NEW
  * THREE.Group whose origin is at the ground center of the decal.
  * userData.size = {x, z, height} EXACTLY (no Vector3, no separate

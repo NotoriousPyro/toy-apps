@@ -2,7 +2,7 @@
  * recenters, and a cockpit view inside the car interior. Numbers from
  * RC.data.tuning.camera (js/data/tuning.js); defaults below mirror it.
  *
- * Interface (plan.md): RC.camera = { init(), update(dt, carState),
+ * Interface: RC.camera = { init(), update(dt, carState),
  * snap(carState), setMode(mode), getMode(), camera } plus look() for
  * diagnostics. mode is 'chase' or 'cockpit'; app.js switches with the
  * camera key and the HUD camera button and calls snap() after switching.
@@ -74,8 +74,8 @@ RC.camera = (function () {
   var PULL_IN_EASE = 14;    /* pull in quickly on a real obstacle hit */
   var PULL_IN_SPEED = 25;   /* m/s at most, so that it glides in and does not jump */
   var PULL_OUT_EASE = 2.5;  /* ease back out slowly when the way is clear */
-  var FOOT_DIST = 4.5;      /* m behind a walking player: a person is smaller */
-  var FOOT_HEIGHT = 2.6;    /* m, than a car; high enough to clear a car roof */
+  var FOOT_DIST = 2.6;      /* m behind a walking player: a person is smaller */
+  var FOOT_HEIGHT = 2.15;   /* m, than a car; high enough to clear a car roof */
   var CANDIDATE_RADIUS = 20;   /* m, obstacle-ray pre-filter around the car */
   var CANDIDATE_INTERVAL = 0.5; /* s between candidate-list rebuilds */
   var AIM_BLEND_RATE = 3;     /* 1/s, glide between chase and aim pose */
@@ -317,16 +317,20 @@ RC.camera = (function () {
     return !!ps && ps.mode === 'tank';
   }
 
-  function chaseDistance() { return onFoot() ? FOOT_DIST : tuning.chaseDistance * (inTank() ? 1.7 : 1); }
+  /* a phone held upright sees little to either side: stand further back */
+  function narrow() { return 1 + 0.9 * Math.max(0, Math.min(0.6, 1 - camera.aspect)); }
+  function roomDistance() { return ROOM_DIST * narrow(); }
+  function chaseDistance() { return onFoot() ? FOOT_DIST * narrow() : tuning.chaseDistance * (inTank() ? 1.7 : 1); }
   function indoors() { return !!(RC.homes && RC.homes.active); }
   /* the hospital lobby and the army bunker: a low ceiling, walls close by */
   function inReception() {
     var pos = onFoot() && RC.player.state.pos;
-    return !!pos && ((RC.hospital && RC.hospital.inLobby(pos)) || RC.armyBunker.inside(pos));
+    return !!pos && ((RC.hospital && RC.hospital.inLobby(pos)) || RC.armyBunker.inside(pos) ||
+      !!(RC.hospitalFloors && RC.hospitalFloors.active));
   }
   /* In a room: close behind him, and higher the closer a wall pushes the
      camera, so that it looks over his head instead of into it. */
-  var ROOM_DIST = 2.3;
+  var ROOM_DIST = 1.5;
   /* 0 outdoors to 1 indoors, growing as he walks in from the threshold */
   function roomShare() {
     return indoors() ? RC.homes.depth(RC.player.state.pos) : 0;
@@ -357,7 +361,7 @@ RC.camera = (function () {
   }
 
   var DEN_DIST = 3.4, DEN_MIN = 1.2;
-  var DOOR_HEIGHT = 1.9, DOOR_ROOM = 1.5, DOOR_DIST = 2;
+  var DOOR_HEIGHT = 1.9, DOOR_ROOM = 1.5, DOOR_DIST = 1.5;
   var doorSwing = 0;       /* rad the orbit stands aside from the door posts */
   function inDoorway() {
     return onFoot() && RC.homes ? RC.homes.threshold(RC.player.state.pos) : 0;
@@ -419,7 +423,7 @@ RC.camera = (function () {
      the nearest bearing with room, staying on the side it is on unless the
      other is much nearer; with none, to the one with the most room. */
   function besideFurniture(pos) {
-    var d = chaseDistance() + (ROOM_DIST - chaseDistance()) * roomShare();
+    var d = chaseDistance() + (roomDistance() - chaseDistance()) * roomShare();
     var most = roomClear(pos, camAngle, d), best = 0;
     if (most >= VIEW_ROOM) return 0;
     var side = doorSwing < 0 ? -1 : 1, here = Infinity, there = Infinity;
@@ -601,11 +605,11 @@ RC.camera = (function () {
      obstacle or a vehicle's bounds first. Returns the target distance
      (easing happens in the caller). */
   function obstacleLimitedDistance(carState, camAngleNow) {
-    var d = chaseDistance();
+    var d = inReception() ? roomDistance() : chaseDistance();
     if (RC.homes && onFoot()) {
       /* the walls of the homes are known as boxes: exact, and without a ray
          through all the furniture */
-      if (indoors()) d += (ROOM_DIST - d) * roomShare();
+      if (indoors()) d += (roomDistance() - d) * roomShare();
       d -= Math.max(0, d - DOOR_DIST) * inDoorway();
       var clear = indoors() ? roomClear(carState.pos, camAngleNow, d) :
         RC.homes.cameraRoom(carState.pos, Math.sin(camAngleNow),
@@ -1421,6 +1425,7 @@ RC.camera = (function () {
       }
     }
     if (mode !== 'cockpit' && !aiming && aimBlend === 0) underFloor(carState, dt);
+    if (onFoot() && RC.hospitalFloors && RC.hospitalFloors.active) wardView(carState);
     fitView();
     camera.lookAt(look);
     if (jolt > 0.01) {
@@ -1463,6 +1468,19 @@ RC.camera = (function () {
     camera.position.y -= lowered;
   }
 
+  /* Behind the hospital's reception the eye stays close, on his side of
+     walls, treads and ceilings. */
+  function wardView(carState) {
+    var head = carState.pos.clone();
+    head.y += 1.55;
+    if (!aiming && aimBlend === 0) {
+      var back = camera.position.clone().sub(look).normalize();
+      camera.position.copy(head).addScaledVector(back, 3);
+      look.copy(head).addScaledVector(back, -1.5);
+    }
+    RC.hospitalFloors.view(head, camera.position);
+  }
+
   /* never through a floor: in the stair well on a flight, and under the
      ceiling of an upper room */
   function upstairsView(carState) {
@@ -1481,7 +1499,9 @@ RC.camera = (function () {
     return { yaw: lookYaw, pitch: lookPitch, dragging: dragging, mode: mode,
       manual: dragging || performance.now() - lookedAt < 80,
       aiming: aiming, worldYaw: aiming ? aimYaw : camAngle,
-      moveYaw: footYaw === null ? camAngle : footYaw };
+      moveYaw: footYaw === null ? camAngle : footYaw,
+      /* how far the view stands aside from that, clear of posts and cupboards */
+      swing: onFoot() ? doorSwing : 0 };
   }
 
   var api = {

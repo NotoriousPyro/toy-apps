@@ -1,4 +1,4 @@
-/* Real Car — audio: the RC.audio interface (plan.md) backed by the
+/* Real Car — audio: the RC.audio interface backed by the
  * synthesized WebAudio module RC.synth (js/sounds/synth.js). No external
  * audio files; everything is oscillators and generated noise.
  *

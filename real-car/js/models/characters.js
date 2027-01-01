@@ -1,4 +1,4 @@
-/* Real Car — character models (asset file, see plan.md addenda 2/3/5).
+/* Real Car — character models (asset file).
  *
  * RC.models.characters = { dad(), dadSeated(), pedestrian(variant),
  * kid(variant), driver(), officer(), skin(mesh, name) }

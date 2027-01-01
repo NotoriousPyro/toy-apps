@@ -17,7 +17,7 @@
  * builder below, so the game runs identically until index.html loads the
  * packed scripts.
  *
- * Conventions (projects/real-car/plan.md addenda 2-3, 5): units are
+ * Conventions: units are
  * meters, +Y up, north = -Z; the vehicle faces -Z at rotation.y = 0 and
  * its origin is at the ground center of the footprint.
  * userData.size = {x, z, height} in meters: x = width along X, z = length

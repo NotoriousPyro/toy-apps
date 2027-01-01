@@ -628,6 +628,18 @@ RC.blast = (function () {
     if (RC.warheadWave) RC.warheadWave.update(dt);
   }
 
+  /* scorch marks where near(position) says so */
+  function sweep(near) {
+    if (!built) return;
+    built.scorches = built.scorches.filter(function (m) {
+      if (!near(m.position)) return true;
+      RC.core.scene.remove(m);
+      m.geometry.dispose();
+      m.material.dispose();
+      return false;
+    });
+  }
+
   function reset() {
     pending = [];
     walls = null;
@@ -646,5 +658,5 @@ RC.blast = (function () {
     built.scorches = [];
   }
 
-  return { detonate: detonate, witness: witness, clear: clear, update: update, reset: reset };
+  return { detonate: detonate, witness: witness, clear: clear, update: update, reset: reset, sweep: sweep };
 })();

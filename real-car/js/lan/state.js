@@ -18,7 +18,7 @@ RC.lanState = (function () {
   var MOST = 4000;                   /* blows kept: more than a town takes */
   var CLOCK = 2;                     /* s between times of day */
   /* numbers in each kind of blow */
-  var SIZE = { warhead: 4, blast: 5, hit: 7, porch: 6, post: 5, rotor: 8, furniture: 5, breach: 11, parked: 6, burnt: 2 };
+  var SIZE = { warhead: 4, blast: 5, hit: 7, porch: 6, post: 5, rotor: 8, furniture: 5, breach: 11, parked: 6, burnt: 2, restore: 1 };
 
   var own = {};                      /* the functions as they were */
   var log = [], epoch = 1, sent = {};
@@ -52,6 +52,11 @@ RC.lanState = (function () {
   function apply(kind, d, only) {
     if (kind === 'warhead') {
       RC.blast.witness({ x: d[0], y: d[1], z: d[2] }, d[3]);
+      return;
+    }
+    if (kind === 'restore') {
+      var mended = all()[d[0]];
+      if (mended) RC.buildingRestoration.restore(RC.buildingDamage.bodyOf(mended));
       return;
     }
     if (kind === 'parked') {
@@ -154,6 +159,16 @@ RC.lanState = (function () {
         RC.lan.send('fresh', epoch);
       }
     };
+    var mending = RC.buildingRestoration;
+    if (mending) {
+      own.restore = mending.restore;
+      mending.restore = function (body) {
+        if (!own.restore(body)) return false;
+        var i = all().findIndex(function (o) { return RC.buildingDamage.bodyOf(o) === body; });
+        if (i >= 0 && !guest()) note('restore', [i]);
+        return true;
+      };
+    }
     /* A car through a timber wall. A guest has the hole at once, for he is
        driving into it; the list brings it back and it is already there. */
     var breach = RC.vehicleBreach;
@@ -392,7 +407,8 @@ RC.lanState = (function () {
     lan.on('op', receive);
     lan.on('blow', function (m) {
       /* only the host sets one off */
-      if (lan.role !== 'host' || m[0] === 'warhead' || m[0] === 'parked' || m[0] === 'burnt') return;
+      if (lan.role !== 'host' || m[0] === 'warhead' || m[0] === 'parked' || m[0] === 'burnt' ||
+          m[0] === 'restore') return;
       var d = m[1];
       if (m[0] === 'blast') {
         var at = { x: d[0], y: d[1], z: d[2] };

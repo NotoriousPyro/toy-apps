@@ -454,11 +454,21 @@ RC.missions = (function () {
      the town, and Dad carried in by two paramedics. The app is put in the
      intro state so nothing in the live world updates underneath.
      Dismissed by input (click, tap, Space, Enter). */
+  /* a hospital that has come down takes its patients in at a tent outside */
+  function tent(hold) {
+    if (!RC.triageTent || !RC.minimap3d) return null;
+    var door = RC.minimap3d.destinations().filter(function (d) { return d.id === 'hospital'; })[0];
+    var job = RC.ambulanceJobs && RC.ambulanceJobs.state;
+    return door ? RC.triageTent.update(door, hold || !!card5 || !!job && /^(unload|wheel)$/.test(job.phase)) : null;
+  }
+
   function showCard5() {
     if (card5 || !scene || typeof THREE === 'undefined' ||
         typeof document === 'undefined') return;
     var door = RC.minimap3d.destinations().filter(function (d) { return d.id === 'hospital'; })[0];
     if (!door) return;
+    var outside = tent();
+    if (outside) door = outside;
     var st = { cot: null, crew: null, vigCamera: null, savedCamera: null, cardEl: null, listeners: [] };
     card5 = st;
 
@@ -471,7 +481,7 @@ RC.missions = (function () {
     /* out from the entrance, and along the front */
     var b = RC.data.pois.hospital.building;
     var far = Math.hypot(door.x - b.x, door.z - b.z) || 1;
-    var out = { x: (door.x - b.x) / far, z: (door.z - b.z) / far };
+    var out = outside ? { x: 0, z: 1 } : { x: (door.x - b.x) / far, z: (door.z - b.z) / far };
     var side = { x: out.z, z: -out.x };
     function at(o, s) {
       return { x: door.x + out.x * o + side.x * s, z: door.z + out.z * o + side.z * s };
@@ -479,7 +489,7 @@ RC.missions = (function () {
     /* a tall screen is narrow: there the car is in front, the cot behind */
     var el = RC.core && RC.core.renderer && RC.core.renderer.domElement;
     var tall = !!el && el.clientHeight > el.clientWidth;
-    var park = tall ? at(9.5, -1.6) : at(9, -3);
+    var park = tall ? at(9.5, -1.6) : at(outside ? 6.5 : 9, -3);
     /* from outside he sees a whole car, also if he drove from inside it */
     st.cockpit = RC.camera.getMode() === 'cockpit';
     if (st.cockpit) RC.car.setCockpitView(false);
@@ -492,7 +502,7 @@ RC.missions = (function () {
     st.crew = RC.models.ambulanceCrew.create(st.cot, true);
     scene.add(st.cot.root, st.crew.root);
     st.cot.transfer(1);
-    if (RC.hospital) RC.hospital.handover(scene);
+    if (RC.hospital && !outside) RC.hospital.handover(scene);
     var inside = tall ? at(3, 0.5) : at(3.5, 1), i;
     /* they take hold and set off, then hold the picture */
     for (i = 0; i < 235; i++) {
@@ -539,7 +549,8 @@ RC.missions = (function () {
     title.textContent = c5.title || '';
     var body = document.createElement('div');
     body.style.cssText = 'font:15px sans-serif;line-height:1.45';
-    body.textContent = rewardText(c5.text || '');
+    body.textContent = rewardText(outside ?
+      'The hospital is down. The doctors take Dad in at their tent outside. Mission passed.' : c5.text || '');
     var hint = document.createElement('div');
     hint.style.cssText = 'font:italic 12px sans-serif;opacity:0.75;margin-top:10px';
     hint.textContent = 'Click, tap, Space or Enter to continue';
@@ -896,6 +907,7 @@ RC.missions = (function () {
       refreshMarkers();
     }
     syncHudArrow();
+    tent();
     var car = carState.pos;
     var speed = kmh(carState);
     var p = pois();

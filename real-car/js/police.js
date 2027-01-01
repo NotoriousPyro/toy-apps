@@ -117,6 +117,8 @@ RC.police = (function () {
   var DRIVE_DIRECT = 45;      /* m: off-road player, commit even with an obstructed approach */
   var VERGE_RD = 4;           /* m from the centerline: past this a driving player is off the lanes (on the verge) */
   var VERGE_DIRECT = 25;      /* m: player on the verge, cruisers this close commit to intercept instead of driving past */
+  var SEARCH_STOOD = 12;      /* s at a standstill before a searching car turns round */
+  var SEARCH_WAVE = 20;       /* s between reinforcements of a five-star search */
   var ESCAPE_ARRIVAL = 90;    /* s a far spawn gets to come within the escape distance */
   var ARREST_DIRECT = 25;     /* m: a slow player, cruisers this close commit to the final arrest approach */
   var GAP_MIN = 6;            /* m: never close on same-lane traffic below this */
@@ -243,6 +245,7 @@ RC.police = (function () {
   var takedownTimer = 0;
   var containing = false, stillSince = null;
   var time = 0, escapeTimer = 0, speedTimer = 0;
+  var nextWave = 0;           /* when a five-star search is next reinforced */
   var leadCar = null, shareT = 0, routedAt = -1;   /* the cruiser that stays on the player */
   /* Risk analysis: the player is an active threat while he is shooting at
      the police or has shot at them within the last few seconds. No arrest
@@ -373,6 +376,7 @@ RC.police = (function () {
   function catchable() {
     if (!friend() && RC.homes && RC.homes.active) return false;   /* nobody follows him indoors */
     if (RC.armyBunker.inside(playerPos())) return false;
+    if (RC.hospitalFloors && RC.hospitalFloors.upstairs) return false;
     if (!friend() && RC.player.state.mode === 'tank') return false;   /* nobody drags him out of it */
     if (!friend() && RC.tankEntry && RC.tankEntry.active) return false;   /* nor off its turret */
     return onFoot() || playerSpeed() * 3.6 <= CATCH_KMH;
@@ -828,7 +832,13 @@ RC.police = (function () {
 
   function dispatch(pp) {
     if (!state.wanted || !graph) return RC.policeDispatch.trim(0);
-    RC.policeDispatch.update(time, { graph: graph, scene: lastSight, player: pp,
+    /* a wanted man who has vanished at the top level is headed off */
+    var scene = searching && state.wanted >= data().maxStars && RC.policeSearch.ahead(nodes, lastSight);
+    if (searching && state.wanted >= data().maxStars && time >= nextWave) {
+      nextWave = time + SEARCH_WAVE;
+      callBackup();
+    }
+    RC.policeDispatch.update(time, { graph: graph, scene: scene || lastSight, player: pp,
       seen: inView, spawn: spawnCruiser });
   }
 
@@ -2676,7 +2686,7 @@ RC.police = (function () {
      corner curve from the current pose — the cruiser drives the turn
      instead of snapping to the new edge. */
   function searchGoal(v, spot, i) {
-    return RC.policeSearch.next(v, { nodes: nodes, spot: spot, stars: state.wanted, index: i });
+    return RC.policeSearch.next(v, { nodes: nodes, spot: spot, stars: state.wanted, index: i, time: time });
   }
 
   function steerCruisers(pp) {
@@ -2695,6 +2705,14 @@ RC.police = (function () {
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
       if (v.dead || v.directPursuit || v.skid || v.pass) continue;
+      /* nobody sits waiting in a search: held up, he goes another way */
+      if (!searching || v.speed > 0.5 || v.officerOut || !RC.policeSearch.wide()) v.stoodAt = null;
+      else if (v.stoodAt == null) v.stoodAt = time;
+      else if (time - v.stoodAt > SEARCH_STOOD && !v.edge.oneWay && directEdgeEligible(v.edge)) {
+        v.stoodAt = null;
+        turnBack(v, v.edge, -v.dir);
+        continue;
+      }
       if (v.edge === v.myEdge) continue;
       var cameBy = v.myEdge;
       v.myEdge = v.edge;

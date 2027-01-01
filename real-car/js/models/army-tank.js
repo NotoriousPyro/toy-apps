@@ -19,6 +19,9 @@
  *   tank.turret, tank.barrel   the two pivots
  *   tank.bounds        { halfWidth, halfLength, height } of the hull
  *   tank.corners()     the hull's four corners on the ground (world)
+ *   tank.state.limp    0..1 of its speed that damage leaves (js/tank-damage.js)
+ *   tank.plates        hull, turret and gun: what a hit can scar
+ *   tank.throwTrack(side), tank.mendTracks(), tank.broken   side 0 left, 1 right
  *   tank.dispose() */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
@@ -268,7 +271,7 @@ RC.models.armyTank = (function () {
     var kit = resources();
     var ground = options.ground || function (x, z) { return RC.car.groundHeight(x, z) || 0; };
     var state = { pos: options.pos ? options.pos.clone() : new THREE.Vector3(),
-      heading: options.heading || 0, speed: 0 };
+      heading: options.heading || 0, speed: 0, limp: 1 };
     var group = new THREE.Group();
     group.name = 'army-tank';
     group.rotation.order = 'YXZ';
@@ -291,9 +294,9 @@ RC.models.armyTank = (function () {
     group.add(turret);
     turret.add(barrel);
     barrel.add(muzzle);
-    part(group, hullParts(), near);
-    part(turret, turretParts(), near);
-    part(barrel, barrelParts(), near);
+    var plates = [part(group, hullParts(), near), part(turret, turretParts(), near),
+      part(barrel, barrelParts(), near)];
+    var broken = [false, false], loose = [null, null];
     part(group, [prism([[-3.35, 1.0], [3.3, 1.0], [3.3, 1.55], [-1.75, 1.6], [-3.35, 1.25]], 3.4),
       tint(box(0.6, 0.95, 6.4, -TRACK_X, 0.55, 0), '#35352e'),
       tint(box(0.6, 0.95, 6.4, TRACK_X, 0.55, 0), '#35352e')], far);
@@ -409,12 +412,49 @@ RC.models.armyTank = (function () {
           if (y < 0.4) y += sagAt(side, z);
           pose.position.set(s * TRACK_X, y, z);
           pose.rotation.set(-Math.atan2(seg.b[1] - seg.a[1], seg.b[0] - seg.a[0]), 0, 0);
+          /* a thrown track: bare wheels, but for what hangs on the front one */
+          if (broken[side] && (z > -2.5 || y < 0.3)) pose.scale.set(0, 0, 0);
+          else pose.scale.set(1, 1, 1);
           pose.updateMatrix();
           links.setMatrixAt(side * count + i, pose.matrix);
         }
       });
       wheels.instanceMatrix.needsUpdate = links.instanceMatrix.needsUpdate = true;
       sprockets.instanceMatrix.needsUpdate = true;
+    }
+
+    /* the thrown links lie on the road beside the wheels that lost them */
+    function throwTrack(side) {
+      if (broken[side]) return;
+      broken[side] = true;
+      var s = side ? 1 : -1, lie = new THREE.InstancedMesh(kit.link, kit.steel, 40);
+      lie.name = 'thrown-track';
+      for (var i = 0; i < lie.count; i++) {
+        /* slack and crooked, drifting out towards its tail */
+        var along = i * LINK * 1.04, out = 0.5 + Math.sin(along * 1.3) * 0.14 + Math.max(0, along - 4) * 0.25;
+        pose.position.set(s * (TRACK_X + out), 0.04 + (i % 7 === 3 ? 0.05 : 0), -2.4 + along);
+        pose.rotation.set(0, s * (Math.cos(along * 1.3) * 0.18 + (along > 4 ? 0.24 : 0)), s * (i % 7 === 3 ? 0.3 : 0));
+        pose.scale.set(1, 1, 1);
+        pose.updateMatrix();
+        lie.setMatrixAt(i, pose.matrix);
+      }
+      lie.castShadow = lie.receiveShadow = true;
+      lie.frustumCulled = false;
+      lie.userData.weaponEffect = true;
+      lie.raycast = function () {};
+      group.add(lie);
+      loose[side] = lie;
+      running();
+    }
+
+    function mendTracks() {
+      loose.forEach(function (lie) {
+        if (!lie) return;
+        group.remove(lie);
+        lie.dispose();
+      });
+      loose = [null, null];
+      broken[0] = broken[1] = false;
     }
 
     function update(dt) {
@@ -467,7 +507,10 @@ RC.models.armyTank = (function () {
 
     function drive(dt, input) {
       var throttle = clamp(input.throttle || 0, -1, 1), steer = clamp(input.steer || 0, -1, 1);
-      var target = input.brake ? 0 : throttle * (throttle > 0 ? TOP_SPEED : BACK_SPEED);
+      /* damage slows it; with a track thrown or the engine gone it stands */
+      var limp = state.limp;
+      if (!limp) steer = 0;
+      var target = input.brake ? 0 : throttle * limp * (throttle > 0 ? TOP_SPEED : BACK_SPEED);
       /* a sharp turn costs speed */
       target *= 1 - 0.55 * Math.abs(steer);
       var slowing = Math.abs(target) < Math.abs(state.speed) || target * state.speed < 0;
@@ -508,8 +551,9 @@ RC.models.armyTank = (function () {
     group.position.y = ground(state.pos.x, state.pos.z);
     update(0);
 
-    return {
+    var tank = {
       group: group, state: state, turret: turret, barrel: barrel, muzzle: muzzle, bounds: BOUNDS,
+      plates: plates, broken: broken, throwTrack: throwTrack, mendTracks: mendTracks,
       drive: drive, update: update, aim: aim, corners: corners,
       dispose: function () {
         if (group.parent) group.parent.remove(group);
@@ -521,6 +565,8 @@ RC.models.armyTank = (function () {
         sprockets.dispose();
       }
     };
+    if (RC.tankDamage) RC.tankDamage.attach(tank);
+    return tank;
   }
 
   return { create: create };

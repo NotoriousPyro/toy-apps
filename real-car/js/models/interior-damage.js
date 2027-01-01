@@ -446,8 +446,10 @@ RC.models.interiorDamage = (function () {
 
   function drop(m) { m.removeFromParent(); m.geometry.dispose(); m.material.dispose(); }
 
-  function clear() {
+  /* one house, or all of them */
+  function clear(only) {
     houses.forEach(function (h, body) {
+      if (only && body !== only) return;
       if (h.marks) { h.marks.removeFromParent(); h.marks.geometry.dispose(); }
       h.torn.forEach(drop);
       targets(body).forEach(function (mesh) {
@@ -457,8 +459,8 @@ RC.models.interiorDamage = (function () {
         if (mesh.geometry === done.geo && done.geo !== done.bare) { mesh.geometry = done.bare; free(done.geo); }
         delete mesh.userData.holed;
       });
+      houses.delete(body);
     });
-    houses.clear();
   }
 
   return { struck: struck, gap: gap, update: update, clear: clear };

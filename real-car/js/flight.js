@@ -19,12 +19,23 @@ window.RC = window.RC || {};
 RC.flight = (function () {
   'use strict';
 
-  var G = 9.81, ROTATE = 27, STALL = 22, TOP = 58, CEILING = 160;
+  var G = 9.81, CEILING = 160;
+  /* How a fixed wing flies: thrust and drag, the speeds it lifts off and
+     stalls at, wheel brakes, bank and roll rate, how tightly a bank turns
+     it, the steepest climb and descent, and the sink a landing bears. */
+  var PROP = { steer: 9, curve: 1, thrust: 7, drag: 0.0016, top: 58, rotate: 27, stall: 22, brake: 6, airbrake: 0,
+    bank: 0.6, roll: 1.1, turn: 1, climb: 0.24, sink: -0.11, flare: -0.11, pitch: 0.3, hard: -4.5,
+    ceiling: CEILING, easy: 35, homeBank: 0.75, ahead: 0, grace: 10 };
+  var JET = { steer: 18, curve: 1.6, thrust: 15, drag: 0.0021, top: 84, rotate: 34, stall: 29, brake: 14, airbrake: 4,
+    bank: 1.15, roll: 2.6, turn: 1.4, climb: 0.42, sink: -0.17, flare: -0.07, pitch: 0.6, hard: -6,
+    ceiling: 230, easy: 48, homeBank: 1.15, ahead: 1.5, grace: 4 };
+  function wing(c) { return c.mesh.userData && c.mesh.userData.jet ? JET : PROP; }
   /* The flight area, in m from the middle of the map either way. The hills
      stand at 585 and the ground ends at 1200: past AREA the pilot has GRACE
      seconds to turn back, then (or past FAR at once) is turned back until
-     inside HOME. Nothing out there hurts. */
-  var AREA = 700, HOME = 640, FAR = 950, GRACE = 10, EASY = 35;
+     inside HOME. Nothing out there hurts. A jet is warned by where it will
+     be, and has less time. */
+  var AREA = 700, HOME = 640, FAR = 950, GRACE = 10;
   var list = [], flying = null, ready = false, sky = [], skyTime = 0;
   var ui = null, wrecked = null, view = 'chase', camAt = null, lastPrompt = null;
 
@@ -41,7 +52,8 @@ RC.flight = (function () {
     var craft = { kind: kind, mesh: mesh, home: mesh.position.clone(), homeYaw: mesh.rotation.y,
       door: v3().copy(kind === 'plane' ? d.mount : d.mount.door),
       /* what touches things: nose, tail or wing tips */
-      points: kind === 'plane' ? [v3(0, 1, -3.2), v3(0, 1.5, 3.8), v3(-5.4, 2.2, 0), v3(5.4, 2.2, 0)] :
+      points: d.jet ? [v3(0, 1.7, -6.8), v3(0, 1.75, 5.7), v3(-4.6, 1.7, 1.9), v3(4.6, 1.7, 1.9),
+        v3(-1.35, 3.9, 4.5), v3(1.35, 3.9, 4.5)] : kind === 'plane' ? [v3(0, 1, -3.2), v3(0, 1.5, 3.8), v3(-5.4, 2.2, 0), v3(5.4, 2.2, 0)] :
         [v3(0, 1, -2.4), v3(0, 1.5, 5.8)],
       rotorTips: kind === 'heli' ? [v3(-5, 2.9, 0), v3(5, 2.9, 0)] : [] };
     park(craft);
@@ -82,6 +94,12 @@ RC.flight = (function () {
       mesh.visible = true;
       add('heli', mesh);
     });
+    /* last, so the others keep their numbers in a LAN game */
+    var jet = RC.models.fighterJet && RC.models.fighterJet.jet;
+    if (jet) {
+      scene.attach(jet);
+      add('plane', jet);
+    }
     if (RC.models.aeroplane) sky.push({ mesh: RC.models.aeroplane.create(), x: -250, z: -200, r: 170, y: 75, v: 34 });
     if (RC.models.helicopter) sky.push({ mesh: RC.models.helicopter.create({}), x: -300, z: -300, r: 90, y: 45, v: 18 });
     sky.forEach(function (s) {
@@ -95,7 +113,9 @@ RC.flight = (function () {
     if (!update) return;
     if (c.kind === 'plane') {
       update(dt, { power: c.power, speed: c.speed, grounded: c.grounded, pitch: c.pitch,
-        roll: c.roll, yaw: c.yaw, altitude: c.mesh.position.y });
+        roll: c.roll, yaw: c.yaw, altitude: c.mesh.position.y,
+        on: !!(c.mesh.userData.playerPilot || c.remote),
+        far: c.mesh.position.distanceTo(RC.camera.camera.position) });
     } else {
       /* one a friend flies strikes on his machine, not on this one */
       c.spin = update(dt, { power: c.power, ground: ground(c.mesh.position), stopped: !c.power,
@@ -168,6 +188,7 @@ RC.flight = (function () {
   }
 
   function name(c) {
+    if (c.mesh.userData.jet) return 'fighter jet';
     if (c.kind === 'plane') return 'aeroplane';
     return c.mesh.userData.police ? 'police helicopter' : 'helicopter';
   }
@@ -194,6 +215,7 @@ RC.flight = (function () {
 
   function board(kind) {
     var c = kind ? list.find(function (x) {
+      if (kind === 'jet' || x.mesh.userData.jet) return kind === 'jet' && !!x.mesh.userData.jet;
       return kind === 'police' ? x.mesh.userData.police : x.kind === kind && !x.mesh.userData.police;
     }) : near();
     if (!c || !c.grounded || c.mesh.userData.aiPilot || flying || c.burnt ||
@@ -295,7 +317,10 @@ RC.flight = (function () {
   /* What the pilot holds, as keys, and what the aircraft is given: the same,
      unless it is being turned back. */
   function edge(c, k, dt) {
-    var p = c.mesh.position, out = Math.max(Math.abs(p.x), Math.abs(p.z));
+    var p = c.mesh.position, w = c.kind === 'plane' ? wing(c) : null;
+    var lead = w && !c.guided ? w.ahead * c.speed : 0;
+    var out = Math.max(Math.abs(p.x - (lead ? Math.sin(c.yaw) * lead : 0)),
+      Math.abs(p.z - (lead ? Math.cos(c.yaw) * lead : 0)));
     /* on the ground he is left alone: flown from there a helicopter would
        never move, and a parked aeroplane would drive off */
     if (c.grounded || out <= (c.guided ? HOME : AREA)) {
@@ -304,7 +329,7 @@ RC.flight = (function () {
       return k;
     }
     c.away = (c.away || 0) + dt;
-    if (c.away >= GRACE || out > FAR) c.guided = true;
+    if (c.away >= (w ? w.grace : GRACE) || Math.max(Math.abs(p.x), Math.abs(p.z)) > FAR) c.guided = true;
     if (!c.guided) return k;
     var home = Math.atan2(p.x, p.z) - c.yaw;     /* the nose to the middle */
     home = Math.atan2(Math.sin(home), Math.cos(home));
@@ -313,8 +338,8 @@ RC.flight = (function () {
     var plane = c.kind === 'plane';
     return {
       turn: clamp(-home * 2, -1, 1),
-      more: plane ? c.speed < EASY - 2 : Math.abs(home) < 1.2,
-      less: plane ? c.speed > EASY + 2 : false,
+      more: plane ? c.speed < w.easy - 2 : Math.abs(home) < 1.2,
+      less: plane ? c.speed > w.easy + 2 : false,
       up: low || k.up, down: !low && k.down
     };
   }
@@ -322,7 +347,8 @@ RC.flight = (function () {
   function warning(c) {
     if (!c.away) return '';
     return c.guided ? 'Flying you back to town' :
-      'Leaving the flight area \u00b7 turn back: ' + Math.ceil(GRACE - c.away) + ' s';
+      'Leaving the flight area \u00b7 turn back: ' +
+      Math.ceil((c.kind === 'plane' ? wing(c).grace : GRACE) - c.away) + ' s';
   }
 
   /* ---- flight ---- */
@@ -331,24 +357,27 @@ RC.flight = (function () {
     var p = c.mesh.position, k = edge(c, held(), dt), turn = clamp(k.turn, -1, 1);
     var floor = ground(p), vy = 0;
     if (c.kind === 'plane') {
+      var w = wing(c);
       c.power = clamp(c.power + ((k.more ? 1 : 0) - (k.less ? 1 : 0)) * 0.7 * dt, 0, 1);
-      var drag = 0.0016 * c.speed * c.speed +
-        (c.grounded ? 0.5 + (k.less && c.power === 0 ? 6 : 0) : 0);
-      c.speed = clamp(c.speed + (c.power * 7 - drag - (c.grounded ? 0 : G * Math.sin(c.pitch))) * dt, 0, TOP);
+      var closed = k.less && c.power === 0;
+      var drag = w.drag * c.speed * c.speed +
+        (c.grounded ? 0.5 + (closed ? w.brake : 0) : closed ? w.airbrake : 0);
+      c.speed = clamp(c.speed + (Math.pow(c.power, w.curve) * w.thrust - drag - (c.grounded ? 0 : G * Math.sin(c.pitch))) * dt, 0, w.top);
       if (c.grounded) {
         c.roll = 0;
-        c.yaw -= turn * Math.min(c.speed, 9) / 12 * dt;
+        c.yaw -= turn * Math.min(c.speed, w.steer) / 12 * dt;
         /* the nose comes up only once there is air enough under the wings */
-        c.pitch = toward(c.pitch, k.up && c.speed > ROTATE - 3 ? 0.17 : 0, 0.25 * dt);
-        if (c.speed > ROTATE && c.pitch > 0.08) c.grounded = false;
+        c.pitch = toward(c.pitch, k.up && c.speed > w.rotate - 3 ? 0.17 : 0, 0.25 * dt);
+        if (c.speed > w.rotate && c.pitch > 0.08) c.grounded = false;
       } else {
-        c.roll = toward(c.roll, -turn * (c.guided ? 0.75 : 0.6), 1.1 * dt);
-        c.yaw += G * Math.tan(c.roll) / Math.max(c.speed, 18) * dt;
-        var want = k.up ? 0.24 : k.down ? -0.11 : 0;      /* a descent it can land from */
-        if (p.y > CEILING) want = Math.min(want, 0);
-        var lack = Math.max(0, STALL - c.speed);
+        c.roll = toward(c.roll, -turn * (c.guided ? w.homeBank : w.bank), w.roll * dt);
+        c.yaw += G * Math.tan(c.roll) * w.turn / Math.max(c.speed, 18) * dt;
+        /* a descent it can land from; near the ground a jet flares itself */
+        var want = k.up ? w.climb : k.down ? (p.y - floor < 14 ? w.flare : w.sink) : 0;
+        if (p.y > w.ceiling) want = Math.min(want, 0);
+        var lack = Math.max(0, w.stall - c.speed);
         if (lack) want = -0.35;              /* stalled: the nose drops */
-        c.pitch = toward(c.pitch, want, (lack ? 0.6 : 0.3) * dt);
+        c.pitch = toward(c.pitch, want, (lack ? 0.6 : w.pitch) * dt);
         vy = c.speed * Math.sin(c.pitch) - lack * 0.9;
       }
     } else {
@@ -389,7 +418,7 @@ RC.flight = (function () {
     else if (p.y <= floor && vy >= 0) p.y = floor;       /* just lifting off */
     else if (p.y <= floor) {
       /* touching down */
-      var hard = vy < -4.5 || Math.abs(c.roll) > 0.35 || c.pitch < -0.18 ||
+      var hard = vy < (c.kind === 'plane' ? wing(c).hard : -4.5) || Math.abs(c.roll) > 0.35 || c.pitch < -0.18 ||
         (c.kind === 'heli' && Math.abs(c.speed) > 10);
       p.y = floor;
       if (hard) return crash(c);
@@ -443,6 +472,9 @@ RC.flight = (function () {
       mesh: c.mesh, position: c.mesh.getWorldPosition(v3()),
       cause: d && (d.lift < 1 || d.yaw < 1) ? 'rotor' : 'crash' } }));
     release(c);
+    /* a jet's wreck comes down; it does not hang on the wall it struck */
+    var burst = at.clone();
+    if (c.mesh.userData.jet) at.y = ground(at);
     c.mesh.rotation.set(-0.16, c.yaw, c.roll < 0 ? -0.38 : 0.38);
     c.burnt = RC.carFirefx.burnt(c.mesh);
     RC.core.scene.add(c.burnt.group);
@@ -450,8 +482,8 @@ RC.flight = (function () {
     if (RC.cheats && RC.cheats.invincible) {
       RC.player.state.pos.copy(RC.cheats.escape(at, c.yaw, 10));
       RC.player.hideBody(false);
-    } else RC.app.die(at);
-    if (RC.blast) RC.blast.detonate({ x: at.x, y: at.y + 1, z: at.z }, { kind: 'rocket' });
+    } else RC.app.die(burst);
+    if (RC.blast) RC.blast.detonate({ x: burst.x, y: burst.y + 1, z: burst.z }, { kind: 'rocket' });
     return true;
   }
 
@@ -475,7 +507,8 @@ RC.flight = (function () {
     c.yaw = s.yaw;
     c.speed = s.speed;
     c.grounded = s.grounded;
-    c.power = s.grounded && Math.abs(s.speed) < 1 ? 0.6 : 1;
+    /* a wing shows its pilot's throttle; the rotors only whether they turn */
+    c.power = c.kind === 'plane' ? s.power : s.grounded && Math.abs(s.speed) < 1 ? 0.6 : 1;
     animate(c, dt);
   }
 
@@ -536,7 +569,7 @@ RC.flight = (function () {
       cam.lookAt(c.mesh.localToWorld(v3(eye.x, eye.y - 0.2, eye.z - 8)));
     } else {
       var police = c.mesh.userData.police;
-      var back = c.kind === 'plane' ? 15 : police ? 9 : 14;
+      var back = c.mesh.userData.jet ? 19 : c.kind === 'plane' ? 15 : police ? 9 : 14;
       var want = p.clone().addScaledVector(fwd, -back);
       /* Keep the apron hangar behind the camera at the police pad. */
       if (police) want.addScaledVector(v3(fwd.z, 0, -fwd.x), 6);
@@ -560,6 +593,14 @@ RC.flight = (function () {
   /* a screen without a mouse has the pads, so name those */
   function byTouch() { return !window.matchMedia('(hover:hover) and (pointer:fine)').matches; }
 
+  /* still heading the way it was parked, nose to the runway: straight on
+     from here runs off the far side */
+  function acrossRunway(c) {
+    if (!c.home) return false;
+    var p = c.mesh.position;
+    return Math.cos(c.yaw - c.homeYaw) > 0.5 && Math.hypot(p.x - c.home.x, p.z - c.home.z) < 60;
+  }
+
   function hint(c) {
     var t = byTouch();
     if (c.kind === 'heli') {
@@ -574,11 +615,24 @@ RC.flight = (function () {
       if (c.grounded) return t ? 'Hold Up to lift off \u00b7 or step out' : 'Hold Space to lift off \u00b7 E to step out';
       return (t ? 'Up and Down' : 'Space up \u00b7 Shift down') + ' gently to land \u00b7 let go to hover';
     }
+    var w = wing(c);
+    if (c.mesh.userData.jet && c.grounded && c.speed < 1) {
+      return (acrossRunway(c) ? 'Turn left onto the runway first \u00b7 ' : '') + (t ?
+        'Power to go \u00b7 taxi with \u25c0 \u25b6 \u00b7 Up takes off' :
+        'W power \u00b7 S brake \u00b7 A D turn \u00b7 Space up \u00b7 Shift down \u00b7 Z cockpit \u00b7 E out');
+    }
     if (c.grounded && c.speed < 1) return t ? 'Power to go \u00b7 taxi with \u25c0 and \u25b6' : 'W for power \u00b7 taxi with A and D \u00b7 E to step out';
-    if (c.grounded && c.speed < ROTATE - 3) return c.power > 0.9 ? 'Keep straight, gaining speed' :
+    if (c.grounded && c.speed < w.rotate - 3 && acrossRunway(c)) {
+      return 'Turn left onto the runway now (' + (t ? '\u25c0' : 'A') + '), or ' + (t ? 'Slow' : 'S') + ' to stop';
+    }
+    if (c.grounded && c.speed < w.rotate - 3) return c.power > 0.9 ? 'Keep straight, gaining speed' :
       'Taxi south, turn left onto the runway, then full power';
     if (c.grounded) return t ? 'Hold Up to take off (or Slow to brake)' : 'Hold Space to take off (or S to cut power and brake)';
-    if (c.speed < STALL) return 'STALL \u00b7 push the nose down with ' + (t ? 'Down' : 'Shift') + ' and add power';
+    if (c.speed < w.stall) return 'STALL \u00b7 push the nose down with ' + (t ? 'Down' : 'Shift') + ' and add power';
+    if (c.mesh.userData.jet) {
+      return 'Land: slow to ' + Math.round((w.stall + 10) * 3.6) + ' km/h with ' + (t ? 'Slow' : 'S') + ', then ' +
+        (t ? 'Down' : 'Shift down') + ', wings level';
+    }
     return 'Land: ease power, ' + (t ? 'Down' : 'Shift down') + ' gently, wings level';
   }
 
@@ -726,7 +780,7 @@ RC.flight = (function () {
 
   return {
     crafts: function () { return list; },
-    pose: pose, edge: edge, warning: warning, still: idle, wreck: wreck, stand: stand, watch: watch, look: look,
+    pose: pose, edge: edge, warning: warning, hint: hint, still: idle, wreck: wreck, stand: stand, watch: watch, look: look,
     kick: kick,
     active: function () { return !!flying; },
     update: update,

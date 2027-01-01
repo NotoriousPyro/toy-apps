@@ -1,18 +1,12 @@
-/* Real Car — js/models/landmark-damage.js: how the hospital and the airport
- * take a blow. They are too big, or too round, to come down like a house,
- * and a house's furnished rooms do not belong in them: they keep standing.
+/* Real Car — js/models/landmark-damage.js: the glass of the hospital and the
+ * airport.
  *
- * RC.models.landmarkDamage.holds(name)    'facade': glass breaks and the
- *     wall sheds where struck; 'glass': only glass breaks; null otherwise
  * RC.models.landmarkDamage.windows(name)  glazing modelled as its own parts,
  *     in the building's frame (painted windows are read off the walls) */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
 RC.models.landmarkDamage = (function () {
   'use strict';
-
-  var HOLDS = { hospital: 'facade', airportHangar: 'facade', 'airport-terminal': 'facade',
-    'control-tower': 'glass' };
 
   function pane(x, y, z, nx, nz, w, h) {
     return { x: x, y: y, z: z, nx: nx, nz: nz, w: w, h: h, clear: false };
@@ -37,5 +31,5 @@ RC.models.landmarkDamage = (function () {
     return list;
   }
 
-  return { holds: function (name) { return HOLDS[name] || null; }, windows: windows };
+  return { windows: windows };
 })();

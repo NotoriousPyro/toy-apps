@@ -104,6 +104,7 @@ RC.weapons = (function () {
   'use strict';
 
   var FIRE_INTERVAL_MS = 250;  /* min ms between shots */
+  var SHELL_DAMAGE = 140, SHELL_BREACH = 1.8, SHELL_JOULES = 320000;
   var SHOT_DAMAGE = 12;         /* health points one pistol hit takes off a car */
   var FLASH_TIME = 0.09;       /* s the muzzle flash lives */
   var SPARK_TIME = 0.45;       /* s an impact spark fades */
@@ -429,6 +430,7 @@ RC.weapons = (function () {
       add(o.obj);
     });
     if (RC.homes.active) add(RC.homes.active.inside);
+    if (RC.hospitalFloors && RC.hospitalFloors.group) add(RC.hospitalFloors.group);
     add(RC.car.mesh);
     if (RC.player.state.car) add(RC.player.state.car.mesh);
     RC.player.props.forEach(vehicle);
@@ -513,7 +515,7 @@ RC.weapons = (function () {
     playGunshot();
     RC.crewThreats.record(shooter, origin, hit.point, car ? null : target);
     if (car) {
-      RC.car.health.damage(car.mesh, SHOT_DAMAGE);
+      RC.car.health.damage(car.mesh, SHOT_DAMAGE, null, hit.point);
       var normal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
       spawnSpark(hit.point, normal);
       playImpact();
@@ -569,7 +571,7 @@ RC.weapons = (function () {
     }
     if (!hit) return false;
     var tag = tagOf(hit.object);
-    if (tag && tag.kind === 'car') RC.car.health.damage(tag.root, SHOT_DAMAGE);
+    if (tag && tag.kind === 'car') RC.car.health.damage(tag.root, SHOT_DAMAGE, null, hit.point);
     var normal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
     spawnSpark(hit.point, normal);
     playImpact();
@@ -775,7 +777,9 @@ RC.weapons = (function () {
     var ps = RC.player && RC.player.state;
     /* a wound is a shot, the rest a blast; a car's body takes most of one */
     if (RC.satnavHealth) {
-      RC.satnavHealth.hurt(amount || intensity * (wound ? 25 : ps && ps.mode === 'driving' ? 35 : 110));
+      /* in a tank the armour takes all but the jolt */
+      RC.satnavHealth.hurt(amount || intensity * (wound ? 25 : ps && ps.mode === 'driving' ? 35 :
+        ps && ps.mode === 'tank' ? 12 : 110));
     }
     if (!ps || ps.mode !== 'foot' || !ps.pos || !scene) return;
     /* On foot the figure is visible: blood at the wound, spray and a
@@ -1800,6 +1804,72 @@ RC.weapons = (function () {
     return hit || null;
   }
 
+  /* What a tank shell meets on one step of its way. The player is solid
+     for it too, unless the shell has left their own gun. */
+  function shellMeets(from, step, gun) {
+    if (!camera || !scene) discover();
+    if (!scene) return null;
+    if (!ray) ray = new THREE.Raycaster();
+    tagMovingCars();
+    tagWorldCars();
+    shellFrom = gun;
+    var hit = meets(from, step);
+    shellFrom = null;
+    return hit;
+  }
+
+  /* The shell itself strikes that thing: nothing round it is harmed.
+     -> 'car', 'person', 'aircraft', 'player' or 'solid' */
+  function shellStrike(hit, dir, gun, byPlayer, sparingWalls) {
+    var ps = RC.player && RC.player.state, own = [RC.car.mesh];
+    if (ps && ps.car) own.push(ps.car.mesh);
+    var tanks = ((RC.armyResponse && RC.armyResponse.units) || []).map(function (u) { return u.tank; });
+    if (RC.tankDrive) tanks.push(RC.tankDrive.tank);
+    if (RC.lanTanks) tanks = tanks.concat(RC.lanTanks.tanks());
+    tanks.forEach(function (t) { if (t) own.push(t.group); });
+    /* a friend, or the car one drives: their own machine takes the harm */
+    if (RC.lan && RC.lan.id && RC.lanCombat && RC.lanCombat.shelled(hit.object, SHELL_DAMAGE, dir)) {
+      if (tagOf(hit.object) && tagOf(hit.object).kind === 'person') spawnBlood(hit.point, tagOf(hit.object).root, dir);
+      return 'friend';
+    }
+    var tag = tagOf(hit.object), car = null, figure = false;
+    for (var o = hit.object; o; o = o.parent) {
+      if (own.indexOf(o) >= 0 && o !== gun) car = o;
+      if (o.userData.ownPlayer) figure = true;
+    }
+    if (!car && tag && tag.kind === 'car') car = tag.root;
+    if (car) {
+      /* an army tank nobody has taken wears the armour of one that is */
+      var bare = !car.userData.armour && !car.userData.plate && tanks.some(function (t) { return t && t.group === car; });
+      RC.car.health.damage(car, bare ? SHELL_DAMAGE * 0.12 : SHELL_DAMAGE, null, hit.point, true);
+      return 'car';
+    }
+    if (tag && tag.kind === 'person') {
+      spawnBlood(hit.point, tag.root, dir);
+      if (!tag.root.userData.lanSeat && startFall(tag.root, dir) && byPlayer) {
+        reportPersonHarm(tag.root, hit.point);
+      }
+      return 'person';
+    }
+    if (tag && tag.kind === 'aircraft') {
+      RC.airPursuit.damage(SHELL_DAMAGE);
+      return 'aircraft';
+    }
+    if (figure && ps && ps.mode === 'foot') {
+      playerBlastHarm(0, { x: hit.point.x - dir.x, z: hit.point.z - dir.z }, 1);
+      return 'player';
+    }
+    if (sparingWalls) return 'solid';
+    /* a wall gives way where it is struck, as far as the shell is wide */
+    /* just outside it: a wall counts only a burst that is in front of it */
+    var at = hit.point.clone().addScaledVector(dir, -0.4);
+    if (RC.buildingDamage && RC.buildingDamage.blast) {
+      RC.buildingDamage.blast(at, SHELL_BREACH, SHELL_JOULES);
+    }
+    if (RC.furnitureImpact) RC.furnitureImpact.blast(at, SHELL_BREACH, SHELL_JOULES);
+    return 'solid';
+  }
+
   function burst(f, at) {
     scene.remove(f.mesh);
     if (f.ghost) return;
@@ -1968,6 +2038,8 @@ RC.weapons = (function () {
   }
 
   var keepSolids = false, solidsKept = null;
+  /* the gun a shell has left: it is all that the shell passes through */
+  var shellFrom = null;
 
   /* Everything a shot can meet is chosen before the ray is cast: testing
      his own skin and the road paint, only to drop the hit, cost most of
@@ -1978,7 +2050,10 @@ RC.weapons = (function () {
     var solids = [];
     (function gather(o) {
       /* nor does a light: the helicopter's beam and its pool */
-      if (o.userData.ownPlayer || o.userData.lightOverlay) return;
+      if ((shellFrom ? o === shellFrom : o.userData.ownPlayer) || o.userData.lightOverlay) return;
+      /* a shell asks at every step: what is hidden, such as the figure
+         of a seated driver, is not worth its cost */
+      if (shellFrom && !o.visible) return;
       if (!o.userData.weaponEffect && !NO_STOP.test(o.name) && !outOfReach(o, cast)) solids.push(o);
       for (var i = 0; i < o.children.length; i++) gather(o.children[i]);
     })(scene);
@@ -2112,7 +2187,7 @@ RC.weapons = (function () {
         struck = true;
         if (hit.tag.kind === 'car' && RC.car && RC.car.health &&
             typeof RC.car.health.damage === 'function') {
-          RC.car.health.damage(hit.tag.root, long ? long.damage : SHOT_DAMAGE);
+          RC.car.health.damage(hit.tag.root, long ? long.damage : SHOT_DAMAGE, null, hit.point);
         }
         state.lastHit = hit.tag.kind;
         if (result.hit !== 'person') {
@@ -2381,6 +2456,8 @@ RC.weapons = (function () {
     playGunshot: playGunshot,
     coverCandidates: coverCandidates,
     policeCover: policeCover,
+    shellMeets: shellMeets,
+    shellStrike: shellStrike,
     knock: knock,
     heard: heard,
     impact: impact,

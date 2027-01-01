@@ -356,32 +356,40 @@ RC.furnitureImpact = (function () {
     });
   }
 
-  function clearAll() {
-    moving = [];
-    saved = {};
-    if (!RC.homes) return;
-    RC.homes.list.forEach(function (home) {
-      var inside = home.inside;
-      if (!inside || !inside.userData.state) return;
-      Object.keys(inside.userData.state).forEach(function (i) {
-        var p = inside.userData.pieces[i], still = { dx: 0, dz: 0, turn: 0 };
-        if (inside.userData.state[i].broken) inside.userData.colliders.push.apply(inside.userData.colliders, p.colliders);
-        set(inside, p, still);
-        pose(p, still, still, 1, false);
-        done(p);
-      });
-      inside.userData.state = {};
-      (inside.userData.shaded || []).forEach(function (was, geo) {
-        [geo.attributes.color, geo.attributes.lampTint].forEach(function (attr, n) {
-          attr.array.set(was[n]);
-          attr.needsUpdate = true;
-        });
+  /* the furniture of one home where it was built; what was taken stays taken */
+  function putBack(home) {
+    delete saved[home.id];
+    moving = moving.filter(function (m) { return m.home !== home; });
+    var inside = home.inside;
+    if (!inside || !inside.userData.state) return;
+    Object.keys(inside.userData.state).forEach(function (i) {
+      var p = inside.userData.pieces[i], still = { dx: 0, dz: 0, turn: 0 };
+      if (inside.userData.state[i].broken) inside.userData.colliders.push.apply(inside.userData.colliders, p.colliders);
+      set(inside, p, still);
+      pose(p, still, still, 1, false);
+      done(p);
+    });
+    inside.userData.state = {};
+    (inside.userData.shaded || []).forEach(function (was, geo) {
+      [geo.attributes.color, geo.attributes.lampTint].forEach(function (attr, n) {
+        attr.array.set(was[n]);
+        attr.needsUpdate = true;
       });
     });
   }
 
+  function restore(shell) {
+    ((RC.homes && RC.homes.list) || []).forEach(function (home) { if (home.shell === shell) putBack(home); });
+  }
+
+  function clearAll() {
+    moving = [];
+    saved = {};
+    if (RC.homes) RC.homes.list.forEach(putBack);
+  }
+
   return {
     movable: function (name) { return !!KINDS[name]; },
-    blast: blast, strike: strike, update: update, clear: clearAll
+    blast: blast, strike: strike, update: update, clear: clearAll, restore: restore
   };
 })();
