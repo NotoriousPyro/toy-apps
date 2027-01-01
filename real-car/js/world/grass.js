@@ -166,6 +166,7 @@ RC.worldParts.grass = function (W) {
           'bladeTip = tip;',
           'bladeAt = (instanceMatrix * vec4(position, 1.0)).xz;'
         ].join('\n'));
+      RC.models.grassCabin.cut(shader, 0.15);
       /* the colour of the lawn under it, as world.js tints it */
       shader.fragmentShader = 'uniform sampler2D tile; uniform sampler2D lawn;\n' +
         'varying float bladeTip; varying vec2 bladeAt;\n' +
@@ -215,6 +216,8 @@ RC.worldParts.grass = function (W) {
 
   /* once per rendered frame, with the camera about to draw */
   function update(scene, camera) {
+    /* before any way out: the verges stand without the lawn blades too */
+    RC.models.grassCabin.update();
     var state = RC.app && RC.app.getState && RC.app.getState();
     var on = !RC.sceneryQuality.off && (state === 'play' || state === 'passed') && camera.position.y < 12;
     if (mesh) mesh.visible = on;

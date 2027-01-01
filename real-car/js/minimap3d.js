@@ -831,6 +831,14 @@ RC.minimap3d = (function () {
     mark(ink, x, y, angle);
   }
 
+  var beacon = null;           /* where the mission's beacon was put this frame */
+
+  /* the friends of a LAN game, laid out for one of the two maps */
+  function friendMarks(map) {
+    var friends = RC.lanWorld && RC.lanWorld.friends ? RC.lanWorld.friends() : [];
+    return friends.length ? RC.minimapFriends.layout(friends, map) : [];
+  }
+
   function drawStreet(ctx, view) {
     RC.policeRadar.draw(ctx, view.project);
     var t = RC.satnav.state.target;
@@ -900,6 +908,8 @@ RC.minimap3d = (function () {
         return true;
       });
     });
+    RC.minimapFriends.draw(ctx, friendMarks({ width: view.width, height: view.height, r: 9,
+      project: view.project, taken: [{ x: player.x, y: player.y, w: 12 }] }));
   }
 
   function choose(place) {
@@ -1054,9 +1064,19 @@ RC.minimap3d = (function () {
     reveal(center, Math.max(7, lastH * 0.06));
     if (markerGroup.visible) reveal(markerGroup.position, 7);
     ink.restore();
+    var before = occupied.length;
     northMark(heading);
     compactPin(center, heading);
     var small = lastH < 120;
+    /* placed before the pins so those keep off them, drawn over everything */
+    var me = screenPoint(center), taken = occupied.slice(before);
+    if (beacon) taken.push(beacon);
+    if (me) taken.push({ x: me.x, y: me.y, w: Math.max(7, lastH * 0.065) });
+    /* the health figure sits on the bottom of the rim (satnav-health.js) */
+    if (!expanded) taken.push({ x: lastW / 2, y: lastH, w: 18 });
+    var friends = friendMarks({ width: lastW, height: lastH, round: !expanded, r: small ? 6 : 7,
+      center: center, heading: heading, project: screenPoint, taken: taken });
+    friends.forEach(function (f) { occupied.push({ x: f.x, y: f.y, w: f.r, h: f.r }); });
     var radius = small ? 8 : 10, pins = [];
     destinations().forEach(function (p) {
       if (RC.satnav.state.status === 'driving' && RC.satnav.state.target.id === p.id) return;
@@ -1110,6 +1130,7 @@ RC.minimap3d = (function () {
     // The title is outside the map canvas. It can name the nearest
     // unlabelled pin without covering a road or displacing the pin.
     compactTitle(callout);
+    RC.minimapFriends.draw(ink, friends);
   }
 
   /* ---------- public API ---------- */
@@ -1324,8 +1345,11 @@ RC.minimap3d = (function () {
     updateBlips(st.pos, dartScale * 0.55, turn);
     var m = missionMarker();
     var show = m && markerIsActive(m);
-    if (show) placeMarker(m, st, turn);
-    else { markerGroup.visible = false; edgeDot.hidden = true; }
+    beacon = null;
+    if (show) {
+      placeMarker(m, st, turn);
+      beacon = occupied[occupied.length - 1];
+    } else { markerGroup.visible = false; edgeDot.hidden = true; }
     renderer.render(scene, camera);
     reserve(st.pos, Math.max(10, lastH * 0.065));
     drawPlaces(st.pos, turn);

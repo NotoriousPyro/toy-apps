@@ -18,6 +18,46 @@
  */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
+
+/* The floor of the driver's view lies lower than the grass stands, so no
+   tuft grows within the outline of the car he looks out of. One outline for
+   the lawn (world/grass.js) and the verges: cabin is x, z and the turn's
+   cosine and sine, half its half width and length, negative for none. */
+RC.models.grassCabin = (function () {
+  'use strict';
+  var uniforms = null;
+
+  function make() {
+    return uniforms || (uniforms = {
+      cabin: { value: new THREE.Vector4(0, 0, 1, 0) },
+      cabinHalf: { value: new THREE.Vector2(-10, -10) }
+    });
+  }
+
+  function update() {
+    var u = make(), ps = RC.player && RC.player.state;
+    var inside = ps && ps.mode !== 'foot' && RC.camera.getMode() === 'cockpit';
+    if (!inside) { u.cabinHalf.value.set(-10, -10); return; }
+    var car = RC.car.state, size = (RC.car.mesh.userData.size) || { x: 1.9, z: 4.6 };
+    u.cabin.value.set(car.pos.x, car.pos.z, Math.cos(car.heading), Math.sin(car.heading));
+    u.cabinHalf.value.set(size.x / 2, size.z / 2);
+  }
+
+  /* for onBeforeCompile of an instanced grass; reach: how far a tuft spreads */
+  function cut(shader, reach) {
+    Object.assign(shader.uniforms, make());
+    shader.vertexShader = 'uniform vec4 cabin; uniform vec2 cabinHalf;\n' +
+      shader.vertexShader.replace('#include <begin_vertex>', [
+        '#include <begin_vertex>',
+        'vec2 fromCar = instanceMatrix[3].xz - cabin.xy;',
+        'vec2 inCar = vec2(fromCar.x * cabin.z - fromCar.y * cabin.w, fromCar.x * cabin.w + fromCar.y * cabin.z);',
+        'if (all(lessThan(abs(inCar), cabinHalf + ' + reach.toFixed(2) + '))) transformed *= 0.0;'
+      ].join('\n'));
+  }
+
+  return { update: update, cut: cut, uniforms: make };
+})();
+
 RC.models.vergeGrass = (function () {
   'use strict';
   var KINDS = 3;            /* 0 short, 1 tall tuft, 2 seed heads */
@@ -137,6 +177,7 @@ RC.models.vergeGrass = (function () {
     var group = new THREE.Group();
     group.name = 'verge-grass';
     var material = new THREE.MeshLambertMaterial({ vertexColors: true });
+    material.onBeforeCompile = function (shader) { RC.models.grassCabin.cut(shader, 0.55); };
     var total = [0, 0, 0];
     spots.forEach(function (s) { total[s.kind] += 1; });
     var meshes = [];

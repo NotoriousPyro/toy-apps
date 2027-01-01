@@ -465,7 +465,9 @@ RC.audio = (function () {
     if (ps && ps.mode === 'foot' && ps.pos) {
       return { x: ps.pos.x, z: ps.pos.z, h: ps.heading || 0 };
     }
-    var st = (RC.car && RC.car.state) || null;
+    /* in a friend's car he hears from there, not from his own, parked */
+    var rides = ps && ps.mode === 'passenger' && RC.lanVehicles;
+    var st = rides ? RC.lanVehicles.dials(null) : (RC.car && RC.car.state) || null;
     if (!st || !st.pos) return null;
     return { x: st.pos.x, z: st.pos.z, h: st.heading || 0 };
   }
@@ -512,6 +514,17 @@ RC.audio = (function () {
          forward (-sin h, -cos h), so right is (cos h, -sin h) */
       var relX = dx * Math.cos(pf.h) - dz * Math.sin(pf.h);
       out.push({ v: v, type: type, d: d, relX: relX });
+    }
+    /* friends' cars are drawn apart from the traffic */
+    if (RC.lanVehicles && RC.lan && RC.lan.id) {
+      RC.lanVehicles.meshes(function (mesh) {
+        if (!mesh.userData.sirenActive) return;
+        var at = mesh.position, far = Math.hypot(at.x - pf.x, at.z - pf.z);
+        if (far > SIREN_FAR) return;
+        out.push({ v: mesh, d: far,
+          type: mesh.name === 'fire-truck' ? 'fire' : mesh.name === 'ambulance' ? 'ambulance' : 'police',
+          relX: (at.x - pf.x) * Math.cos(pf.h) - (at.z - pf.z) * Math.sin(pf.h) });
+      });
     }
     return out;
   }
@@ -1082,9 +1095,30 @@ RC.audio = (function () {
     };
   }
 
+  var honking = null;
+
   function horn(down) {
     var s = synth();
     if (s && typeof s.horn === 'function') s.horn(down);
+    if (honking) { clearInterval(honking); honking = null; }
+    if (!down || !RC.lan || !RC.lan.id) return;
+    /* the others are told again while it is held, as long as it can sound */
+    var left = 3;
+    function tell() {
+      var at = RC.car.state.pos;
+      RC.lan.send('horn', [Math.round(at.x * 10), Math.round(at.z * 10)]);
+      if (!--left && honking) { clearInterval(honking); honking = null; }
+    }
+    tell();
+    honking = setInterval(tell, 450);
+  }
+
+  /* a friend's horn, heard from where he is */
+  function farHorn(x, z) {
+    var s = synth(), pf = playerFrame();
+    if (!s || !s.trafficHorn || !pf || appState() !== 'play') return;
+    s.trafficHorn(Math.hypot(x - pf.x, z - pf.z),
+      (x - pf.x) * Math.cos(pf.h) - (z - pf.z) * Math.sin(pf.h), 0.5);
   }
 
   /* ---- button-click mapping  ---- */
@@ -1214,7 +1248,7 @@ RC.audio = (function () {
     arrest: arrest,
     updateSkid: updateSkid,
     skidInfo: skidInfo,
-    horn: horn,
+    horn: horn, farHorn: farHorn,
     setMuted: setMuted,
     isMuted: isMuted,
     engineInfo: engineInfo,

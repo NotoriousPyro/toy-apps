@@ -131,19 +131,41 @@ RC.extraWeapons = (function () {
       : 'press ' + g.key.replace('Digit', '') + ', or hold Q to choose it');
   }
 
-  /* ---- in his hands ---- */
+  /* the flash at the mouth of a long gun: a round glow, not the bare square */
+  var glow = null;
+  function glowMap() {
+    if (glow || typeof document === 'undefined') return glow;
+    var c = document.createElement('canvas');
+    c.width = c.height = 64;
+    var g = c.getContext('2d');
+    if (!g) return null;
+    var d = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    d.addColorStop(0, 'rgba(255,250,225,1)');
+    d.addColorStop(0.3, 'rgba(255,214,120,0.8)');
+    d.addColorStop(1, 'rgba(255,150,40,0)');
+    g.fillStyle = d;
+    g.fillRect(0, 0, 64, 64);
+    return (glow = new THREE.CanvasTexture(c));
+  }
 
-  function prop(id) {
-    if (props[id]) return props[id];
-    var gun = props[id] = RC.models.extraWeapons.make(id);
-    gun.userData.ownPlayer = true;
-    var flash = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0xffd27a, transparent: true,
+  function armed(gun, id) {
+    var flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowMap(), transparent: true,
       depthWrite: false, blending: THREE.AdditiveBlending }));
     flash.scale.setScalar(id === 'shotgun' ? 0.3 : 0.18);
     flash.visible = false;
     flash.userData.weaponEffect = true;
     gun.userData.muzzle.add(flash);
     gun.userData.flash = flash;
+    return gun;
+  }
+
+  /* ---- in his hands ---- */
+
+  function prop(id) {
+    if (props[id]) return props[id];
+    var gun = props[id] = RC.models.extraWeapons.make(id);
+    gun.userData.ownPlayer = true;
+    armed(gun, id);
     return gun;
   }
 
@@ -167,7 +189,7 @@ RC.extraWeapons = (function () {
 
   return {
     GUNS: GUNS, IDS: IDS, ammo: ammo, grant: grant, collect: collect, empty: empty,
-    reload: reload, update: update, pickups: pickups, collected: collected, pose: pose, prop: prop,
+    reload: reload, update: update, pickups: pickups, collected: collected, pose: pose, prop: prop, armed: armed,
     owned: function (id) { return !!(stock[id] && stock[id].owned); },
     /* for a LAN game (lan/state.js): seconds each one stays taken */
     spots: function () { return stands.map(function (s) { return Math.max(0, s.wait); }); },

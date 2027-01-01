@@ -120,6 +120,15 @@ RC.lanAircraft = (function () {
     return Object.keys(said).some(function (i) { return said[i].by === id && said[i].row[8] & PILOTED; });
   }
 
+  /* the aircraft that seat flies or rides in, or null */
+  function meshOf(id) {
+    var s = crew.find(function (c) { return c[0] === id; });
+    var i = s ? s[1] : Object.keys(said).find(function (k) {
+      return said[k].by === id && said[k].row[8] & PILOTED;
+    });
+    return i === undefined ? null : crafts()[i].mesh;
+  }
+
   /* A pilot says where his aircraft is. False when it cannot be. */
   function accept(id, r) {
     var i = r[0], c = crafts()[i], old = said[i], now = performance.now();
@@ -402,7 +411,7 @@ RC.lanAircraft = (function () {
     net.on('leave', gone);
   }
 
-  return { init: init, update: update, rideable: rideable, ride: ride, leave: leave,
+  return { init: init, update: update, rideable: rideable, ride: ride, leave: leave, meshOf: meshOf,
     get riding() { return riding; },
     /* what the dials and the map show a passenger */
     dials: function (own) {

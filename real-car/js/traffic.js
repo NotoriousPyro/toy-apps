@@ -980,6 +980,15 @@ RC.traffic = (function () {
      is not free it waits; the keep-distance block below holds it
      there. Dormant until dispatch sets userData.sirenActive. Returns
      the swerve target to hold this frame, 0 when not overtaking. */
+  /* How far short of the player's middle v comes to a stand. A tall one
+     behind a standing player stays clear of the chase camera too. */
+  function gapBehind(v, parked) {
+    var size = v.mesh && v.mesh.userData.size;
+    if (!parked || !size || !(size.height > 2)) return 5.5;
+    var camera = RC.data && RC.data.tuning && RC.data.tuning.camera;
+    return (camera ? camera.chaseDistance : 8) + size.z / 2 + 1;
+  }
+
   function playerParked(pp) {
     return !!(pp && RC.car && RC.car.state && Math.abs(RC.car.state.speed || 0) < 2);
   }
@@ -2009,14 +2018,15 @@ RC.traffic = (function () {
       var slowLeft = sirenUnit ? -2.7 : -1.0;
       var inSlow = (nearL + out > slowLeft + 1.05 && nearR < 2.15) ||
                    (turned && nearL > -1.25 && nearR < 1.25);
+      var keep = gapBehind(v, !sirenUnit && playerParked(pp));
       if (sirenOn && ahead > 0 && (inSlow ||
           (distToNode < 10 && dist < 9 && !v.overtake &&
            !(playerParked(pp) && (nearL < -1.25 || nearR > 1.25))))) {
-        var playerRoom = Math.max(0, dist - 5.5);
+        var playerRoom = Math.max(0, dist - keep);
         target = Math.min(target, Math.sqrt(2 * BRAKE * playerRoom));
       }
-      if (ahead > 0 && dist < 14 && inSlow) {
-        target = Math.min(target, Math.max(0, (dist - 5.5) * 1.2));
+      if (ahead > 0 && dist < keep + 8.5 && inSlow) {
+        target = Math.min(target, Math.max(0, (dist - keep) * 1.2));
       }
     }
 
@@ -3382,6 +3392,7 @@ RC.traffic = (function () {
   }
 
   return {
+    gapBehind: gapBehind,
     mirror: mirror,
     build: buildMesh,
     init: init,

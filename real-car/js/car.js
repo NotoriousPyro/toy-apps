@@ -183,6 +183,7 @@ RC.car = (function () {
   var tailLamp = null, tailBase = 1;
   var shadowGround = 0;
   var gaugeUpdate = null;       /* cockpit dashboard userData.updateGauges */
+  var driverPose = null;        /* cockpit driver: feet on the pedals, arms */
   var cockpit = false;
   var wheelAngle = 0;           /* road wheel, degrees right */
   var tyres = RC.tyreForces.create();
@@ -1624,6 +1625,11 @@ RC.car = (function () {
     passenger.position.x = 0.56;
     g.add(passenger);
     g.add(c.frame());
+    var driver = c.driver && c.driver();
+    if (driver) {
+      g.add(driver);
+      driverPose = driver.userData.update;
+    }
     g.visible = false;
     return g;
   }
@@ -2866,6 +2872,7 @@ RC.car = (function () {
       if (wheels[i].userData.spin) wheels[i].userData.spin.rotation.x = 0;
     }
     if (wheelSpin) wheelSpin.rotation.z = 0;
+    if (driverPose) driverPose(1, false, false);
     if (tailLamp) tailLamp.material.emissiveIntensity = tailBase;
     if (updateLights) updateLights();
     if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer);
@@ -3588,6 +3595,8 @@ RC.car = (function () {
       exteriorWheel.visible = !panels.doorLeft.pivot.visible || !panels.doorRight.pivot.visible;
       exteriorWheel.userData.wheel.rotation.z = wheelSpin.rotation.z;
     }
+    /* backing up, the "brake" key is the accelerator */
+    if (driverPose && cockpit) driverPose(dt, !braking && !!(throttle || brake), braking);
     /* Reverse drive does not light the brake lamps. */
     if (tailLamp) tailLamp.material.emissiveIntensity = braking ? tailBase * 3 : tailBase;
     if (updateLights) updateLights();

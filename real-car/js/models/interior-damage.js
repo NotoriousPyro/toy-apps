@@ -207,7 +207,7 @@ RC.models.interiorDamage = (function () {
 
   function targets(body) {
     var list = [];
-    function take(o) { if (o.isMesh && !o.isInstancedMesh) list.push(o); }
+    function take(o) { if (o.isMesh && !o.isInstancedMesh && !o.userData.edges) list.push(o); }
     var home = homeOf(body);
     if (home && home.inside) home.inside.children[0].children.forEach(take);
     if (home && home.upper) home.upper.forEach(function (room) { if (room) room.traverse(take); });
@@ -229,7 +229,8 @@ RC.models.interiorDamage = (function () {
       return dx * dx + dy * dy + dz * dz > SMALL * SMALL;
     }
     for (var k = 0; k < b.length; k += 3) if (far(k)) return false;
-    if (done.geo !== done.bare) {      /* else it is what is drawn already */
+    /* else it is drawn from these very numbers already */
+    if (done.geo.attributes.position !== was) {
       var from = done.geo.userData.from, now = done.geo.attributes.position, a = now.array;
       if (!from) return false;
       for (var n = 0; n < from.length; n++) {
@@ -270,7 +271,7 @@ RC.models.interiorDamage = (function () {
         job = h.job = { mesh: mesh, key: key, was: was, bare: bare,
           moved: bare.attributes.position.version,
           at: bare.attributes.position.array.slice(),
-          cut: RC.buildingDamage.carve(bare, toBody.multiply(mesh.matrixWorld), boxes) };
+          cut: RC.buildingDamage.carve(bare, toBody.multiply(mesh.matrixWorld), boxes, true) };
       }
       /* a room of many thousand faces: a few ms of it a frame */
       var until = performance.now() + SLICE, step;
@@ -281,16 +282,46 @@ RC.models.interiorDamage = (function () {
     return false;
   }
 
+  /* A cut shape borrows the whole one's lists: throwing it away as it is
+     would take them off the graphics card, to be sent all over again. */
+  function free(geo) {
+    /* let go of only for the card: somebody may be half way through reading it */
+    var lists = geo.attributes;
+    geo.attributes = {};
+    geo.dispose();
+    geo.attributes = lists;
+  }
+
+  /* the pieces of the triangles a hole runs through, drawn beside the rest */
+  function addEdges(mesh, geo) {
+    var edges = new THREE.Mesh(geo, mesh.material);
+    edges.name = mesh.name + '-edges';
+    edges.userData.edges = true;
+    edges.renderOrder = mesh.renderOrder;
+    edges.castShadow = mesh.castShadow;
+    edges.receiveShadow = mesh.receiveShadow;
+    mesh.add(edges);
+    edges.updateMatrixWorld(true);
+  }
+
+  function dropEdges(mesh) {
+    mesh.children.filter(function (o) { return o.userData.edges; }).forEach(function (o) {
+      o.removeFromParent();
+      o.geometry.dispose();
+    });
+  }
+
   function put(body, job, cut) {
     var mesh = job.mesh, bare = job.bare;
     house(body).job = null;
     RC.buildingDamage.straight(body, function () {
       var was = mesh.geometry, geo = bare;
+      dropEdges(mesh);
       if (cut) {
-        cut.took.dispose();
         geo = cut.keep;
+        if (geo.edges) addEdges(mesh, geo.edges);
       }
-      if (was !== bare && was !== geo) was.dispose();
+      if (was !== bare && was !== geo) free(was);
       mesh.geometry = geo;
       mesh.userData.holed = { key: job.key, geo: geo, bare: bare, moved: job.moved, at: job.at };
     });
@@ -422,7 +453,8 @@ RC.models.interiorDamage = (function () {
       targets(body).forEach(function (mesh) {
         var done = mesh.userData.holed;
         if (!done) return;
-        if (mesh.geometry === done.geo && done.geo !== done.bare) { mesh.geometry = done.bare; done.geo.dispose(); }
+        dropEdges(mesh);
+        if (mesh.geometry === done.geo && done.geo !== done.bare) { mesh.geometry = done.bare; free(done.geo); }
         delete mesh.userData.holed;
       });
     });

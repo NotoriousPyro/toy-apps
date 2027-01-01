@@ -139,6 +139,7 @@ RC.lanLobby = (function () {
   }
 
   var receiving = false;
+  var HOST_PAGE = 'https://notoriouspyro.github.io/toy-apps/real-car/play-together/';
 
   function playerName(id) { return RC.lanNames.of(id); }
 
@@ -209,10 +210,10 @@ RC.lanLobby = (function () {
       else if (!lan.role) {
         nameBox();
         incoming(false);
+        if (RC.lanLocal && !RC.lanLocal.served) hostHelp();
       }
     } else {
-      if (RC.lanLocal && !RC.lanLocal.served) box.append(element('p', 'help',
-        'No codes needed if one computer runs the Real Car host program and everybody opens the address it shows.'));
+      if (RC.lanLocal && !RC.lanLocal.served) hostHelp();
       else if (RC.lanLocal) box.append(button('btn-lan-list', 'Back to the list', 'secondary', function () {
         codes = false;
         draw();
@@ -238,6 +239,16 @@ RC.lanLobby = (function () {
     }
     if (peers.length && !code && !busy) box.append(element('p', 'help', 'Close and resume to play together.'));
     head.lastChild.focus({ preventScroll: true });
+  }
+
+  /* for a page that no host program serves: how to get one */
+  function hostHelp() {
+    var get = element('a', 'lan-other', 'Get the host program and instructions');
+    get.href = HOST_PAGE;
+    get.target = '_blank';        /* the game stays open */
+    get.rel = 'noopener';
+    box.append(element('p', 'help',
+      'No codes needed if one computer runs the Real Car host program and everybody opens the address it shows.'), get);
   }
 
   /* for the codes; the host program's list has its own */

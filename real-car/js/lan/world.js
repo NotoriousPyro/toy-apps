@@ -1,6 +1,7 @@
 /* Real Car — what a LAN game (session.js) shows: the friends walking about.
  *
- * RC.lanWorld = { init(), update(dt), avatar(id) -> { root, mode } or null }
+ * RC.lanWorld = { init(), update(dt), avatar(id) -> { root, mode } or null,
+ *                friends() -> [{ id, letter, colour, pos }] }
  *
  * The host resolves on-foot movement. Motion owns the wire format and timing. */
 window.RC = window.RC || {};
@@ -96,6 +97,11 @@ RC.lanWorld = (function () {
     var a = avatars[id];
     if (!a) return;
     delete avatars[id];
+    dispose(a);
+  }
+
+  function dispose(a) {
+    RC.lanArms.dispose(a);
     a.restore();
     RC.core.scene.remove(a.root);
     a.root.traverse(function (o) { if (o.isSkinnedMesh) { o.skeleton.dispose(); o.geometry.dispose(); } });
@@ -113,26 +119,81 @@ RC.lanWorld = (function () {
     if (a.trail.length > 20) a.trail.shift();
   }
 
-  function show(a, dt) {
+  function stand(a, h) {
+    a.fall = null;
+    a.root.rotation.set(0, h, 0, 'XYZ');
+    a.rig.armR.parent.rotation.x = a.rig.armL.rotation.z = a.rig.armR.rotation.z = 0;
+    a.gait.rest();
+  }
+
+  /* Down and up again as the friend's own game has it (motion.js). The dead
+     are combat.js's. */
+  function knocked(a, p) {
+    var down = !!(p.pose & 32);
+    if (down === !!a.knocked || a.dead) return;
+    a.knocked = down;
+    if (down) {
+      if (a.fall) return;                   /* a friend's blow floored them here already */
+      var way = p.pose & 64 ? -1 : 1;       /* on his face: pushed forwards */
+      a.fight.stop();
+      a.fall = RC.player.fallFrom(way * Math.sin(p.h), way * Math.cos(p.h), p.h);
+    } else if (a.fall) stand(a, p.h);
+  }
+
+  /* behind the wheel or in a passenger's seat, as the car stands */
+  function seat(a, at) {
+    var mesh = at.mesh;
+    if (a.in !== mesh) {
+      var door = RC.models.vehicleAccess.get(mesh, -1);
+      a.wheel = door ? door.seat.clone() : new THREE.Vector3(-0.4, 0.6, -0.1);
+      a.in = mesh;
+    }
+    mesh.updateMatrixWorld();
+    a.root.position.set(at.seat % 2 ? -a.wheel.x : a.wheel.x, a.wheel.y - 0.91,
+      a.wheel.z + (at.seat > 1 ? 0.85 : 0.09)).applyMatrix4(mesh.matrixWorld);
+    mesh.getWorldQuaternion(a.root.quaternion);
+    limbs(a.rig, 1.88, -0.8, 0.85, 1.05);
+    a.root.visible = true;
+    a.label.visible = a.shadow.visible = false;
+  }
+
+  function limbs(rig, leg, knee, arm, elbow) {
+    ['L', 'R'].forEach(function (side) {
+      rig['leg' + side].rotation.set(leg, 0, 0);
+      rig['knee' + side].rotation.set(knee, 0, 0);
+      rig['arm' + side].rotation.set(arm, 0, 0);
+      rig['elbow' + side].rotation.set(elbow, 0, 0);
+    });
+  }
+
+  function show(a, dt, id) {
     var p = RC.lanMotion.sample(a.trail);
     a.mode = p.m;
+    var at = !p.m && RC.lanVehicles.sitting(id);
+    if (at) { RC.lanArms.restore(a); a.crouch.restore(); return seat(a, at); }
+    if (a.in) {
+      a.in = null;
+      limbs(a.rig, 0, 0, 0, 0);
+      a.root.rotation.set(0, p.h, 0);
+      a.root.position.set(p.x, p.y, p.z);
+      a.gait.rest();
+    }
     a.root.visible = a.label.visible = a.shadow.visible = p.m === 1;
     if (!p.m) return;
+    RC.lanArms.restore(a);
     a.fight.restore();
+    knocked(a, p);
     if (a.fall) {
       /* the dead stay down: stop short of getting up */
       if (RC.player.fallOn(a.fall, a.dead ? Math.min(dt, Math.max(0, 1.3 - a.fall.t)) : dt)) {
-        var floor = RC.car.groundHeight(p.x, p.z);
+        var floor = a.knocked ? p.y : RC.car.groundHeight(p.x, p.z);
         a.crouch.restore();
         RC.player.layFall(a.fall, a.root, a.rig, p.x, floor, p.z);
         a.shadow.position.set(p.x, floor + 0.015, p.z);
         a.label.position.set(p.x, floor + 1.2, p.z);
         return;
       }
-      a.fall = null;
-      a.root.rotation.set(0, p.h, 0, 'XYZ');
-      a.rig.armR.parent.rotation.x = a.rig.armL.rotation.z = a.rig.armR.rotation.z = 0;
-      a.gait.rest();
+      stand(a, p.h);
     }
     var speed = Math.hypot(p.x - a.root.position.x, p.z - a.root.position.z) / Math.max(dt, 0.001);
     a.root.position.set(p.x, p.y, p.z);
@@ -146,7 +207,32 @@ RC.lanWorld = (function () {
     a.crouch.update(dt, { down: !!(p.pose & 2), peek: !!(p.pose & 4),
       lean: p.pose & 8 ? -1 : p.pose & 16 ? 1 : 0, speed: speed });
     a.fight.update(dt);
+    if (!a.dead) RC.lanArms.show(a, a.root.userData.lanSeat, dt);
     a.label.position.set(p.x, p.y + 2.05 - 0.5 * a.crouch.amount, p.z);
+  }
+
+  /* Through the windows of a car with friends in it they are seen, and so is
+     he beside them, whom his own game otherwise leaves undrawn. */
+  var me = null;               /* his own figure, for a shared car */
+
+  function aboard() {
+    var cars = [], mine = null;
+    for (var id in avatars) if (avatars[id].in && cars.indexOf(avatars[id].in) < 0) cars.push(avatars[id].in);
+    var at = cars.length && RC.lanVehicles.sitting(RC.lan.id);
+    if (at && cars.indexOf(at.mesh) >= 0 && RC.camera.getMode() !== 'cockpit') mine = at;
+    if (mine) {
+      if (!me) me = self();
+      seat(me, mine);
+    } else if (me) me.root.visible = false;
+    if (RC.lanGlass) RC.lanGlass.update(cars);
+  }
+
+  /* seen only: no shot is stopped by it, and the camera looks past it */
+  function self() {
+    var a = make(RC.lan.id);
+    a.root.userData = { size: a.root.userData.size, ownPlayer: true };
+    a.root.traverse(function (o) { o.raycast = function () {}; });
+    return a;
   }
 
   function update(dt) {
@@ -159,7 +245,28 @@ RC.lanWorld = (function () {
     if (state !== 'menu' && state !== 'intro') RC.lanVehicles.update(dt);
     if (state !== 'menu' && state !== 'intro') RC.lanAircraft.update(dt);
     if (state !== 'menu' && state !== 'intro') RC.lanState.update(dt);
-    for (var id in avatars) if (avatars[id].trail.length) show(avatars[id], dt);
+    for (var id in avatars) if (avatars[id].trail.length) show(avatars[id], dt, Number(id));
+    aboard();
+    if (state !== 'menu' && state !== 'intro') RC.lanBikes.update(dt);
+  }
+
+  /* where a friend is, as it is drawn here: on foot, in a car or an
+     aircraft, else as last heard */
+  function where(id) {
+    var a = avatars[id];
+    if (a && a.root.visible) return a.root.position;
+    var mesh = RC.lanVehicles.meshOf(id) || RC.lanAircraft.meshOf(id);
+    return mesh ? mesh.position : RC.lanMotion.player(id);
+  }
+
+  /* everybody else in the game, for the satnav (minimap-friends.js) */
+  function friends() {
+    if (!RC.lan || !RC.lan.id) return [];
+    return RC.lan.peers.map(function (id) {
+      var name = RC.lanNames.of(id);
+      return { id: id, colour: COLOURS[id], pos: where(id),
+        letter: name === RC.lanNames.seat(id) ? String(id) : Array.from(name)[0].toUpperCase() };
+    }).filter(function (f) { return f.pos; });
   }
 
   /* A guest arrives on foot beside the host. */
@@ -191,11 +298,16 @@ RC.lanWorld = (function () {
     RC.lanVehicles.init();
     RC.lanFoot.init();
     RC.lanCombat.init();
+    RC.lanBikes.init();
     RC.lanAircraft.init();
+    RC.lanBunker.init();
     RC.ammoCaches.init();
     lan.on('leave', remove);
     lan.on('end', function () {
       Object.keys(avatars).forEach(remove);
+      if (me) dispose(me);
+      me = null;
+      RC.lanGlass.update([]);
       if (localJacket) localJacket();
       localJacket = null;
     });
@@ -205,5 +317,5 @@ RC.lanWorld = (function () {
     } });
   }
 
-  return { init: init, update: update, avatar: function (id) { return avatars[id] || null; } };
+  return { init: init, update: update, friends: friends, avatar: function (id) { return avatars[id] || null; } };
 })();

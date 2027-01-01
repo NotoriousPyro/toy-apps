@@ -47,6 +47,13 @@ RC.launcherGuide = (function () {
     sprite.name = 'launcher-tag';
     sprite.scale.set(2.2, 0.55, 1);
     sprite.position.y = 1.6;
+    /* from close by it stays as big on the screen as from 9 m, not bigger */
+    sprite.onBeforeRender = function (renderer, scene, camera) {
+      var a = sprite.matrixWorld.elements, b = camera.matrixWorld.elements;
+      var k = Math.min(1, Math.hypot(a[12] - b[12], a[13] - b[13], a[14] - b[14]) / 9);
+      sprite.scale.set(2.2 * k, 0.55 * k, 1);
+      sprite.updateMatrixWorld();
+    };
     stand.add(sprite);             /* goes and comes back with the stand */
   }
 
