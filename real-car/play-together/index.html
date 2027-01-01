@@ -12,8 +12,13 @@
     th, td { border: 1px solid #e8d2b0; padding: 6px 8px; text-align: left; overflow-wrap: anywhere; }
     code, pre { background: #fff; overflow-wrap: anywhere; }
     code { white-space: nowrap; }
-    @media (max-width: 480px) { code { white-space: normal; } }
-    pre { padding: 8px; overflow-x: auto; }
+    pre { padding: 8px; white-space: pre-wrap; font-size: 14px; }
+    @media (max-width: 480px) {
+      th { display: none; }
+      td { display: block; border-width: 0 1px; }
+      td:first-child { border-top-width: 1px; font-weight: bold; }
+      td:last-child { border-bottom-width: 1px; }
+    }
   </style>
 </head>
 <body>
@@ -47,7 +52,7 @@
 <h2>Leaving</h2>
 <ul><li>A friend can leave with <strong>Leave game</strong>; the others keep playing. To come back, join again and be let in.</li><li>When the game host ends the game or closes the page, it ends for everyone.</li></ul>
 <h2>If it does not work</h2>
-<ul><li><strong>The address does not open:</strong> check that the device is on the same Wi-Fi, not on mobile data or a guest network. Check that the host window is still open and the firewall allows it, and that the number after the last colon is the one the window shows.</li><li><strong>The LAN panel says the host computer does not answer:</strong> open the address the host window shows, then press <strong>Try again</strong>.</li><li><strong>The window shows more than one address</strong>, or one that nobody can open: close it and start it again with the address of your home network, for example <code>./real-car-host-linux-x64 --address 192.168.1.20</code>.<br>On Windows, open the folder with the file, type <code>cmd</code> in the folder's address bar, press Enter, then type <code>real-car-host-win-x64.exe --address 192.168.1.20</code>.</li><li><strong>"Could not connect":</strong> some guest, school and hotel networks stop devices from reaching each other. Use your home network.</li></ul>
+<ul><li><strong>The address does not open:</strong> check that the device is on the same Wi-Fi, not on mobile data or a guest network. Check that the host window is still open and the firewall allows it, and that the number after the last colon is the one the window shows.</li><li><strong>The LAN panel says the host computer does not answer:</strong> open the address the host window shows, then press <strong>Try again</strong>.</li><li><strong>The window shows more than one address</strong>, or one that nobody can open: close it and start it again with the address of your home network, for example:<pre>./real-car-host-linux-x64 --address 192.168.1.20</pre>On Windows, open the folder with the file, type <code>cmd</code> in the folder's address bar, press Enter, then type:<pre>real-car-host-win-x64.exe --address 192.168.1.20</pre></li><li><strong>"Could not connect":</strong> some guest, school and hotel networks stop devices from reaching each other. Use your home network.</li></ul>
 <p>Progress is saved in your browser, separately for each address you open.</p>
 </body>
 </html>
