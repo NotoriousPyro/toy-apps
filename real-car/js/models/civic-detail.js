@@ -8,8 +8,7 @@
  * their factories, so the world (which looks factories up by name when
  * it builds) gets the detailed version of every civic building.
  *
- * Coverage (category boundaries agreed with the residential and
- * commercial detail owners on the board): hospital, clinic, station,
+ * Coverage: hospital, clinic, station,
  * airport hangar, airport terminal, control tower, army bunker.
  * Houses, homes and farm buildings belong to residential-detail.js;
  * shops, offices, garages, the dealership, the bank and warehouses to
@@ -37,9 +36,9 @@
  * js/building-damage.js reads the panes as breakable glass by itself.
  * All other detail meshes carry userData.civicDetail = {kind, building}
  * and the logical parts are listed in RC.models.civicDetail.parts(name)
- * for the structural-damage owner to consume.
+ * used for structural damage.
  *
- * Shared interfaces (posted to the floor, furnishing and damage owners):
+ * Shared interfaces:
  *   RC.models.civicDetail.floors(name)   slab heights in the building's
  *                                        own frame, e.g. the hospital's
  *                                        [0, 4, 8, 12, 16, 20, 24]

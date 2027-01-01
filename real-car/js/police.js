@@ -63,8 +63,8 @@
  * the haze and leaves room to stop. Its cars only ever leave unseen: far
  * away, or behind the player. That also holds when the stars drop below
  * 2; until then they stand with their lights off and catch nobody.
- * The cars are static meshes like the world's parked cars (traffic.js
- * is outside this task, so ambient traffic does not yield to them),
+ * The cars are static meshes like the world's parked cars (ambient
+ * traffic does not yield to them),
  * tagged userData.roadblock, light bars flashing and siren in range
  * like cruisers. A player slow within catch range of a block car is
  * caught there (Busted), so a block that makes the player stop works

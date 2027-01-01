@@ -1,6 +1,5 @@
-/* Real Car — the single version source. The coordinator bumps this
- * string alone after merges to main; branches never edit this file,
- * so open pull requests never clash on it. A diagnostics block
+/* Real Car — the single version source. The string is bumped
+ * alone, after changes are merged. A diagnostics block
  * names the build it came from. */
 (function () {
   'use strict';
