@@ -2,20 +2,20 @@
  *
  * RC.data.placements = [{ model, poi?, x, z, rotationY, variant?, seed?, radius?, height? } ...]
  *
- * Every building and prop instance the world places, transcribed
- * from map-layout.md v2 sec.7/8/9. Units: meters; rotationY in
+ * Every building and prop instance the world places, from the
+ * town map. Units: meters; rotationY in
  * radians (three.js rotation.y). model is the dotted path of the
  * factory under RC.models (e.g. "buildings.hospital",
  * "nature.fence", "street.markerRing").
  *
- * POI buildings and markers carry rotationY 0 (final orientation
- * ruling: POI models author their entrance facing their canonical
+ * POI buildings and markers carry rotationY 0 (POI models author their entrance
+ * facing their own
  * road at rotation 0 — never rotate them). The garage, dealership
  * and cash and carry are not made for one road: their door is on
  * +z, so they are turned until it faces theirs. poi names the
- * RC.data.pois id; radius (markers) is the sec.9 trigger radius.
+ * RC.data.pois id; radius (markers) is the trigger radius.
  *
- * Generic houses (sec.7 block rule, deterministic): block index
+ * Generic houses (block rule, deterministic): block index
  * bi = row*4+col over centers x/z in {-450,-350,-250,-150};
  * blocks 3 (blue house), 6 (hospital), 12 (park) have no generic
  * houses; block 13 keeps the shop in its south-west cell. Per
@@ -27,26 +27,26 @@
  * is "+z": west-column cells face the west avenue (rotationY
  * -PI/2), east-column cells the east avenue (+PI/2), so every
  * door faces its adjacent road.
- * Start-area override (sec.7 park note: "make the blocks around
- * the start low houses, heights 6-10"): the houses of blocks 8, 9
+ * Start-area override (the blocks around
+ * the start have low houses, heights 6-10): the houses of blocks 8, 9
  * and 13 around START (-497,-150) carry an explicit height in
- * 6..10 m (6 + seed % 5); block 9 also fills its two empty canon
+ * 6..10 m (6 + seed % 5); block 9 also fills its two empty
  * cells (SW, SE) so the blocks around the start read as a
  * neighborhood. Other blocks keep the default house() height.
  *
- * Farms (sec.8 table): barn doorSide "-z" turned toward the
+ * Farms: barn doorSide "-z" turned toward the
  * driveway (A west PI/2, B/C south PI, D north 0); silo takes
  * the barn rotation. Fences run the field perimeter with an 8 m
  * gate gap centered on the driveway entry; for nature.fence the
  * variant field carries the segment length (the fence(length)
  * argument); Z-running sides rotationY 0, X-running sides PI/2.
  *
- * Trees: park block (sec.7) has 8 trees from mulberry32(12) —
+ * Trees: park block has 8 trees from mulberry32(12) —
  * tree i takes the i-th triple (rx, rz, rv): x = -490 + rx*80,
  * z = -190 + rz*80, variant = floor(rv*3); the 10 m inset keeps
  * trees clear of the street centerlines on the block edges.
  * Country clusters
- * (sec.8) have literal centers chosen clear of roads (>= half
+ * have literal centers chosen clear of roads (>= half
  * width + 2 m + 12 m cluster radius), farm fields, POIs, the
  * interchange diamonds and the runway strip. Centers:
  * (-40,-280) (300,-440) (220,-100) (300,-360) (40,-120)
@@ -58,7 +58,7 @@
  * Not placed here (no model exists yet): airport terminal,
  * control tower, prop plane, station rail tracks. Ground decals
  * needing the texture module (driveways, crop fields, runway,
- * parking lots, park paths) and sec.5/6 street furniture
+ * parking lots, park paths) and street furniture
  * (traffic lights, gantries, guardrails, streetlights, road
  * markings) are outside this list — the world integration
  * derives or waits for those.

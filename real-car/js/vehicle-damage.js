@@ -326,5 +326,5 @@ RC.vehicleDamage = (function () {
     }
   }
 
-  return { hit: hit, beams: beams, repair: repair, clear: clear, shadow: shadow, collide: collide, drop: drop };
+  return { crack: crackGlass, record: recordOf, hit: hit, beams: beams, repair: repair, clear: clear, shadow: shadow, collide: collide, drop: drop };
 })();

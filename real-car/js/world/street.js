@@ -17,7 +17,7 @@ RC.worldParts.street = function (W) {
     east.rotation.y = -Math.PI / 2;
     W.root.add(east);
     /* west side x=391.5: face toward +X, gaps at the ramp merge zones
-       (sec.5: west side z in [-360,-240] and [240,360]) */
+       (west side z in [-360,-240] and [240,360]) */
     var westSegs = [[-570, -360], [-240, 240], [360, 570]];
     for (var i = 0; i < westSegs.length; i++) {
       var z1 = westSegs[i][0], z2 = westSegs[i][1];
@@ -45,7 +45,7 @@ RC.worldParts.street = function (W) {
 
   function buildBarriers() {
     /* "road closed" barriers across the highway carriageway at
-       z=-570 and z=+570 (sec.1) */
+       z=-570 and z=+570 */
     var signTex = canvasTexture(256, 64, function (g, w, h) {
       g.fillStyle = '#b03028';
       g.fillRect(0, 0, w, h);
@@ -168,7 +168,10 @@ RC.worldParts.street = function (W) {
           px = art.fixed + side * 9.5; pz = v;
           prot = side > 0 ? Math.PI : 0;
         }
-        if (nearIntersection(px, pz)) { side = -side; continue; }
+        if (nearIntersection(px, pz) || RC.models.serviceDrive && RC.models.serviceDrive.covers(px, pz, 0.3)) {
+          side = -side;
+          continue;
+        }
         addPole(px, pz, prot);
         side = -side;
       }
@@ -234,7 +237,7 @@ RC.worldParts.street = function (W) {
     batch.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     batch.frustum.setFromProjectionMatrix(batch.projection);
     for (var i = 0; i < batch.all.length; i++) batch.all[i].userData.next = 0;
-    var far = W.scene && W.scene.fog ? W.scene.fog.far : 0;
+    var far = W.scene && W.scene.fog ? Math.min(W.scene.fog.far, 700) : 0;
     /* the near rule exists for the shadow pass: a pole just out of view
        still throws its shadow into it. With no shadow pass (weak mode)
        it would only draw poles main frustum-culls, so it stays off. */

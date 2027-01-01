@@ -22,7 +22,8 @@ RC.crewFire = (function () {
     }
     if (!hostile) return false;
     t.aimed += dt;
-    if (t.aimed < 0.3 || t.wait > 0) return false;
+    var slack = RC.npcWounds ? RC.npcWounds.delay(figure) : 1;
+    if (t.aimed < 0.3 * slack || t.wait > 0) return false;
 
     var muzzle = weapon.muzzle.getWorldPosition(new THREE.Vector3());
     if (hostile === RC.player && RC.player.state.mode === 'foot') {
@@ -37,7 +38,7 @@ RC.crewFire = (function () {
       return false;
     }
     weapon.fire();
-    t.wait = t.second ? 1.5 : 0.34;
+    t.wait = (t.second ? 1.5 : 0.34) * slack;
     t.second = !t.second;
     return true;
   }

@@ -3,10 +3,12 @@
  * world's road graph (RC.data.graph) to find the edge of the road.
  *
  * One row in RC.data.serviceDrives (data/placements.js) gives one drive:
- *   { lot: { x, z }, width, lotY }
+ *   { lot: { x, z }, width, lotY, surface, wear }
  *   lot    middle of the edge of the forecourt that faces the street
  *   width  of the drive in metres, 6 when left out
  *   lotY   height of the forecourt, 0.025 when left out
+ *   surface 'concrete' (when left out), 'asphalt', 'gravel' or 'paving'
+ *   wear   true: two darker wheel tracks
  * The road is the nearest one straight across from lot. The rest follows
  * by itself: roads.js drops the kerb there, world/placement.js adds the
  * drive, and the satnav leads along it. A forecourt edge at least 5.5 m
@@ -60,13 +62,15 @@
     return best;
   }
 
-  var shared = null;
-  function material() {
-    if (shared) return shared;
+  var SURFACES = { concrete: '#8b8981', asphalt: '#57585b', gravel: '#96897a', paving: '#8d6f63' };
+  var shared = {};
+  function material(surface) {
+    surface = SURFACES[surface] ? surface : 'concrete';
+    if (shared[surface]) return shared[surface];
     var map = null, c = document.createElement('canvas'), g = c.getContext('2d'), seed = 41;
     function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
     c.width = c.height = 512;                  /* 3 m of brushed concrete */
-    g.fillStyle = '#8b8981';
+    g.fillStyle = SURFACES[surface];
     g.fillRect(0, 0, 512, 512);
     for (var i = 0; i < 60; i++) {
       var x = 60 + rnd() * 392, y = 60 + rnd() * 392, r = 20 + rnd() * 40, light = rnd() < 0.45;
@@ -81,8 +85,21 @@
       g.fillRect(rnd() * 512, rnd() * 512, 1 + rnd() * 6, 1);
     }
     g.fillStyle = 'rgba(52,50,45,0.6)';        /* joint between two slabs */
-    g.fillRect(0, 0, 512, 3);
-    g.fillRect(0, 0, 3, 512);
+    if (surface === 'concrete') {
+      g.fillRect(0, 0, 512, 3);
+      g.fillRect(0, 0, 3, 512);
+    } else if (surface === 'paving') {         /* bricks, half a brick shifted */
+      for (var row = 0; row < 16; row++) {
+        g.fillRect(0, row * 32, 512, 2);
+        for (var brick = 0; brick < 8; brick++) g.fillRect(brick * 64 + row % 2 * 32, row * 32, 2, 32);
+      }
+    } else {                                   /* loose or rolled stones */
+      var big = surface === 'gravel' ? 5 : 2;
+      for (i = 0; i < 4200; i++) {
+        g.fillStyle = rnd() < 0.5 ? 'rgba(35,32,28,0.4)' : 'rgba(225,218,204,0.35)';
+        g.fillRect(rnd() * 508, rnd() * 508, 1 + rnd() * big, 1 + rnd() * big);
+      }
+    }
     map = new THREE.CanvasTexture(c);
     map.colorSpace = THREE.SRGBColorSpace;
     map.wrapS = map.wrapT = THREE.RepeatWrapping;
@@ -90,8 +107,8 @@
     map.anisotropy = weak ? 1 : 8;
     var o = { map: map, vertexColors: true, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 };
     if (!weak) o.roughness = 0.95;
-    shared = weak ? new THREE.MeshLambertMaterial(o) : new THREE.MeshStandardMaterial(o);
-    return shared;
+    shared[surface] = weak ? new THREE.MeshLambertMaterial(o) : new THREE.MeshStandardMaterial(o);
+    return shared[surface];
   }
 
   /* Rows across the drive, from the road to the lot:
@@ -135,12 +152,17 @@
         col.push(tone, tone, tone);
       });
     }
+    /* where the strips across the drive meet: stone, and the wheel tracks */
+    function across(half) {
+      var tracks = row.wear ? [-1.05, -0.55, 0.55, 1.05] : [];
+      return [-half, EDGE - half].concat(tracks, [half - EDGE, half]);
+    }
     for (var i = 0; i + 1 < rows.length; i++) {
       var a = rows[i], b = rows[i + 1];
-      var ax = [-a[2], EDGE - a[2], a[2] - EDGE, a[2]], bx = [-b[2], EDGE - b[2], b[2] - EDGE, b[2]];
-      for (var k = 0; k < 3; k++) {
+      var ax = across(a[2]), bx = across(b[2]), last = ax.length - 2;
+      for (var k = 0; k <= last; k++) {
         quad([[ax[k], a[1], a[0]], [bx[k], b[1], b[0]], [bx[k + 1], b[1], b[0]], [ax[k + 1], a[1], a[0]]],
-          k === 1 ? 1 : 0.8);
+          k === 0 || k === last ? 0.8 : row.wear && k % 2 === 0 ? 0.8 : 1);
       }
       /* the sides go down to the grass, or to the pavement they lie on */
       var on = p.kerb && a[0] < PAVEMENT;
@@ -156,7 +178,7 @@
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    var mesh = new THREE.Mesh(geo, material());
+    var mesh = new THREE.Mesh(geo, material(row.surface));
     mesh.name = 'service-drive';
     mesh.userData.kind = 'sidewalk';           /* wheels and feet stand on it */
     mesh.receiveShadow = true;

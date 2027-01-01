@@ -1,5 +1,7 @@
 /* One street-house storey per request. Coordinates are local to the shell,
-   heights on the walking and furniture boxes relative to this floor. */
+   heights on the walking and furniture boxes relative to this floor. The
+   furnishing, the household's colours and the baked light come from
+   models/upper-furnishings.js, to the standard of the ground floor. */
 (function () {
   'use strict';
   var models = RC.models;
@@ -11,58 +13,37 @@
     return Math.round(span / (2 * pane[2]));
   }
 
-  /* Batch the fixed fittings, keeping just the two hinged leaves separate. */
+  /* The fixed fittings as parts, so their light can be baked once the
+     rooms are known. box() takes the plan's own metres and mirrors them;
+     part() takes shell metres raw. */
   function batch(map) {
-    var pos = [], colors = [], index = [], normals = [], uv = [], warm = [];
+    var parts = [];
     var cube = new THREE.BoxGeometry(), oval = new THREE.SphereGeometry(0.5, 12, 8);
     var tint = new THREE.Color();
-    function part(x, y, z, w, h, d, css, round) {
+    /* the same texture scale interiors.js gives the ground floor */
+    var sizes = models.interiors.TILE || {}, tile = sizes[map || 'plaster'] || 3;
+    function part(x, y, z, w, h, d, css, round, glow) {
       var shape = round ? oval : cube, a = shape.attributes;
-      var first = pos.length / 3;
+      var n = a.position.count;
+      var pos = new Float32Array(n * 3), nor = new Float32Array(n * 3),
+        uv = new Float32Array(n * 2), idx = new Uint16Array(shape.index.count);
       tint.set(css);
-      for (var i = 0; i < a.position.count; i++) {
+      for (var i = 0; i < n; i++) {
         var v = a.position.getY(i) + 0.5;
-        pos.push(x + w * a.position.getX(i), y + h * v, z + d * a.position.getZ(i));
-        var light = 0.77 + 0.14 * v + 0.08 * a.normal.getY(i) + 0.06 * a.normal.getX(i);
+        pos[i * 3] = x + w * a.position.getX(i);
+        pos[i * 3 + 1] = y + h * v;
+        pos[i * 3 + 2] = z + d * a.position.getZ(i);
         var nx = a.normal.getX(i), ny = a.normal.getY(i), nz = a.normal.getZ(i);
-        normals.push(nx, ny, nz);
-        uv.push((nx ? pos[pos.length - 1] : pos[pos.length - 3]) / 3,
-          (ny ? pos[pos.length - 1] : pos[pos.length - 2]) / 3);
-        light *= (map ? 0.52 : 0.78) * (0.7 + 0.3 * Math.min(1, y + h * v));
-        colors.push(tint.r * light, tint.g * light, tint.b * light);
-        warm.push(tint.r * light * 0.44, tint.g * light * 0.33, tint.b * light * 0.22);
+        nor[i * 3] = nx; nor[i * 3 + 1] = ny; nor[i * 3 + 2] = nz;
+        uv[i * 2] = (nx ? pos[i * 3 + 2] : pos[i * 3]) / tile;
+        uv[i * 2 + 1] = (ny ? pos[i * 3 + 2] : pos[i * 3 + 1]) / tile;
       }
-      for (var j = 0; j < shape.index.count; j++) index.push(first + shape.index.getX(j));
+      for (var j = 0; j < shape.index.count; j++) idx[j] = shape.index.getX(j);
+      parts.push({ pos: pos, nor: nor, uv: uv, idx: idx, map: map || 'plaster',
+        css: [tint.r, tint.g, tint.b], glow: glow || 0, gloss: map === 'planks' ? 0.22 : 0 });
     }
-    function mesh() {
-      var geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-      geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-      geo.setIndex(index);
-      geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-      geo.setAttribute('lampTint', new THREE.Float32BufferAttribute(warm, 3));
-      geo.setAttribute('polish', new THREE.BufferAttribute(new Float32Array(pos.length / 3).fill(map ? 0.22 : 0), 1));
-      return models.interiors.finishRoom(geo, map || 'plaster');
-    }
-    return { part: part, mesh: mesh };
+    return { part: part, parts: parts };
   }
-
-  var items = {
-    bed0: ['bed', { w: 1.48, quilt: '#416576', throw: '#d3ac79' }],
-    bed1: ['bed', { w: 1.12, quilt: '#97525a', pillow: '#ad793b' }],
-    bed2: ['bed', { w: 1.48, quilt: '#537365', soft: '#b0997c', throw: '#b5bcad' }],
-    wardrobe: ['wardrobe', { w: 1.18 }], stand: ['nightstand'], dresser: ['dresser'],
-    desk: ['desk'], art: ['picture'], vanity: ['vanity'], toilet: ['toilet'],
-    library: ['shelf', { w: 1.2 }], low: ['shelf', { w: 1.8, h: 0.72 }],
-    botanical: ['picture', { art: 'botanic', w: 0.52, h: 0.68 }],
-    print: ['picture', { art: 'abstract', w: 1.14, h: 0.65 }],
-    runner: ['rug', { w: 2.2, d: 1.5, art: 'rugC' }],
-    plant: ['plant'], rug: ['rug', { w: 2.12, d: 1.42 }],
-    chair: ['sofa', { w: 1.18, css: '#526754', throw: '#b2783d' }],
-    tub: ['tub'], curtain: ['curtain', { css: '#586954' }],
-    basket: ['basket'], towels: ['towels']
-  };
 
   var shadow;
   function contact() {
@@ -87,6 +68,7 @@
   function build(plan, k, draw) {
     var stairs = plan.stairs;
     if (!stairs || k < 1 || k >= stairs.levels.length) return null;
+    var UF = models.upperFurnishings;
     var variant = Number(plan.kind.split(':')[1]), m = variant % 2 ? -1 : 1;
     var X = plan.outline[1][0], Z = plan.front.z;
     var nx = count(plan, 1, Z, X * 2), nz = count(plan, 0, X, Z * 2);
@@ -97,22 +79,24 @@
     /* The eaves have a solid 16 cm soffit across the whole footprint. */
     var H = (next ? next - 0.055 : height - plan.floorY - 0.17) - y;
     var sill = k * pitch - y + pitch / 4, head = sill + pitch * 0.5625;
-    var g = new THREE.Group(), fixed = draw ? { part: draw } : batch(), floor = draw ? fixed : batch('planks');
+    var g = new THREE.Group();
+    var fixed = draw ? { part: draw, parts: null } : batch('plaster');
+    var floors = draw ? { planks: fixed, tiles: fixed }
+      : { planks: batch('planks'), tiles: batch('tiles') };
     g.name = 'upper-' + plan.kind + '-' + k;
     g.position.y = plan.floorY + y;
     var data = g.userData = {
       kind: plan.kind, floorY: g.position.y, height: H, rooms: [], windows: [],
       doors: [], colliders: [], supports: [], valuables: []
     };
-    /* Work with the stairs on the left. Reflect the geometry and boxes
-       together so that the passage stays beside the stair rail. */
-    var white = '#fffaf0', paint = '#ebdfca', brass = '#d6aa65';
-    var style = (variant + k + nx + nz) % 3, study = k > 1;
-    var mainRoom = study ? 'study' : 'bedroom';
-    var cloth = ['#35677a', '#905056', '#537365'][style];
+    var white = '#fffaf0', trim = '#f3f0e8', brass = '#d6aa65';
+    var style = (variant + k + nx + nz) % 3;
+    var funcs = UF.functions(variant, k, style);
+    var theme = UF.themeOf(variant);
+    function wallCss(func) { return theme.wall[UF.TINT[func] || 0]; }
 
-    function box(x, y0, z, w, h, d, color, round) {
-      fixed.part(x * m, y0, z, w, h, d, color, round);
+    function box(x, y0, z, w, h, d, color, round, glow) {
+      fixed.part(x * m, y0, z, w, h, d, color, round, glow);
     }
     function bounds(x, z, w, d, top) {
       return { x0: x * m - w / 2, x1: x * m + w / 2, z0: z - d / 2, z1: z + d / 2, top: top };
@@ -126,8 +110,6 @@
       function panel(a, b, c, d) {
         if (b <= a || d <= c) return;
         fixed.part((a + b) / 2, bottom, (c + d) / 2, b - a, 0.04, d - c, css);
-        if (bottom >= 0) return;
-        floor.part((a + b) / 2, 0, (c + d) / 2, b - a, 0.003, d - c, '#f7e5cf');
       }
       if (!hole) return panel(-X, X, -Z, Z);
       panel(-X, hole.x0, -Z, Z);
@@ -136,40 +118,94 @@
       panel(hole.x0, hole.x1, hole.z1, Z);
     }
     var well = data.opening = stairs.openings[k - 1];
+    data.well = well;
     /* These guards are drawn with the flight, but obstruct this floor. */
     solid(m * (stairs.side > 0 ? well.x0 : well.x1) - 0.04,
       (well.z0 + well.z1) / 2, 0.06, well.z1 - well.z0, 1.01);
     if (!next) solid(m * (well.x0 + well.x1) / 2, well.z1, well.x1 - well.x0, 0.06, 1.01);
-    slab(-0.04, data.opening, '#866044');
+    slab(-0.04, well, '#866044');
     slab(H, stairs.openings[k], white);
+
+    /* The rooms of this floor, known before the walls are drawn so every
+       surface can take its own room's colour. a..d are the plan's metres;
+       the room itself is kept in shell metres, as its users expect. */
+    var split = nx % 2 ? bayX / 2 : 0;
+    var end = (variant + k) % 2 ? 1 : -1;
+    var cross = nz % 2 ? -end * bayZ / 2 : 0;
+    var rects = [];
+    function rect(name, func, a, b, c, d) {
+      var r = bounds((a + b) / 2, (c + d) / 2, b - a, Math.abs(d - c), H);
+      r.name = name;
+      r['function'] = func;
+      r.pre = { x0: Math.min(a, b), x1: Math.max(a, b), z0: Math.min(c, d), z1: Math.max(c, d) };
+      r.windows = []; r.lamps = []; r.bright = 1; r.lit = 1;
+      rects.push(r);
+      data.rooms.push(r);
+      return r;
+    }
+    rect('landing', funcs.landing, -X, split, -Z, Z);
+    rect(funcs.main, funcs.main, split, X, cross, end * Z);
+    rect('bath', 'bath', split, X, -end * Z, cross);
+    function roomAtPre(x, z) {
+      for (var i = 0; i < rects.length; i++) {
+        var p = rects[i].pre;
+        if (x >= p.x0 - 0.01 && x <= p.x1 + 0.01 && z >= p.z0 - 0.01 && z <= p.z1 + 0.01) return rects[i];
+      }
+      return rects[0];
+    }
+
+    var curtains = [], leaves = [];
 
     function exterior(alongX, sign) {
       var n = alongX ? nx : nz, bay = alongX ? bayX : bayZ;
       var edge = (alongX ? Z : X) * sign;
-      function strip(at, width, bottom, top, depth, inset, color) {
+      function strip(at, width, bottom, top, depth, inset, color, glow) {
         var line = edge - sign * inset;
         box(alongX ? at : line, bottom, alongX ? line : at,
-          alongX ? width : depth, top - bottom, alongX ? depth : width, color);
+          alongX ? width : depth, top - bottom, alongX ? depth : width, color, false, glow);
+      }
+      /* a span strip, cut where the rooms along the wall change colour */
+      function spans(at0, at1, bottom, top, depth, inset) {
+        var cuts = [at0, at1];
+        rects.forEach(function (r) {
+          var lo = alongX ? r.pre.x0 : r.pre.z0, hi = alongX ? r.pre.x1 : r.pre.z1;
+          if (lo > at0 && lo < at1) cuts.push(lo);
+          if (hi > at0 && hi < at1) cuts.push(hi);
+        });
+        cuts.sort(function (a, b) { return a - b; });
+        for (var i = 0; i < cuts.length - 1; i++) {
+          var a = cuts[i], b = cuts[i + 1];
+          if (b - a < 0.001) continue;
+          var mid2 = (a + b) / 2, line = edge - sign * inset;
+          var room = roomAtPre(alongX ? mid2 : line, alongX ? line : mid2);
+          strip(mid2, b - a, bottom, top, depth, inset, wallCss(room['function']));
+        }
       }
       var span = n * bay;
       solid(alongX ? 0 : edge, alongX ? edge : 0, alongX ? span : 0.2, alongX ? 0.2 : span, H);
-      strip(0, span, 0, sill, 0.09, 0.055, paint);
-      strip(0, span, head, H, 0.09, 0.055, paint);
-      strip(0, span, 0, 0.11, 0.04, 0.11, white);
+      spans(-span / 2, span / 2, 0, sill, 0.09, 0.055);
+      spans(-span / 2, span / 2, head, H, 0.09, 0.055);
+      strip(0, span, 0, 0.11, 0.04, 0.11, trim);
       for (var i = 0; i < n; i++) {
         var at = (i + 0.5) * bay - span / 2;
         data.windows.push([m * (alongX ? at : edge), alongX ? edge : at, bay / 2, head - sill, sill]);
         [-1, 1].forEach(function (side) {
-          strip(at + side * bay * 0.375, bay / 4, sill, head, 0.09, 0.055, paint);
+          var pat = at + side * bay * 0.375, pline = edge - sign * 0.055;
+          var prot = roomAtPre(alongX ? pat : pline, alongX ? pline : pat);
+          strip(pat, bay / 4, sill, head, 0.09, 0.055, wallCss(prot['function']));
           strip(at + side * bay / 4, 0.075, sill, head, 0.12, 0.065, white);
         });
-        if (alongX ? sign === end && at > split : sign === 1 && (at - cross) * end > 0) {
+        /* curtains where the room behind the window keeps drapes */
+        var wline = edge - sign * 0.25;
+        var wroom = UF.roomAt(data.rooms, m * (alongX ? at : wline), alongX ? wline : at);
+        if (wroom && wroom['function'] !== 'bath') {
           strip(at, bay / 2 + 0.62, head + 0.08, head + 0.112, 0.032, 0.25, '#493423');
           [-1, 1].forEach(function (side) {
             var line = edge - sign * 0.25, offset = at + side * bay / 4;
-            var curtain = put(items.curtain, alongX ? offset : line, alongX ? line : offset,
-              alongX ? 0 : -sign, alongX ? -sign : 0, 0, 0, 0.08);
-            curtain.scale.y = head;
+            curtains.push({ item: ['curtain', { css: theme.drape }],
+              x: m * (alongX ? offset : line), z: alongX ? line : offset,
+              dx: m * (alongX ? 0 : -sign), dz: alongX ? -sign : 0,
+              bottom: 0.08, scaleY: head });
           });
         }
         strip(at, 0.045, sill, head, 0.055, 0.06, white);
@@ -178,33 +214,37 @@
       }
     }
 
-    /* Partition on bay boundaries. The smaller end room gets the bath.
-       Opposite floors put the bedroom at opposite ends of the house. */
-    var split = nx % 2 ? bayX / 2 : 0;
-    var end = (variant + k) % 2 ? 1 : -1;
-    var cross = nz % 2 ? -end * bayZ / 2 : 0;
     [-1, 1].forEach(function (s) { exterior(true, s); exterior(false, s); });
-    function room(name, a, b, c, d) {
-      var r = bounds((a + b) / 2, (c + d) / 2, b - a, Math.abs(d - c), H);
-      r.name = name;
-      var x = (a + b) / 2, z = (c + d) / 2;
-      r.lamps = [{ p: [x * m, H - 0.08, z], power: 1 }];
-      box(x, H - 0.06, z, 0.44, 0.06, 0.44, brass, true);
-      box(x, H - 0.1, z, 0.38, 0.08, 0.38, white, true);
-      data.rooms.push(r);
-    }
-    room('landing', -X, split, -Z, Z);
-    room(mainRoom, split, X, cross, end * Z);
-    room('bath', split, X, -end * Z, cross);
-    box((split + X) / 2, 0, cross, X - split, H, 0.14, white);
-    solid((split + X) / 2, cross, X - split, 0.14, H);
+
+    /* The partition between the main room and the bath, in each room's
+       colour, with its baseboards. */
+    var mid = (split + X) / 2, partW = X - split;
+    box(mid, 0, cross + end * 0.035, partW, H, 0.07, wallCss(funcs.main));
+    box(mid, 0, cross - end * 0.035, partW, H, 0.07, wallCss('bath'));
+    solid(mid, cross, partW, 0.14, H);
+    box(mid, 0, cross + end * 0.085, partW, 0.11, 0.03, trim);
+    box(mid, 0, cross - end * 0.085, partW, 0.11, 0.03, trim);
+
+    /* A ceiling fixture in every room: a brass ring and a glowing bowl. */
+    rects.forEach(function (r) {
+      var cx = (r.x0 + r.x1) / 2, cz = (r.z0 + r.z1) / 2;
+      fixed.part(cx, H - 0.06, cz, 0.44, 0.06, 0.44, brass, true);
+      fixed.part(cx, H - 0.1, cz, 0.38, 0.08, 0.38, white, true, 1.05);
+      r.lamps.push({ p: [cx, H - 0.08, cz], power: 1 });
+    });
 
     function doorway(name, hinge, dir, start, far) {
       var width = 0.94, top = Math.min(2.03, H - 0.04);
+      var room = null;
+      rects.forEach(function (r) { if (r.name === name) room = r; });
+      var roomCss = room ? wallCss(room['function']) : white;
       function wall(a, b) {
-        var length = Math.abs(b - a), mid = (a + b) / 2;
-        box(split, 0, mid, 0.14, H, length, paint);
-        solid(split, mid, 0.14, length, H);
+        var length = Math.abs(b - a), mid2 = (a + b) / 2;
+        box(split - 0.035, 0, mid2, 0.07, H, length, wallCss(funcs.landing));
+        box(split + 0.035, 0, mid2, 0.07, H, length, roomCss);
+        solid(split, mid2, 0.14, length, H);
+        box(split - 0.085, 0, mid2, 0.03, 0.11, length, trim);
+        box(split + 0.085, 0, mid2, 0.03, 0.11, length, trim);
       }
       wall(start, hinge);
       wall(hinge + dir * width, far);
@@ -212,6 +252,8 @@
       [hinge, hinge + dir * width].forEach(function (z) {
         box(split, 0, z, 0.19, top, 0.045, white);
       });
+      /* the light switch beside the door, on the room side */
+      box(split + 0.08, 1.02, hinge + dir * (width + 0.16), 0.02, 0.12, 0.08, trim);
       if (draw) {
         return box(split, 0.015, hinge + dir * width / 2, 0.045, top - 0.03, width - 0.035, white);
       }
@@ -224,126 +266,213 @@
         panel.part(m * (width - 0.1), 0.95, sign * 0.045, 0.06, 0.06, 0.065, brass, true);
         panel.part(m * (width - 0.15), 0.96, sign * 0.08, 0.14, 0.03, 0.03, brass);
       });
-      door.add(panel.mesh());
       door.position.set(m * (split + 0.08), 0, hinge);
       g.add(door);
+      leaves.push({ parts: panel.parts, door: door,
+        M: new THREE.Matrix4().setPosition(m * (split + 0.08), 0, hinge) });
       data.doors.push({
         room: name, object: door, width: width, closed: -dir * m * Math.PI / 2,
         collider: solid(split + 0.08 + width / 2, hinge, width, 0.05, top),
         shut: bounds(split + 0.08, hinge + dir * width / 2, 0.05, width, top)
       });
     }
-    doorway(mainRoom, cross + end * 0.28, end, cross, end * Z);
+    doorway(funcs.main, cross + end * 0.28, end, cross, end * Z);
     doorway('bath', -end * (Z - 0.38), end, -end * Z, cross);
 
-    function put(item, x, z, dx, dz, w, d, bottom) {
-      var piece = draw ? new THREE.Group() : models.interiors.furniture(item);
-      if (draw) piece.userData.item = item;
-      piece.position.set(m * x, bottom || 0, z);
-      piece.rotation.y = Math.atan2(dx * m, dz);
-      g.add(piece);
-      if (w && !draw) {
-        var shade = contact();
-        shade.position.set(m * (x + dx * d / 2), 0.028, z + dz * d / 2);
-        shade.scale.set(dx ? d : w, dx ? w : d, 1);
-        g.add(shade);
+    /* The bathroom's tiled face on the partition, capped with a wood rail. */
+    box((split + X) / 2, 0.01, cross - end * 0.076, X - split, 1.05, 0.01, '#eef2f0');
+    box((split + X) / 2, 1.06, cross - end * 0.08, X - split, 0.055, 0.02, theme.joinery);
+
+    /* Daylight comes in at four points of every window, as the ground
+       floor's rooms have it; each room's brightness follows its glass. */
+    data.windows.forEach(function (w) {
+      var side = Math.abs(w[0]) > X - 0.01, wnx = side ? Math.sign(w[0]) : 0, wnz = side ? 0 : Math.sign(w[1]);
+      var r = UF.roomAt(data.rooms, w[0], w[1]);
+      if (!r) return;
+      var pts = [];
+      [[-0.25, 0.3], [0.25, 0.3], [-0.25, 0.75], [0.25, 0.75]].forEach(function (kk) {
+        pts.push([w[0] + wnz * kk[0] * w[2], w[4] + w[3] * kk[1], w[1] - wnx * kk[0] * w[2]]);
+      });
+      r.windows.push({ p: pts, n: [-wnx, -wnz], area: w[2] * w[3] });
+    });
+    data.rooms.forEach(function (r) {
+      var glass = r.windows.reduce(function (n, w) { return n + w.area; }, 0);
+      var area = Math.max(1, (r.x1 - r.x0) * (r.z1 - r.z0));
+      r.bright = Math.max(0.55, Math.min(1.25, 0.5 + 5 * glass / area));
+      r.lit = 0.9 + 0.1 * ((variant + k) % 3);
+    });
+
+    /* The finished floor of each room: boards but in the bath, where the
+       household's tile lies; the stair well stays open. */
+    rects.forEach(function (r) {
+      var batch2 = r['function'] === 'bath' ? floors.tiles : floors.planks;
+      var css = r['function'] === 'bath' ? theme.tile : theme.wood;
+      function panel(a, b, c, d) {
+        if (b <= a || d <= c) return;
+        batch2.part((a + b) / 2, 0, (c + d) / 2, b - a, 0.003, d - c, css);
       }
-      return piece;
-    }
+      var ix0 = Math.max(r.x0, well.x0), ix1 = Math.min(r.x1, well.x1);
+      var iz0 = Math.max(r.z0, well.z0), iz1 = Math.min(r.z1, well.z1);
+      if (ix0 >= ix1 || iz0 >= iz1) { panel(r.x0, r.x1, r.z0, r.z1); return; }
+      panel(r.x0, ix0, r.z0, r.z1);
+      panel(ix1, r.x1, r.z0, r.z1);
+      panel(ix0, ix1, r.z0, iz0);
+      panel(ix0, ix1, iz1, r.z1);
+    });
 
-    var bx = X - 1.49, bz = cross + end * 1.19;
-    var bw = style === 1 ? 1.12 : 1.48;
-    var wallZ = cross + end * 0.085;
-    function desk(x) {
-      put(items.desk, x, wallZ, 0, end, 1.4, 0.72);
-      solid(x, wallZ + end * 0.35, 1.4, 0.7, 0.75);
-      solid(x - m * end * 0.12, wallZ + end * 0.98, 0.6, 0.6, 1.1);
+    /* ---- furnish each room ---- */
+    var taken = [], jobs = [];
+    /* Keep the doorway passage and the standing leaf clear, but not the
+       whole swing: a small room still needs its walls for a bed. */
+    var doorZones = [];
+    data.doors.forEach(function (d) {
+      doorZones.push({ x0: d.shut.x0 - 0.35, x1: d.shut.x1 + 0.35,
+        z0: d.shut.z0 - 0.35, z1: d.shut.z1 + 0.35 });
+      doorZones.push({ x0: d.collider.x0 - 0.15, x1: d.collider.x1 + 0.15,
+        z0: d.collider.z0 - 0.15, z1: d.collider.z1 + 0.15 });
+    });
+    function overlaps(a, b) {
+      return a.x0 < b.x1 - 0.01 && a.x1 > b.x0 + 0.01 && a.z0 < b.z1 - 0.01 && a.z1 > b.z0 + 0.01;
     }
-    if (study) {
-      desk(bx);
-    } else {
-      put(items['bed' + style], bx, wallZ, 0, end, bw, 2.12);
-      data.supports.push(bounds(bx, bz, bw, 2.01, 0.575));
-      solid(bx, cross + end * 0.15, bw, 0.12, 1.02);
-      if (style === 1) {
-        put(items.stand, bx + 0.88, wallZ, 0, end, 0.46, 0.4);
-        solid(bx + 0.88, wallZ + end * 0.2, 0.46, 0.4, 0.55);
+    function free(x, z, w, d, r) {
+      var b = { x0: x - w / 2, x1: x + w / 2, z0: z - d / 2, z1: z + d / 2 };
+      if (b.x0 < r.x0 - 0.02 || b.x1 > r.x1 + 0.02 || b.z0 < r.z0 - 0.02 || b.z1 > r.z1 + 0.02) return false;
+      if (r.name === 'landing' && overlaps(b, { x0: well.x0 - 0.5, x1: well.x1 + 0.5, z0: well.z0 - 0.5, z1: well.z1 + 0.5 })) return false;
+      for (var i = 0; i < doorZones.length; i++) if (overlaps(b, doorZones[i])) return false;
+      for (i = 0; i < taken.length; i++) if (overlaps(b, taken[i])) return false;
+      return true;
+    }
+    function put(item, x, z, dx, dz, bottom, r) {
+      var roomName = r ? r.name : 'landing';
+      if (draw) {
+        var holder = new THREE.Group();
+        holder.userData.item = item;
+        holder.position.set(x, bottom || 0, z);
+        holder.rotation.y = Math.atan2(dx, dz);
+        g.add(holder);
+        return holder;
       }
-    }
-    put(study ? items.print : style === 1 ? items.botanical : items.art, bx, wallZ, 0, end);
-    put(style === 1 ? items.rug : items.runner, (split + X) / 2, cross + end * (Z - end * cross) * 0.56, 0, end, 0, 0, 0.005);
-    if (X - split >= 5.5) {
-      var accent = bx - 1.7;
-      if (study) {
-        put(items.library, accent, wallZ, 0, end, 1.2, 0.32);
-        solid(accent, wallZ + end * 0.16, 1.2, 0.32, 2);
-      } else if (style === 1) {
-        desk(accent);
-      } else {
-        put(items.stand, bx - 1.08, wallZ, 0, end, 0.46, 0.4);
-        solid(bx - 1.08, wallZ + end * 0.2, 0.46, 0.4, 0.55);
+      var M = new THREE.Matrix4().makeRotationY(Math.atan2(dx, dz)).setPosition(x, bottom || 0, z);
+      var made = UF.place(item, M, data.rooms, H, r);
+      g.add(made.group);
+      for (var i = 0; i < made.jobs.length; i++) jobs.push(made.jobs[i]);
+      made.colliders.forEach(function (c) {
+        data.colliders.push(c);
+        /* a table-top height is a surface a loot system can reach */
+        if (c.top > 0.35 && c.top <= 1.15 && item[0] !== 'rug')
+          data.supports.push({ x0: c.x0, x1: c.x1, z0: c.z0, z1: c.z1, top: c.top, room: roomName });
+      });
+      made.supports.forEach(function (s) { s.room = roomName; data.supports.push(s); });
+      made.valuables.forEach(function (v) { v.room = roomName; data.valuables.push(v); g.add(v.object); });
+      made.lamps.forEach(function (l) {
+        var rm = UF.roomAt(data.rooms, l.p[0], l.p[2]);
+        if (rm && rm.lamps) { rm.lamps.push(l); rm._samples = null; }
+      });
+      if (made.box && item[0] !== 'rug') {
+        taken.push(made.box);
+        var sh = contact();
+        sh.position.set((made.box.x0 + made.box.x1) / 2, 0.028, (made.box.z0 + made.box.z1) / 2);
+        sh.scale.set((made.box.x1 - made.box.x0 + 0.45) / 1.55, (made.box.z1 - made.box.z0 + 0.45) / 1.55, 1);
+        g.add(sh);
       }
+      return made.group;
     }
-    if (study || style === 2) {
-      put(items.chair, bx, end * (Z - 0.28), 0, -end, 1.18, 0.93);
-      solid(bx, end * (Z - 0.75), 1.18, 0.92, 0.8);
+    function context(r) {
+      var doorSide = null;
+      data.doors.forEach(function (d) {
+        if (d.room !== r.name) return;
+        /* the shut leaf lies in the wall plane; the open one swings clear */
+        var s = d.shut, cx = (s.x0 + s.x1) / 2, cz = (s.z0 + s.z1) / 2;
+        if (Math.abs(cx - r.x0) < 0.35) doorSide = 'W';
+        else if (Math.abs(cx - r.x1) < 0.35) doorSide = 'E';
+        else if (Math.abs(cz - r.z0) < 0.35) doorSide = 'N';
+        else if (Math.abs(cz - r.z1) < 0.35) doorSide = 'S';
+      });
+      function wall(side) {
+        var horiz = side === 'N' || side === 'S';
+        return { len: horiz ? r.x1 - r.x0 : r.z1 - r.z0,
+          dx: side === 'W' ? 1 : side === 'E' ? -1 : 0,
+          dz: side === 'N' ? 1 : side === 'S' ? -1 : 0,
+          at: function (t) {
+            return side === 'W' ? [r.x0 + 0.09, r.z0 + t * (r.z1 - r.z0)] :
+              side === 'E' ? [r.x1 - 0.09, r.z0 + t * (r.z1 - r.z0)] :
+              side === 'N' ? [r.x0 + t * (r.x1 - r.x0), r.z0 + 0.09] :
+              [r.x0 + t * (r.x1 - r.x0), r.z1 - 0.09];
+          } };
+      }
+      var OPP = { W: 'E', E: 'W', N: 'S', S: 'N' };
+      function perps(f) {
+        var ps = f === 'N' || f === 'S' ? ['W', 'E'] : ['N', 'S'];
+        return ps.sort(function (a, b) { return wall(b).len - wall(a).len; });
+      }
+      function far() {
+        if (doorSide) return OPP[doorSide];
+        var best = 'N', bl = -1;
+        ['N', 'S', 'W', 'E'].forEach(function (s) {
+          var l = wall(s).len;
+          if (l > bl) { bl = l; best = s; }
+        });
+        return best;
+      }
+      function freeSide() {
+        var order = doorSide ? [OPP[doorSide]].concat(perps(OPP[doorSide]), [doorSide]) : ['N', 'E', 'S', 'W'];
+        for (var i = 0; i < order.length; i++) {
+          var w = wall(order[i]), p = w.at(0.5);
+          if (free(p[0] + w.dx * 0.6, p[1] + w.dz * 0.6, 1.4, 1.4, r)) return order[i];
+        }
+        return order[0];
+      }
+      function corner(item, inset) {
+        var cx = (r.x0 + r.x1) / 2, cz = (r.z0 + r.z1) / 2;
+        var spots = [[r.x0 + inset, r.z0 + inset], [r.x1 - inset, r.z0 + inset],
+          [r.x1 - inset, r.z1 - inset], [r.x0 + inset, r.z1 - inset]];
+        for (var i = 0; i < spots.length; i++) {
+          var x = spots[i][0], z = spots[i][1];
+          if (!free(x, z, 0.6, 0.6, r)) continue;
+          put(item, x, z, cx - x, cz - z, 0, r);
+          return true;
+        }
+        return false;
+      }
+      return { r: r, w: r.x1 - r.x0, d: r.z1 - r.z0,
+        cx: (r.x0 + r.x1) / 2, cz: (r.z0 + r.z1) / 2,
+        theme: theme, variant: variant, k: k, style: style, H: H, door: doorSide,
+        wall: wall, far: far, side: function (f) { return perps(f)[0]; },
+        side2: function (f) { return perps(f)[1]; },
+        back: function (f) { return OPP[f]; }, freeSide: freeSide,
+        free: function (x, z, w, d) { return free(x, z, w, d, r); },
+        freeWall: function (wl, t, depth, width) {
+          var p = wl.at(t);
+          return free(p[0] + wl.dx * depth / 2, p[1] + wl.dz * depth / 2,
+            wl.dx ? depth : width, wl.dz ? depth : width, r);
+        },
+        corner: corner,
+        put: function (item, x, z, dx, dz, bottom) { return put(item, x, z, dx, dz, bottom, r); } };
     }
-    if (X - split > 4.5) {
-      put(items.plant, split + 1.6, end * (Z - 0.35), 0, -end, 0.44, 0.4);
-      solid(split + 1.6, end * (Z - 0.55), 0.4, 0.4, 0.65);
-    }
+    rects.forEach(function (r) {
+      var set = UF.sets[r['function']] || UF.sets.bedroom;
+      set(context(r));
+    });
 
-    var cz = end * (Z - 1);
-    var storage = study ? items.library : style === 2 ? items.dresser : items.wardrobe;
-    var depth = study ? 0.32 : style === 2 ? 0.49 : 0.63;
-    var cupboard = put(storage, split + 0.08, cz, 1, 0, 1.22, depth);
-    cupboard.scale.y = Math.min(1, (H - 0.05) / 2.36);
-    solid(split + 0.08 + depth / 2, cz, depth, 1.24, study ? 2 : style === 2 ? 0.82 : 2.13);
+    /* the curtains collected on the walls, now that the rooms are lit */
+    curtains.forEach(function (c) {
+      var r = UF.roomAt(data.rooms, c.x, c.z);
+      var piece = put(c.item, c.x, c.z, c.dx, c.dz, c.bottom, r);
+      if (piece) piece.scale.y = c.scaleY;
+    });
 
-    /* Plumbing shares the bedroom partition. Leave the exterior wall
-       below the windows free, even in the shallowest bathroom. */
-    var sink = split + 0.77, wc = split + 1.93;
-    function bath(x, y0, offset, w, h, d, color, round) {
-      box(x, y0, cross - end * offset, w, h, d, color, round);
-    }
-    bath((split + X) / 2, 0.01, 0.076, X - split, 1.05, 0.01, '#92b3ad');
-    bath((split + X) / 2, 1.06, 0.08, X - split, 0.055, 0.02, cloth);
-    var bathDepth = Z + end * cross;
-    bath((X + split) / 2, 0, bathDepth / 2, X - split, 0.01, bathDepth, '#9fbbb8');
-    for (var line = 0.4; line < bathDepth; line += 0.4) {
-      bath((X + split) / 2, 0.01, line, X - split, 0.002, 0.012, white);
-    }
-    for (var tile = split + 0.4; tile < X; tile += 0.4) {
-      bath(tile, 0.01, bathDepth / 2, 0.012, 0.002, bathDepth, white);
-    }
-    var wet = cross - end * 0.095;
-    put(items.vanity, sink, wet, 0, -end, 0.94, 0.51, 0.012);
-    solid(sink, wet - end * 0.255, 0.94, 0.51, 0.95);
-    put(items.toilet, wc, wet, 0, -end, 0.42, 0.68, 0.012);
-    solid(wc, wet - end * 0.34, 0.42, 0.68, 0.81);
-    put(items.towels, X - 0.62, wet, 0, -end);
-    if (X - wc > 3.2 && H > 2.22) {
-      put(items.tub, wc + 1.37, wet, 0, -end, 1.65, 0.77, 0.012);
-      solid(wc + 1.37, wet - end * 0.38, 1.65, 0.77, 0.56);
-    }
-    if (style && X - wc > 1.02) {
-      put(items.basket, X - 0.55, wet, 0, -end, 0.44, 0.44, 0.012);
-      solid(X - 0.55, wet - end * 0.22, 0.44, 0.44, 0.46);
-    }
+    if (draw) return g;
 
-    var shelf = (split - X) / 2 + 0.55;
-    var low = put(items.low, shelf, -Z + 0.17, 0, 1, 1.8, 0.32);
-    low.scale.y = Math.min(1, (sill - 0.045) / 0.72);
-    solid(shelf, -Z + 0.33, 1.8, 0.32, low.scale.y * 0.72);
-    if (Z >= 5 && !study && style !== 1) {
-      var along = end * (Z - 1.23);
-      put(items.desk, split - 0.09, along, -1, 0, 1.4, 0.7);
-      solid(split - 0.44, along, 0.7, 1.4, 0.75);
-      solid(split - 1.07, along - m * 0.12, 0.6, 0.6, 1.1);
-    }
-    if (!draw) g.add(floor.mesh(), fixed.mesh());
+    /* Bake the light of every piece now that all lamps are known, then the
+       fixed parts, the floors and the door leaves, merged per surface. */
+    UF.bakeJobs(jobs, data.rooms, H);
+    leaves.forEach(function (l) {
+      l.door.add(UF.bakeGroup(l.parts, data.rooms, H, l.M, true));
+    });
+    g.add(UF.bakeGroup(fixed.parts, data.rooms, H, null, true));
+    g.add(UF.bakeGroup(floors.planks.parts.concat(floors.tiles.parts), data.rooms, H, null, true));
     return g;
   }
 
-  models.upperRooms = { build: build, items: Object.values(items) };
+  models.upperRooms = { build: build, items: models.upperFurnishings.items };
 })();

@@ -1275,7 +1275,8 @@ RC.models.roadCars = (function () {
       s.patch(t, s.last, s.tail(0.15), o.plate[0] - 0.05, o.plate[0] + 0.05, 'plate', { cols: 2, sides: [1], lift: 0.012 });
       s.patch(t, s.last, s.tail(0.15), o.plate[0] - 0.05, o.plate[0] + 0.05, 'plate', { cols: 2, sides: [-1], lift: 0.012 });
     }
-    t.rod([0.52, 0.235, spec.rear - 0.16], [0.52, 0.235, spec.rear + 0.01], 0.028, 'chrome');
+    /* its end sits inside the tip of exhaust-tips.js */
+    t.rod([0.52, 0.235, spec.rear - 0.16], [0.52, 0.235, spec.rear - 0.04], 0.028, 'chrome');
     return {
       part: car.part, paint: car.part.paint !== t, width: 2 * Math.max.apply(null, spec.width.map(function (w) { return w[1]; })) + 0.02,
       axles: spec.axles, track: o.track,
@@ -1290,6 +1291,7 @@ RC.models.roadCars = (function () {
   function geometries(kind) {
     if (built[kind]) return built[kind];
     var m = KINDS[kind]();
+    if (RC.models.exhaustTips) RC.models.exhaustTips.bake(m.part.trim, kind, artUv);
     return (built[kind] = {
       body: m.part.trim.geometry(), paint: m.paint ? m.part.paint.geometry() : null,
       tail: m.part.tail.geometry(), wheel: wheelGeometry.apply(null, m.wheel),
@@ -1321,6 +1323,7 @@ RC.models.roadCars = (function () {
       group.add(pivot);
       wheels.push(pivot);
     });
+    if (RC.models.exhaustTips) RC.models.exhaustTips.mark(group, kind);
     group.userData.wheels = wheels;
     group.userData.headlights = [group.children[0]];
     ['bar', 'barHalf', 'beacon', 'width'].forEach(function (k) { group.userData[k] = g[k]; });

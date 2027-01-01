@@ -28,13 +28,12 @@
  * trunks are tapered and visible below the lowest layer. Segment counts stay
  * low (cylinders 7, cones 8, icosahedron detail 0-1) for browser performance.
  *
- * Distance LOD (bands pinned across the LOD tasks): tree()
+ * Distance LOD (the same bands in every model): tree()
  * returns a THREE.LOD — full detail under 60 m, mid 60-150 m, far beyond
  * 150 m — which the renderer switches automatically by camera distance, so
  * no per-frame wiring is needed. Mid keeps the crown geometry identical
  * (only boughs, fruit dots and trunk segments are dropped). Far is
- * geometrically identical to mid and takes the cheaper Lambert material
- * (simplified materials in the far band). Measured with
+ * geometrically identical to mid and takes the cheaper Lambert material. Measured with
  * fixed-camera auto-vs-forced-level readPixels diffs at 1280x720, game fog
  * and fov: the 60 m switch changes only the dropped-detail pixels (max
  * channel diff ~51 of 255 on bough pixels; the few fruit-dot pixels reach
@@ -86,7 +85,7 @@
 
   var treeCallCount = 0;
 
-  /* Distance LOD bands, pinned across the LOD tasks: full detail under
+  /* Distance LOD bands, shared by the models: full detail under
    * 60 m, mid 60-150 m, far beyond 150 m. */
   var LOD_MID = 60;
   var LOD_FAR = 150;
@@ -103,8 +102,7 @@
   }
 
   /* Muted green per foliage layer, jittered per instance. The far band
-   * takes the cheaper Lambert material (simplified
-   * materials beyond 150 m); full and mid keep Standard. Measured: the
+   * takes the cheaper Lambert material; full and mid keep Standard. Measured: the
    * Standard->Lambert step is a uniform brightness shift of max ~12-17
    * of 255 (mean ~6-8) on a tree — invisible at 100% by eye, and at
    * 150 m it sits inside distance plus ~18% fog. */

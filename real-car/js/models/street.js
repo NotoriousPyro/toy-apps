@@ -29,7 +29,7 @@
  *                   stay separate meshes. userData.lamps = {red, yellow, green}
  *                   holds the three emissive lamp MATERIALS; the world
  *                   switches them per approach, e.g.
- *                     lamps.red.emissiveIntensity = on ? 1: 0.05
+ *                     lamps.red.emissiveIntensity = on ? 1 : 0.05
  *                   Default state: red on, yellow/green dim.
  *   streetlight()    9 m pole at the origin, arm along +X, lamp head with
  *                   an emissive warm-white lamp material in

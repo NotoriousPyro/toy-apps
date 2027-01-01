@@ -52,14 +52,14 @@ RC.minimap3d = (function () {
   var BLIP_LIMIT = 16;        /* nearest first, so traffic cannot cover the road */
   var SKY_COLOR = 0x0a141d;
   var GROUND_COLOR = 0x16232e;
-  var ROAD_Y = { street: 0.06, arterial: 0.08, country: 0.10, highway: 0.12, ramp: 0.14 };
+  var ROAD_Y = { street: 0.06, arterial: 0.08, country: 0.10, highway: 0.12, ramp: 0.14, lane: 0.05 };
   /* Same widths as the real road surfaces (roads.js builds street 12,
      arterial 16, country 8, highway 17, ramp 6 meters), so the dart
      always sits on its road, even at the lane edge. */
-  var ROAD_W = { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6 };
+  var ROAD_W = { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6, lane: 7 };
   var ROAD_COLORS = {
     arterial: 0xb0bac4, country: 0xa58355, highway: 0xe39a4e,
-    ramp: 0x7c8288, street: 0x77838e
+    ramp: 0x7c8288, street: 0x77838e, lane: 0x77838e
   };
   var DART_COLOR = 0x62d9ff;
   var MARKER_COLOR = 0xffd54a;
@@ -346,8 +346,7 @@ RC.minimap3d = (function () {
     }
     lastDensity = density;
     var target = Math.max(0, Math.min(1, (density - SPARSE_AT) / (DENSE_AT - SPARSE_AT)));
-    if (expanded) target = 0;       /* opened: show the roads further round */
-    zoom += (target - zoom) * Math.min(1, dt * (expanded ? 6 : 1.5));
+    zoom += (target - zoom) * Math.min(1, dt * 1.5);
     var dist = FAR.dist + (NEAR.dist - FAR.dist) * zoom;
     var height = FAR.height + (NEAR.height - FAR.height) * zoom;
     var ahead = FAR.ahead + (NEAR.ahead - FAR.ahead) * zoom;
@@ -563,11 +562,19 @@ RC.minimap3d = (function () {
     if (RC.homes) RC.homes.list.forEach(function (home) {
       /* the four family homes are places to drive to; street houses are not */
       if (home.kind.indexOf('street:') === 0) return;
+      /* nor are the ones that fill the town's empty plots */
+      var lots = RC.cityLots && RC.cityLots.parcels;
+      if (lots && lots.some(function (l) { return l.built && l.id === home.id; })) return;
       var p = home.shell.localToWorld(new THREE.Vector3(home.front.x, 0, home.front.z));
       places.push({ id: 'home:' + home.id, kind: 'home',
         name: home.kind.charAt(0).toUpperCase() + home.kind.slice(1),
         x: p.x, z: p.z, approach: homeStop(home, p, roads) });
     });
+    var estate = RC.outerSuburb;
+    if (estate) {
+      places.push({ id: 'district:suburb', name: estate.name, kind: 'home',
+        x: estate.centre.x, z: estate.centre.z, approach: { x: estate.centre.x, z: estate.centre.z } });
+    }
     return secret();
   }
 
@@ -575,11 +582,14 @@ RC.minimap3d = (function () {
   function secret() {
     var bunker = RC.armyBunker.place();
     var list = bunker ? places.concat(bunker) : places;
-    /* the jet's stand, reached from the airport's road */
-    var jet = RC.models.fighterJet && RC.models.fighterJet.jet, field = RC.data.pois.airport;
-    if (jet && field) {
-      list = list.concat({ id: 'jet', name: 'Fighter jet', kind: 'jet', x: -99, z: 455,
-        approach: { x: field.x, z: field.z } });
+    /* the jet's stand, reached from the airport's road; it stays a place to
+       go when the jet is not on it, and says so */
+    var stand = RC.models.fighterJet && RC.models.fighterJet.stand, field = RC.data.pois.airport;
+    if (stand && field) {
+      var gone = jetGone();
+      list = list.concat({ id: 'jet', kind: gone ? 'jetAway' : 'jet',
+        name: gone ? 'Fighter jet stand (jet ' + gone + ')' : 'Fighter jet',
+        x: stand.x, z: stand.z, lane: stand.lane, around: stand.around, approach: { x: field.x, z: field.z } });
     }
     var at = RC.weapons && RC.weapons.stand('launcher');
     if (!at || RC.weapons.carried('launcher')) return list;
@@ -587,7 +597,16 @@ RC.minimap3d = (function () {
       x: at.x, z: at.z }].concat(list);
   }
 
-  /* Small line symbols in a 16-unit square, shared with the map key. */
+  /* null while it can be boarded there; also when a friend flies it */
+  function jetGone() {
+    var c = RC.flight && RC.flight.crafts().find(function (craft) { return craft.mesh.userData.jet; });
+    if (!c) return null;
+    if (c.burnt) return 'wrecked';
+    var at = c.mesh.position;
+    return Math.hypot(at.x - c.home.x, at.z - c.home.z) > 8 || at.y - c.home.y > 3 ? 'away' : null;
+  }
+
+  /* Small line symbols in a 16-unit square, shared with the trip planner. */
   var symbols = {
     garage: ['#75e7dc', 'M2 13V6L8 2L14 6V13M5 13V8H11V13M5 11H11'],
     dealer: ['#75e7dc', 'M2 11V8L4 7L6 4H11L13 7L14 8V11ZM4 11V13M12 11V13M4 7H12'],
@@ -596,6 +615,7 @@ RC.minimap3d = (function () {
     rail: ['#ceafff', 'M4 11V3H12V11ZM4 8H12M6 11L3 14M10 11L13 14'],
     airport: ['#ceafff', 'M8 2V13M2 9L8 5L14 9M5 14L8 12L11 14'],
     jet: ['#ffd23c', 'M8 1L10 7L15 11L10 11L11 15L8 13L5 15L6 11L1 11L6 7Z'],
+    jetAway: ['#9aa7b4', 'M8 1L10 7L15 11L10 11L11 15L8 13L5 15L6 11L1 11L6 7Z'],
     shop: ['#ffbb84', 'M3 7V13H13V7M2 7L4 3H12L14 7ZM7 13V10H9V13'],
     cash: ['#ffbb84', 'M11 5H6Q3 5 5 8L10 8Q13 9 10 11H5M8 3V13'],
     bank: ['#ffbb84', 'M2 6L8 2L14 6ZM4 8V11M8 8V11M12 8V11M2 14H14'],
@@ -604,9 +624,8 @@ RC.minimap3d = (function () {
     home: ['#abeb93', 'M2 8L8 2L14 8M4 7V13H12V7M8 10V13'],
     house: ['#89bbff', 'M2 8L8 2L14 8M4 7V13H12V7M8 10V13']
   };
-  var ink, overlay, key, keyTitle, keyList, keyMore, keyButton, badges = {};
-  var TAP = 44;               /* px: smallest height of the Legend button on a phone */
-  var keyAge = 0;             /* map draws since the open key was laid out */
+  var ink, overlay, badges = {};
+  var launcher = null;        /* the caption over the map, also the planner's button */
   var occupied = [];
 
   function badge(kind) {
@@ -628,137 +647,6 @@ RC.minimap3d = (function () {
     return badges[kind] = icon;
   }
 
-  function buildKey(panel) {
-    overlay = document.createElement('canvas');
-    overlay.style.cssText = 'position:absolute;pointer-events:none;border-radius:6px';
-    panel.insertBefore(overlay, edgeDot);
-    ink = overlay.getContext('2d');
-    key = document.createElement('div');
-    key.id = 'minimap-key';
-    key.hidden = true;
-    key.style.cssText = 'position:absolute;background:#101f2e;color:white;box-sizing:border-box;' +
-      'border-radius:6px;pointer-events:auto;touch-action:pan-y;font:600 12px sans-serif';
-    keyTitle = document.createElement('div');
-    keyTitle.style.cssText = 'position:absolute;left:8px;top:0;font-size:14px;line-height:' + TAP + 'px';
-    keyTitle.textContent = 'Places, nearest first';
-    key.appendChild(keyTitle);
-    keyList = document.createElement('div');
-    keyList.style.cssText = 'height:100%;overflow:auto;overscroll-behavior:contain;touch-action:pan-y;' +
-      'display:grid;align-content:start';
-    keyList.addEventListener('scroll', showMore);
-    key.appendChild(keyList);
-    keyMore = document.createElement('div');
-    keyMore.style.cssText = 'position:absolute;left:0;right:0;bottom:0;padding:14px 0 4px;text-align:center;' +
-      'color:#bdeaff;pointer-events:none;border-radius:0 0 6px 6px;' +
-      'background:linear-gradient(#101f2e00,#101f2e 55%)';
-    key.appendChild(keyMore);
-    panel.appendChild(key);
-    keyButton = document.createElement('button');
-    keyButton.id = 'minimap-key-button';
-    keyButton.style.cssText = 'position:absolute;right:3px;top:0;border:0;background:none;' +
-      'color:#bdeaff;pointer-events:auto;font:bold 11px sans-serif;padding:0 6px;display:flex';
-    keyButton.appendChild(document.createElement('span'));
-    keyButton.firstChild.textContent = 'Legend';
-    keyButton.setAttribute('aria-label', 'Map key');
-    keyButton.setAttribute('aria-controls', key.id);
-    keyButton.setAttribute('aria-expanded', 'false');
-    keyButton.onclick = function () {
-      key.hidden = !key.hidden;
-      keyButton.firstChild.textContent = key.hidden ? 'Legend' : 'Close ×';
-      keyButton.setAttribute('aria-expanded', String(!key.hidden));
-      keyButton.blur();
-      panel.style.zIndex = expanded ? 30 : key.hidden ? '' : 1;    /* over the stars below it */
-      if (key.hidden) return layoutKey();
-      keyList.textContent = '';
-      var center = dart.position;
-      function distance(p) { return Math.hypot(p.x - center.x, p.z - center.z); }
-      destinations().slice().sort(function (a, b) { return distance(a) - distance(b); }).forEach(function (place) {
-        var row = document.createElement('button');
-        row.onclick = function () { choose(place); };
-        row.style.cssText = 'display:flex;align-items:center;gap:4px;padding:7px 3px;white-space:nowrap;background:none;border:none;color:white;font:inherit;cursor:pointer';
-        var icon = document.createElement('canvas');
-        icon.width = icon.height = 48;
-        icon.style.width = icon.style.height = '18px';
-        icon.getContext('2d').drawImage(badge(place.kind), 0, 0);
-        row.appendChild(icon);
-        row.appendChild(document.createTextNode(place.name));
-        keyList.appendChild(row);
-      });
-      layoutKey();
-      keyList.scrollTop = 0;
-      showMore();
-    };
-    panel.appendChild(keyButton);
-  }
-
-  /* How many places are still below, while there are any. */
-  function showMore() {
-    var end = keyList.offsetTop + keyList.scrollTop + keyList.clientHeight;
-    var rows = [].slice.call(keyList.children);
-    function under(y) {
-      return rows.filter(function (row) { return row.offsetTop + row.offsetHeight - 6 > y; }).length;
-    }
-    var below = under(end) && under(end - 26);     /* the line itself hides some too */
-    keyMore.hidden = !below;
-    keyMore.textContent = '▼ ' + below + ' more';
-  }
-
-  /* The Legend button and the open key. On a large map the key covers the
-     map. A phone's map is too small for it: there the key takes the room as
-     far as the next buttons, with Close above it, or beside it when the
-     screen is low. */
-  function layoutKey() {
-    var panel = key.parentNode, open = !key.hidden, small = lastH < 120;
-    var touch = small || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
-    var strip = Math.max(19, canvas.offsetTop);
-    var label = keyButton.firstChild.style, button = keyButton.style;
-    button.right = '3px';
-    button.left = 'auto';
-    button.top = '0';
-    button.width = 'auto';
-    button.height = (touch ? TAP : strip) + 'px';
-    button.alignItems = touch ? 'flex-start' : 'center';
-    button.justifyContent = 'center';
-    label.cssText = small ? 'background:#1d4058;border-radius:6px;padding:4px 8px;margin-top:2px;font-size:12px' : '';
-    if (small) button.padding = '0 0 0 12px';
-    var x = canvas.offsetLeft, y = canvas.offsetTop, w = lastW, h = lastH, head = 0, side = 0;
-    if (touch && !small) head = TAP - y;
-    if (small && open) {
-      var box = panel.getBoundingClientRect();
-      var right = window.innerWidth - 8, bottom = window.innerHeight - 8;
-      var others = [].slice.call(document.querySelectorAll('button')).filter(function (b) {
-        return b !== keyButton;
-      }).map(function (b) { return b.getBoundingClientRect(); }).filter(function (r) { return r.width > 0; });
-      others.forEach(function (r) {
-        if (r.left >= box.right && r.top < box.bottom + TAP) right = Math.min(right, r.left - 8);
-      });
-      others.forEach(function (r) {
-        if (r.top >= box.bottom && r.left < right && r.right > box.left) bottom = Math.min(bottom, r.top - 8);
-      });
-      if (window.innerHeight > window.innerWidth) head = TAP; else side = 64;
-      x = y = 0;
-      w = Math.max(box.width, Math.min(right - box.left, 3 * 130 + side));
-      h = Math.max(box.height, Math.min(bottom - box.top,
-        head + 28 * Math.ceil(keyList.children.length / Math.floor((w - side) / 122)) + 8));
-      button.right = 'auto';
-      button.left = w - 72 + 'px';
-      button.width = '72px';
-      button.padding = '0';
-      button.alignItems = 'center';
-      label.margin = '0';
-    }
-    key.style.left = x + 'px';
-    key.style.top = y + 'px';
-    key.style.width = w + 'px';
-    key.style.height = h + 'px';
-    key.style.padding = head + 'px ' + side + 'px 0 0';
-    keyList.style.gridTemplateColumns = 'repeat(' + Math.max(1, Math.floor((w - side) / 122)) + ',1fr)';
-    keyMore.style.right = side + 'px';
-    keyTitle.hidden = head < TAP;
-    keyAge = 0;
-    showMore();
-  }
-
   function screenPoint(pos) {
     projected.set(pos.x, 0, pos.z).project(camera);
     if (projected.z > 1 || projected.z < -1) return null;
@@ -774,13 +662,11 @@ RC.minimap3d = (function () {
   function fits(x, y, w, h) {
     return x >= w && y >= h && x + w <= lastW && y + h <= lastH &&
       /* the little map is round */
-      (expanded || Math.hypot(x - lastW / 2, y - lastH / 2) + Math.min(w, h) <= lastW / 2) &&
+      Math.hypot(x - lastW / 2, y - lastH / 2) + Math.min(w, h) <= lastW / 2 &&
       !occupied.some(function (r) {
         return Math.abs(x - r.x) < w + r.w && Math.abs(y - r.y) < h + r.h;
       });
   }
-
-  var street, host, bar, caption, clearPin, hits = [];
 
   function distanceLabel(p) {
     var d = Math.hypot(p.x - dart.position.x, p.z - dart.position.z);
@@ -846,12 +732,10 @@ RC.minimap3d = (function () {
     return friends.length ? RC.minimapFriends.layout(friends, map) : [];
   }
 
-  function drawStreet(ctx, view) {
-    RC.policeRadar.draw(ctx, view.project);
-    var t = RC.satnav.state.target;
-    var title = t ? t.name + ' · ' + distanceLabel(t) : 'Tap to set a pin';
-    if (caption.textContent !== title) caption.textContent = title;
-    clearPin.hidden = !t;
+  /* The places, their names, the mission's ring and the friends, on the
+     trip planner's map. -> what can be tapped: { x, y, place, label } */
+  function streetPlaces(ctx, view) {
+    var t = RC.satnav.state.target, hits = [];
     var mission = missionMarker();
     if (markerIsActive(mission)) {
       var goal = view.project(mission);
@@ -861,10 +745,13 @@ RC.minimap3d = (function () {
       ctx.lineWidth = 3;
       ctx.stroke();
     }
-    if (RC.satnav.state.status === 'driving') RC.satnavRoute.draw(ctx, view);
-    hits.length = 0;
-    var player = view.project(dart.position);
+    var me = RC.satnavPosition.state();
+    var player = view.project(me.pos);
     var boxes = [{ x: player.x, y: player.y, w: 13, h: 14 }];
+    /* the coordinate label keeps its corner; the map's own labels move */
+    var here = RC.satnavPosition && RC.satnavPosition.here();
+    var coordBox = here && RC.satnavPosition.rect(ctx, view, here);
+    if (coordBox) boxes.push(coordBox);
     function free(x, y, w, h) {
       return x >= w && y >= h && x + w < view.width - 56 && y + h < view.height &&
         !(x - w < 105 && y + h > view.height - 37) &&
@@ -872,18 +759,6 @@ RC.minimap3d = (function () {
     }
     if (t) {
       var pin = view.project(t);
-      if (Math.hypot(pin.x - player.x, pin.y - player.y) < 20) {
-        // The map draws the player last. Keep the pin visible around it.
-        ctx.beginPath();
-        ctx.arc(pin.x, pin.y, 18, 0, Math.PI * 2);
-        ctx.strokeStyle = 'white';
-        ctx.lineWidth = 6;
-        ctx.stroke();
-        ctx.strokeStyle = '#ff1675';
-        ctx.lineWidth = 4;
-        ctx.stroke();
-      /* the route has its own flag there */
-      } else if (RC.satnav.state.status !== 'driving') mark(ctx, pin.x, pin.y);
       boxes.push({ x: pin.x, y: pin.y, w: 11, h: 11 });
     }
     destinations().forEach(function (place) {
@@ -917,56 +792,9 @@ RC.minimap3d = (function () {
     });
     RC.minimapFriends.draw(ctx, friendMarks({ width: view.width, height: view.height, r: 9,
       project: view.project, taken: [{ x: player.x, y: player.y, w: 12 }] }));
-  }
-
-  function choose(place) {
-    if (place) RC.satnav.start(place);
-    else RC.satnav.stop();
-    if (!key.hidden) keyButton.onclick();
-    if (place) fitRoute(place);
-    else street.draw();
-  }
-
-  /* him, the place and the whole way there, which may go round by far */
-  function fitRoute(target) {
-    var route = RC.satnav.state.route;
-    street.fit([dart.position, target].concat(route ? route.points : []));
-  }
-
-  function tapStreet(point, pixel) {
-    var t = RC.satnav.state.target;
-    if (t) {
-      var pin = street.project(t);
-      if (Math.hypot(pin.x - pixel.x, pin.y - pixel.y) < 14) return choose(null);
-    }
-    var hit = hits.find(function (p) {
-      var dx = Math.abs(p.x - pixel.x);
-      return Math.hypot(dx, p.y - pixel.y) < 13 ||
-        (p.label && Math.abs(p.label.x - pixel.x) < p.label.w && Math.abs(p.label.y - pixel.y) < 9);
-    });
-    choose(hit ? hit.place : { x: point.x, z: point.z, name: 'Map pin' });
-  }
-
-  function buildStreet(panel) {
-    host = document.createElement('div');
-    host.style.cssText = 'position:absolute;pointer-events:auto';
-    panel.insertBefore(host, key);
-    bar = document.createElement('div');
-    bar.style.cssText = 'align-items:center;gap:6px;font:bold 12px sans-serif;color:white';
-    caption = document.createElement('span');
-    caption.style.cssText = 'flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
-    bar.appendChild(caption);
-    function control(text, action) {
-      var b = document.createElement('button');
-      b.style.cssText = 'pointer-events:auto;border:0;background:#254868;color:white;font:inherit;padding:10px;border-radius:6px';
-      b.textContent = text;
-      b.onclick = action;
-      bar.appendChild(b);
-      return b;
-    }
-    clearPin = control('Clear', function () { choose(null); });
-    control('Done', collapse);
-    panel.appendChild(bar);
+    /* his signed X/Z, named so it never reads as the selected point */
+    if (RC.satnavPosition) RC.satnavPosition.draw(ctx, view, here);
+    return hits;
   }
 
   // Project the same road width used by the map meshes. Cache the visible
@@ -1047,12 +875,6 @@ RC.minimap3d = (function () {
 
   function drawPlaces(center, heading) {
     ink.clearRect(0, 0, lastW, lastH);
-    if (!key.hidden) {
-      compactTitle(null);
-      /* the buttons round it change when he gets out of the car */
-      if (++keyAge > 20) layoutKey();
-      return;
-    }
     /* under the route and the pins */
     RC.policeRadar.draw(ink, screenPoint);
     if (RC.satnav.state.status === 'driving') {
@@ -1080,8 +902,8 @@ RC.minimap3d = (function () {
     if (beacon) taken.push(beacon);
     if (me) taken.push({ x: me.x, y: me.y, w: Math.max(7, lastH * 0.065) });
     /* the health figure sits on the bottom of the rim (satnav-health.js) */
-    if (!expanded) taken.push({ x: lastW / 2, y: lastH, w: 18 });
-    var friends = friendMarks({ width: lastW, height: lastH, round: !expanded, r: small ? 6 : 7,
+    taken.push({ x: lastW / 2, y: lastH, w: 18 });
+    var friends = friendMarks({ width: lastW, height: lastH, round: true, r: small ? 6 : 7,
       center: center, heading: heading, project: screenPoint, taken: taken });
     friends.forEach(function (f) { occupied.push({ x: f.x, y: f.y, w: f.r, h: f.r }); });
     var radius = small ? 8 : 10, pins = [];
@@ -1091,7 +913,7 @@ RC.minimap3d = (function () {
       if (!point || point.x < 0 || point.y < 0 || point.x > lastW || point.y > lastH) return;
       point.place = p;
       point.distance = Math.hypot(p.x - center.x, p.z - center.z);
-      if (point.distance <= (expanded ? 600 : small ? 150 : 250)) pins.push(point);
+      if (point.distance <= (small ? 150 : 250)) pins.push(point);
     });
     pins.sort(function (a, b) { return a.distance - b.distance; });
     var shown = [];
@@ -1110,7 +932,7 @@ RC.minimap3d = (function () {
     ink.textBaseline = 'middle';
     ink.textAlign = 'center';
     var callout = null;
-    shown.slice(0, expanded ? 8 : small ? 1 : 3).forEach(function (p) {
+    shown.slice(0, small ? 1 : 3).forEach(function (p) {
       var name = p.place.name;
       var w = Math.ceil(ink.measureText(name).width / 2) + 4;
       var dx = w + radius + 3, dy = radius + 10;
@@ -1157,11 +979,6 @@ RC.minimap3d = (function () {
     overlay.style.top = canvas.offsetTop + 'px';
     overlay.style.width = w + 'px';
     overlay.style.height = h + 'px';
-    host.style.left = overlay.style.left;
-    host.style.top = overlay.style.top;
-    host.style.width = overlay.style.width;
-    host.style.height = overlay.style.height;
-    layoutKey();
     camera.aspect = w / Math.max(1, h);
     camera.updateProjectionMatrix();
   }
@@ -1194,85 +1011,28 @@ RC.minimap3d = (function () {
     lookTarget = new THREE.Vector3();
     projected = new THREE.Vector3();
     panel.appendChild(edgeDot);
-    buildKey(panel);
-    buildStreet(panel);
+    /* labels and signs are drawn over the 3D picture */
+    overlay = document.createElement('canvas');
+    overlay.style.cssText = 'position:absolute;pointer-events:none;border-radius:6px';
+    panel.insertBefore(overlay, edgeDot);
+    ink = overlay.getContext('2d');
     buildStatics();
-    bindExpand(panel);
+    launcher = panel.querySelector('.minimap-title');
     window.addEventListener('resize', function () { fit(); resize(); });
     fit();
     resize();
     return true;
   }
 
-  /* A small map in its corner while he drives; a tap opens it over the top
-     of the view with more road and the places round him, and a tap on the
-     road closes it. The key and the trip planner are offered there only. */
-  var expanded = false, launcher = null;
-
+  /* A small map in its corner; a tap on it opens the trip planner
+     (js/satnav-ui.js), which is the one large map. */
   function fit() {
-    var panel = canvas.parentNode, style = panel.style;
+    var panel = canvas.parentNode;
     var phone = window.innerWidth < 761 || window.innerHeight <= 500;
-    var w = expanded ? Math.min(440, window.innerWidth - 32) : phone ? (window.innerWidth < 360 ? 72 : 86) : 150;
-    var h = expanded ? Math.min(330, Math.max(150, window.innerHeight * 0.5)) : w;
-    canvas.style.width = w + 'px';
-    canvas.style.height = h + 'px';
-    style.boxSizing = 'border-box';
-    style.width = w + (expanded ? (phone ? 10 : 18) : phone ? 22 : 34) + 'px';
-    style.position = expanded ? 'fixed' : '';
-    style.left = expanded ? Math.round((window.innerWidth - w) / 2 - 9) + 'px' : '';
-    style.top = expanded ? Math.min(82, Math.max(4, window.innerHeight - h - 74)) + 'px' : '';
-    style.right = style.bottom = expanded ? 'auto' : '';
-    style.zIndex = expanded ? 30 : '';
-    style.background = expanded ? '#0b1525' : '';
-    canvas.style.visibility = overlay.style.visibility = edgeDot.style.visibility = expanded ? 'hidden' : '';
-    host.hidden = !expanded;
-    bar.style.display = expanded ? 'flex' : 'none';
-    keyButton.style.display = expanded ? 'flex' : 'none';
-    /* the turn card stands aside while the map is open */
-    document.body.classList.toggle('map-open', expanded);
-    if (launcher) {
-      launcher.style.color = '';
-      launcher.style.fontSize = expanded ? '13px' : '';
-      launcher.textContent = expanded ? 'Plan a trip \u203a' : 'Map';
-      launcher.setAttribute('aria-label', expanded ? 'Plan a trip' : 'Enlarge the map');
-    }
-  }
-
-  function expand(on) {
-    if (!on && !key.hidden) keyButton.onclick();
-    if (street) street.destroy();
-    street = null;
-    expanded = on;
-    fit();
-    resize();
-    if (on) {
-      street = RC.satnavMap.mount(host, { draw: drawStreet, onTap: tapStreet });
-      var target = RC.satnav.state.target;
-      if (target) fitRoute(target);
-      else street.fit([dart.position].concat(destinations().filter(function (p) {
-        return p.kind !== 'airport';
-      })));
-    }
-  }
-
-  function collapse() {
-    if (expanded) expand(false);
-  }
-
-  /* before the panel's own handler, which opens the trip planner */
-  function bindExpand(panel) {
-    launcher = panel.querySelector('.minimap-title');
-    canvas.addEventListener('click', function (e) {
-      e.stopPropagation();
-      expand(!expanded);
-    });
-    if (!launcher) return;
-    launcher.addEventListener('click', function (e) {
-      if (expanded) return expand(false);       /* on to the planner */
-      e.stopPropagation();
-      launcher.blur();
-      expand(true);
-    });
+    var w = phone ? (window.innerWidth < 360 ? 72 : 86) : 150;
+    canvas.style.width = canvas.style.height = w + 'px';
+    panel.style.boxSizing = 'border-box';
+    panel.style.width = w + (phone ? 22 : 34) + 'px';
   }
 
   /* The target always shows: as the beacon while it is in view, else as a
@@ -1328,12 +1088,6 @@ RC.minimap3d = (function () {
     var dt = Math.min(0.1, Math.max(0.001, (now - lastRender) / 1000));
     lastRender = now;
     if (canvas.clientWidth !== lastW || canvas.clientHeight !== lastH) resize();
-    if (street) {
-      dart.position.copy(st.pos);
-      if (key.hidden) street.draw();
-      else if (++keyAge > 20) layoutKey();
-      return true;
-    }
     if (!roadsBuilt) buildRoads();
     var heading = st.heading || 0;
     var turn = viewHeading(heading);
@@ -1382,7 +1136,8 @@ RC.minimap3d = (function () {
     density: density,
     zoom: zoomLevel,
     destinations: destinations,
-    collapse: collapse,
+    streetPlaces: streetPlaces,
+    badge: badge,
     blips: vehicleBlips,
     heading: viewHeading
   };

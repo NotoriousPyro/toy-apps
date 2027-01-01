@@ -1,23 +1,36 @@
-/* The warhead from the bunker vault: taken once, carried, armed on a second
- * press of Fire and left on the ground to go off. Dying or being arrested
- * before it does puts it back on its cradle.
+/* The warheads: one lies on the cradle in the bunker vault, and a new one
+ * five minutes after it was taken. Each is carried, armed on a second press
+ * of Fire and left on the ground to go off, whatever the others are doing.
+ * Dying or being arrested defuses and takes away his own; one from the cradle
+ * goes back there if it is still empty.
  *
- * RC.warhead = { update(dt), use(), recover(), reset(), hide(), state, net,
+ * RC.warhead = { update(dt), tick(dt), use(), recover(), reset(), hide(),
+ *   spawn(at, heading), reach(pos), state, cases, bombs, net,
  *   heard(msg, from), left(seat), ended(), tell(seat) }
- *   state  'vault', 'carried', 'armed', 'spent' (gone until a new game), or
- *          'lent': a friend in a LAN game has it
- * There is one for everybody in a LAN game. The host says who has it and sets
- * it off; net(msg, seat) is how that is said (lan/bunker.js). */
+ *   state  'carried' (he has one), 'armed' (one is ticking), 'vault' (the
+ *          cradle holds one), 'lent' (a friend has one) or 'spent'
+ *   spawn  puts a fresh, unarmed case on the ground (the host's or his own
+ *          game only); reach is the prompt for taking one up
+ * tick(dt) is the clocks alone, for when he cannot act: update(dt) includes it.
+ * In a LAN game the host says who has what and sets them off; net(msg, seat)
+ * is how that is said (lan/bunker.js). */
 window.RC = window.RC || {};
 RC.warhead = (function () {
   'use strict';
 
   var CONFIRM = [0.6, 6];      /* s after the first press in which the second counts */
   var FUSE = 30;               /* s from armed to the blast */
+  var RESTOCK = 300;           /* s of play from taken to the next on the cradle */
+  var REACH = 1.6;             /* m to a case on the ground */
 
-  var state = 'vault', clock = 0, asked = -1e9, left = 0, mesh = null, line = null;
-  var holder = null;           /* host: the seat of the friend who has or armed it */
-  var copy = false;            /* a guest's sight of one somebody else armed */
+  var clock = 0, asked = -1e9, line = null, next = 1;
+  var stocked = true, due = 0; /* the cradle, and how long until it is filled */
+  var held = null;             /* his: 'cradle' or 'case', where it came from */
+  var carriers = {};           /* host: the same, by a friend's seat */
+  var lent = false;            /* guest: somebody else has one */
+  var mirrored = false;        /* guest: what lies here is the host's town */
+  var bombs = [];              /* planted: { id, seat, from, left, at, mesh } */
+  var cases = [];              /* lying unarmed: { id, at, mesh } */
 
   function guest() { return !!(RC.lanPopulation && RC.lanPopulation.guest()); }
 
@@ -35,29 +48,95 @@ RC.warhead = (function () {
 
   function say(msg, seat) { if (api.net) api.net(msg, seat); }
 
-  /* host: how it stands, for one friend or all */
-  function tell(seat) {
+  function model(p) {
+    var m = RC.models.heavyWeapons.make('warhead');
+    m.position.set(p[0], p[1], p[2]);
+    m.rotation.y = p[3];
+    m.traverse(function (o) { o.userData.weaponEffect = true; });
+    RC.core.scene.add(m);
+    return m;
+  }
+
+  function drop(list, item) {
+    RC.core.scene.remove(item.mesh);
+    list.splice(list.indexOf(item), 1);
+  }
+
+  function empty(list) { while (list.length) drop(list, list[0]); }
+
+  function byId(list, id) { return list.filter(function (o) { return o.id === id; })[0]; }
+
+  /* host: how it all stands, for one friend or all */
+  function tell(seat, fresh) {
     if (guest()) return;
-    say(['state', state !== 'vault', state === 'armed' ?
-      [mesh.position.x, mesh.position.y, mesh.position.z, mesh.rotation.y, left] : null], seat);
+    say(['state', [stocked ? 1 : 0, held || Object.keys(carriers).length ? 1 : 0,
+      bombs.map(function (b) { return [b.id].concat(b.at, b.left); }),
+      cases.map(function (c) { return [c.id].concat(c.at); }), fresh ? 1 : 0]], seat);
   }
 
-  function take() {
-    if (state !== 'vault') return;
-    if (guest()) say(['take']);
-    else {
-      obtain();
-      tell();
+  /* ---- the cradle ---- */
+
+  function prop() {
+    var vault = RC.armyBunker && RC.armyBunker.vault;
+    if (vault && vault.warhead) vault.warhead.visible = stocked;
+  }
+
+  function keep() {
+    if (!RC.save || !RC.save.load || guest()) return;
+    RC.save.load().warhead = Math.ceil(due);
+    RC.save.save();
+  }
+
+  function fill() {
+    stocked = true;
+    due = 0;
+    prop();
+    keep();
+  }
+
+  function collected() {
+    stocked = false;
+    due = RESTOCK;
+    prop();
+    keep();
+  }
+
+  /* one of his or a friend's is no more: never two on the cradle */
+  function giveBack(from) {
+    if (from === 'cradle' && !stocked) fill();
+  }
+
+  /* ---- taking and arming ---- */
+
+  /* id: a case on the ground, or none for the cradle's */
+  function take(id) {
+    if (held) return;
+    if (guest()) return say(id ? ['take', id] : ['take']);
+    var from = collect(id);
+    if (!from) return;
+    obtain(from);
+    tell();
+  }
+
+  /* host: takes it off the cradle or the ground, if it is still there */
+  function collect(id) {
+    if (id) {
+      var c = byId(cases, id);
+      if (!c) return null;
+      drop(cases, c);
+      return 'case';
     }
+    if (!stocked) return null;
+    collected();
+    return 'cradle';
   }
 
-  function obtain() {
-    state = 'carried';
+  function obtain(from) {
+    held = from || 'cradle';
     asked = -1e9;
-    copy = false;
-    var vault = RC.armyBunker.vault;
-    vault.warhead.visible = false;
     RC.weapons.giveWarhead();
+    if (from !== 'cradle') return;
+    var vault = RC.armyBunker.vault;
     RC.armyBunker.raiseAlarm();
     RC.police.exceptional('warhead', vault.rest);
     RC.hud.flash('You stole a warhead. The army is coming');
@@ -68,70 +147,91 @@ RC.warhead = (function () {
     return [who.x - Math.sin(heading) * 0.8, who.y + 0.2, who.z - Math.cos(heading) * 0.8, heading + Math.PI / 2];
   }
 
-  function place(p) {
-    clearMesh();
-    mesh = RC.models.heavyWeapons.make('warhead');
-    mesh.position.set(p[0], p[1], p[2]);
-    mesh.rotation.y = p[3];
-    mesh.traverse(function (o) { o.userData.weaponEffect = true; });
-    RC.core.scene.add(mesh);
+  function plant(at, seat, from) {
+    bombs.push({ id: next++, seat: seat, from: from, left: FUSE, at: at, mesh: model(at) });
+    tell();
   }
 
-  function clearMesh() {
-    if (mesh) RC.core.scene.remove(mesh);
-    mesh = null;
+  function spawn(at, heading) {
+    if (guest()) return false;
+    var p = before(at, heading);
+    cases.push({ id: next++, at: p, mesh: model(p) });
+    tell();
+    return true;
+  }
+
+  function reach(pos) {
+    if (held) return null;
+    var c = cases.filter(function (o) {
+      return Math.hypot(pos.x - o.at[0], pos.z - o.at[2]) <= REACH && Math.abs(pos.y + 0.2 - o.at[1]) < 2;
+    })[0];
+    return c ? { text: 'Take', hint: 'Press F to take the warhead', run: function () { take(c.id); } } : null;
   }
 
   /* Fire with it in his hands. The first press only warns. */
   function use() {
-    if (state !== 'carried') return { fired: false, reason: 'empty' };
+    if (!held) return { fired: false, reason: 'empty' };
     var since = clock - asked;
     if (since < CONFIRM[0]) return { fired: false, reason: 'confirm' };
     if (since > CONFIRM[1]) {
       asked = clock;
       return { fired: false, reason: 'confirm' };
     }
-    state = 'armed';
-    left = FUSE;
-    var ps = RC.player.state;
-    place(before(ps.pos, ps.heading));
+    var from = held, ps = RC.player.state;
+    held = null;
     RC.weapons.takeWarhead();
     if (guest()) say(['arm']);
-    else tell();
+    else plant(before(ps.pos, ps.heading), 1, from);
     return { fired: true, reason: 'armed' };
   }
 
   /* what stands on the screen about it */
   function words() {
     var touch = RC.player.touch() && !document.body.classList.contains('keys-play');
-    if (state === 'armed') return 'WARHEAD ARMED: ' + Math.ceil(left) + ' s. GET FAR AWAY';
-    if (state !== 'carried' || RC.weaponWheel && RC.weaponWheel.isOpen) return '';
-    if (clock - asked <= CONFIRM[1]) {
+    var free = held && !(RC.weaponWheel && RC.weaponWheel.isOpen);
+    if (free && clock - asked <= CONFIRM[1]) {
       return (touch ? 'Tap Arm' : 'Fire') + ' again to ARM the warhead. It levels everything around it';
     }
+    if (bombs.length) {
+      var soonest = Math.min.apply(null, bombs.map(function (b) { return b.left; }));
+      return 'WARHEAD ARMED: ' + Math.ceil(soonest) + ' s. GET FAR AWAY';
+    }
+    if (!free) return '';
     if (RC.combatInput.heavy === 'warhead') {
       return 'Live warhead in your hands. ' + (touch ? 'Arm' : 'Fire') + ' twice to set it down and arm it';
     }
     return 'Stolen warhead with you';
   }
 
+  /* the planted ones' clocks and the cradle's, whatever he is doing meanwhile */
+  function tick(dt) {
+    var host = !guest();
+    if (host && !stocked) {
+      var before = Math.ceil(due / 10);
+      due -= dt;
+      if (due <= 0) {
+        fill();
+        tell();
+      } else if (Math.ceil(due / 10) !== before) keep();
+    }
+    bombs.slice().forEach(function (b) {
+      b.left -= dt;
+      if (b.left > 0) return;
+      var at = b.mesh.position;
+      drop(bombs, b);
+      if (!host) return;
+      RC.blast.detonate(at, b.seat === 1 ? { kind: 'warhead', owner: 'player' } : { kind: 'warhead', remote: b.seat });
+      tell();
+    });
+  }
+
   function update(dt) {
     var vault = RC.armyBunker.vault;
     clock += dt;
-    if (state === 'armed') {
-      left -= dt;
-      if (left <= 0) {
-        state = 'spent';
-        var at = mesh.position;
-        clearMesh();
-        if (!guest()) {
-          RC.blast.detonate(at, holder ? { kind: 'warhead', remote: holder } : { kind: 'warhead', owner: 'player' });
-          tell();
-        }
-      }
-    }
-    vault.action = state === 'vault' ? offer : null;
-    show(copy && state === 'armed' ? 'WARHEAD ARMED: ' + Math.ceil(left) + ' s. GET FAR AWAY' : words());
+    tick(dt);
+    prop();
+    vault.action = stocked && !held ? offer : null;
+    show(words());
   }
 
   function offer(pos) {
@@ -139,94 +239,132 @@ RC.warhead = (function () {
     var c = RC.armyBunker.vault.cradle;
     if (Math.hypot(Math.max(0, Math.abs(pos.x - c.x) - c.hx), Math.max(0, Math.abs(pos.z - c.z) - c.hz)) >
         RC.armyBunker.vault.reach) return null;
-    return { text: 'Take', hint: 'Press F to take the warhead (five stars)', run: take };
+    return { text: 'Take', hint: 'Press F to take the warhead (five stars)', run: function () { take(); } };
   }
 
-  /* he was arrested or died: the army has it back, unless it has gone off */
+  /* ---- taken away again ---- */
+
+  /* host: what this seat carries and has planted is the army's again */
+  function reclaim(seat) {
+    var mine = bombs.filter(function (b) { return b.seat === seat; });
+    var from = seat === 1 ? held : carriers[seat];
+    if (!from && !mine.length) return;
+    if (seat === 1) {
+      held = null;
+      RC.weapons.takeWarhead();
+    } else delete carriers[seat];
+    mine.forEach(function (b) {
+      drop(bombs, b);
+      giveBack(b.from);
+    });
+    giveBack(from);
+  }
+
+  /* he was arrested or died */
   function recover() {
-    if (state === 'spent' || state === 'lent' || holder || copy) return;
-    var had = state !== 'vault';
-    back();
-    if (had && guest()) say(['back']);
+    if (guest()) {
+      held = null;
+      RC.weapons.takeWarhead();
+      say(['back']);
+    } else {
+      reclaim(1);
+      tell();
+    }
   }
 
-  function back() {
-    clear();
-    var warhead = RC.armyBunker && RC.armyBunker.vault.warhead;
-    if (warhead) warhead.visible = true;
-  }
-
-  /* host: the friend who had it has left */
-  function gone(seat) { if (holder === seat && state !== 'spent') { back(); } }
+  /* host: the friend has left */
+  function gone(seat) { reclaim(seat); }
 
   /* what the host and the guests say to each other about it */
   function heard(msg, from) {
     var what = msg[0];
     if (!guest()) {
-      if (what === 'take' && state === 'vault') {
-        var w = RC.lanMotion.player(from), c = RC.armyBunker.vault.cradle;
-        if (!w || Math.hypot(w.x - c.x, w.z - c.z) > 5) return;
-        state = 'lent';
-        holder = from;
-        RC.armyBunker.vault.warhead.visible = false;
-        RC.police.exceptional('warhead', RC.armyBunker.vault.rest, from);
+      if (what === 'take' && !carriers[from]) {
+        var w = RC.lanMotion.player(from), id = msg[1];
+        var c = id ? byId(cases, id) : null;
+        var at = id ? c && { x: c.at[0], z: c.at[2] } : RC.armyBunker.vault.cradle;
+        if (!w || !at || Math.hypot(w.x - at.x, w.z - at.z) > 5) return;
+        var got = collect(id);
+        if (!got) return;
+        carriers[from] = got;
+        if (got === 'cradle') RC.police.exceptional('warhead', RC.armyBunker.vault.rest, from);
         tell();
-        say(['yours'], from);
-      } else if (what === 'arm' && state === 'lent' && holder === from) {
-        var at = RC.lanMotion.player(from);
-        state = 'armed';
-        left = FUSE;
-        place(before(at, at.h));
-        tell();
+        say(['yours', got], from);
+      } else if (what === 'arm' && carriers[from]) {
+        var who = RC.lanMotion.player(from), origin = carriers[from];
+        delete carriers[from];
+        plant(before(who, who.h), from, origin);
       } else if (what === 'back') {
-        if (holder === from && state !== 'spent') back();
+        reclaim(from);
         tell();
       }
-    } else if (what === 'yours') obtain();
-    else if (what === 'state') {
-      if (!msg[1]) {
-        if (state !== 'vault') back();
-        return;
-      }
-      if (state === 'carried' || state === 'armed' && !copy) return;
-      RC.armyBunker.vault.warhead.visible = false;
-      if (msg[2]) {
-        state = 'armed';
-        copy = true;
-        left = msg[2][4];
-        place(msg[2]);
-      } else {
-        if (state === 'armed') clearMesh();
-        state = 'lent';
-      }
-    }
+    } else if (what === 'yours') obtain(msg[1]);
+    else if (what === 'state') mirror(msg[1]);
   }
 
-  /* the LAN game is over: what a friend has or armed is his, not this one's */
-  function ended() { if (holder || copy || state === 'lent') back(); }
+  /* guest: the host's picture of it all */
+  function mirror(d) {
+    /* the host started again: nobody has anything */
+    if (d[4] && held) {
+      held = null;
+      RC.weapons.takeWarhead();
+    }
+    mirrored = true;
+    stocked = !!d[0];
+    lent = !!d[1];
+    prop();
+    [[bombs, d[2]], [cases, d[3]]].forEach(function (pair) {
+      var list = pair[0], ids = pair[1].map(function (o) { return o[0]; });
+      list.slice().forEach(function (o) { if (ids.indexOf(o.id) < 0) drop(list, o); });
+      pair[1].forEach(function (o) {
+        var own = byId(list, o[0]), at = o.slice(1, 5);
+        if (!own) list.push(own = { id: o[0], at: at, mesh: model(at) });
+        if (o.length > 5) own.left = o[5];
+      });
+    });
+  }
 
-  /* a new game; armyBunker.reset() puts the thing back. In a LAN game the
-     others hear of it: a guest gives back what he held and asks how it
-     stands, and the host's new one takes theirs away */
+  /* the LAN game is over: what a friend has or armed is his, not this one's;
+     a guest goes back to his own town */
+  function ended() {
+    if (mirrored) return clear();
+    Object.keys(carriers).map(Number).concat(bombs.map(function (b) { return b.seat; }))
+      .forEach(function (seat) { if (seat !== 1) reclaim(seat); });
+  }
+
+  /* a new game or a saved one. In a LAN game the others hear of it: a guest
+     gives back what he held and asks how it stands */
   function reset() {
-    var had = state;
+    var host = !guest();
+    /* one not used up yet goes back to the cradle, as when he dies */
+    if (host) [1].concat(Object.keys(carriers).map(Number),
+      bombs.map(function (b) { return b.seat; })).forEach(reclaim);
     clear();
-    if (guest()) say(['back']);
-    else if (had !== 'vault') tell();
+    if (!host) say(['back']);
+    else tell(undefined, true);
   }
 
   function clear() {
-    state = 'vault';
+    var saved = RC.save && RC.save.load ? +RC.save.load().warhead : 0;
+    due = saved > 0 ? Math.min(saved, RESTOCK) : 0;
+    stocked = !due;
+    held = null;
+    carriers = {};
+    lent = mirrored = false;
     asked = -1e9;
-    holder = null;
-    copy = false;
-    clearMesh();
+    empty(bombs);
+    empty(cases);
+    prop();
     if (RC.weapons && RC.weapons.takeWarhead) RC.weapons.takeWarhead();
     show('');
   }
 
-  var api = { update: update, use: use, recover: recover, reset: reset, hide: function () { show(''); },
+  var api = { update: update, tick: tick, use: use, recover: recover, reset: reset, hide: function () { show(''); },
+    spawn: spawn, reach: reach, cases: cases, bombs: bombs,
     net: null, heard: heard, left: gone, ended: ended, tell: tell,
-    get state() { return state; } };
+    get state() {
+      return held ? 'carried' : bombs.length ? 'armed' : stocked ? 'vault' :
+        lent || Object.keys(carriers).length ? 'lent' : 'spent';
+    } };
   return api;
 })();

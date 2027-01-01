@@ -1,4 +1,4 @@
-/* Real Car — audio: the RC.audio interface backed by the
+/* Real Car — audio: the RC.audio interface, backed by the
  * synthesized WebAudio module RC.synth (js/sounds/synth.js). No external
  * audio files; everything is oscillators and generated noise.
  *
@@ -17,7 +17,7 @@
  * immediately. Before the first gesture every function is a silent
  * no-op.
  *
- * engine(rpm): the canon section-1 engine and road audio. app.js calls
+ * engine(rpm): the engine and road audio. app.js calls
  * it every frame while driving; each call reads the car state — rpm
  * (clamped 800..6000), speed, gear, throttle — and drives ONE continuous
  * voice built on the synth foundation (context and master come from
@@ -47,9 +47,9 @@
  * the hud button — so the per-frame engine calls after unpause always
  * rebuild it and the level recovers. On foot the voice fades with the
  * player's distance from the car — full level beside it, silent beyond
- * 45 m, the canon attenuation shape — so a car left idling stays
+ * 45 m, the attenuation shape — so a car left idling stays
  * audible nearby and fades as he walks away; driving is unchanged.
- * siren(type): the canon section-2 siren manager beneath the kept
+ * siren(type): the siren manager beneath the kept
  * wrapper name. The wrapper keeps its call shapes for current callers
  * (a type string, or no argument); every call runs an immediate manager
  * pass, and a 10 Hz watch keeps positions fresh. The manager discovers
@@ -59,7 +59,7 @@
  * mesh.userData.sirenActive is set (the dispatch module's active
  * emergency run; RC.emergency.active() reports how many). Each active
  * vehicle gets one RC.synth.siren(type, id) handle — the synth owns the
- * canon patterns (police wail 700-1400 Hz over a 4.8 s cycle,
+ * patterns (police wail 700-1400 Hz over a 4.8 s cycle,
  * ambulance two-tone 950/650 Hz over 1.0 s, fire wail 330-855 Hz over
  * 7.1 s with an occasional junction horn), the absolute audio-clock scheduling, the
  * fixed phase offset derived from the vehicle id, the 0.08 s fade-in
@@ -68,7 +68,7 @@
  * clamp(relX/30,-1,1)*0.8 — and the manager feeds each handle the
  * vehicle's distance and its relative X to the right of the listener
  * (the player's own pos/heading on foot, the car's while driving)
- * about 10 times per second. The canon
+ * about 10 times per second. The
  * cap of four simultaneous sirens is applied here, preferring an
  * active pursuit and a responding ambulance, then the nearest vehicles; excess voices
  * and voices beyond 150 m fade out through handle.stop(). All voices
@@ -80,10 +80,10 @@
  * so a context created later starts muted.
  *
  * Section 3 (crash, skid, horn, click): the synth voices carry the
- * canon numbers (crash intensity mapping, skid gain vs slip, horn
+ * numbers (crash intensity mapping, skid gain vs slip, horn
  * envelope, click sweep) — verified by node-level probes on a scratch
  * page, since a headless VM cannot audition by ear. updateSkid(state)
- * drives ONE synth skid handle per the canon formula: band-pass
+ * drives ONE synth skid handle per the formula: band-pass
  * 900 + 900*clamp(speedKmh/120, 0, 1) Hz Q 0.9, gain 0.11 *
  * clamp((speedKmh-12)/70, 0, 1) * clamp((slip-0.20)/0.80, 0, 1) capped
  * at 0.11, triggered above 12 km/h with slip above 0.25 or the
@@ -93,10 +93,10 @@
  * the gain above the synth threshold. updateSkid({ speedKmh, slip,
  * wheelSlip, handbrake }) takes the
  * values explicitly for callers and probes. horn(down) forwards to the
- * synth's canon horn (392/494 Hz triangles, low-pass 2200 Hz, gain
+ * synth's horn (392/494 Hz triangles, low-pass 2200 Hz, gain
  * 0.12, attack 0.010 s, release 0.080 s, minimum 0.12 s, maximum 1.5 s
  * per press); the merged input map has no horn control yet, so nothing
- * calls it in game — a documented seam for an input binding.
+ * calls it in game — a seam left for input code.
  *
  * Button clicks follow one rule: one click per button
  * activation, every button except Fire, sounded on PRESS (pointerdown)
@@ -109,7 +109,7 @@
  * button, which stops propagation). Disabled controls, auto-repeat keys
  * and the Fire button (its feedback is the gun sound) never click. An
  * activation while the context is suspended — the first unlock or a
- * tab switch — plays its click once the resume resolves, per the canon
+ * tab switch — plays its click once the resume resolves, per the
  * unlock rule; before the unlock everything stays silent.
  *
  * Diagnostic: skidInfo() returns the last skid pass values for probes.
@@ -128,12 +128,12 @@ RC.audio = (function () {
   var muted = false;
   var warned = false;
 
-  /* siren manager state (canon section 2) */
-  var SIREN_CAP = 4;          /* simultaneous sirens, the canon cap */
+  /* siren manager state */
+  var SIREN_CAP = 4;          /* simultaneous sirens, the cap */
   var SIREN_MARGIN = 4;       /* m advantage for a voice already playing */
-  var SIREN_FAR = 150;        /* m — the canon attenuation is silent here */
+  var SIREN_FAR = 150;        /* m — the attenuation is silent here */
   /* On foot the engine is heard from where the player stands: full
-     level beside the car, silent beyond ENGINE_FAR — the canon
+     level beside the car, silent beyond ENGINE_FAR — the
      attenuation shape with the engine's own far line. */
   var ENGINE_NEAR = 5;        /* m — full level beside the car */
   var ENGINE_FAR = 45;        /* m — silent beyond here on foot */
@@ -143,7 +143,7 @@ RC.audio = (function () {
   var sirenTimer = null;
   var lastSirenCall = null;
 
-  /* engine voice state (canon section 1) */
+  /* engine voice state */
   var voice = null;         /* node set of the running engine voice */
   var voiceCtx = null;
   var noiseBuf = null;      /* one reused 2 s white-noise buffer per context */
@@ -200,7 +200,7 @@ RC.audio = (function () {
     return noiseBuf;
   }
 
-  /* One continuous engine voice per canon section 1, connected to the
+  /* One continuous engine voice for the car, connected to the
      synth master gain. Built once per start, never per frame. */
   function buildVoice(ac) {
     var master = RC.synth.outputNode();
@@ -284,7 +284,7 @@ RC.audio = (function () {
   }
 
   /* Distance fade for the engine voice while the player is on foot:
-     the canon attenuation shape (full at 5 m, squared falloff) with the
+     the attenuation shape (full at 5 m, squared falloff) with the
      engine's own far line. Driving, or no readable player state, keeps
      the full level — nothing changes there. */
   function engineFade() {
@@ -298,17 +298,20 @@ RC.audio = (function () {
     return Math.pow(clamp(1 - (d - ENGINE_NEAR) / (ENGINE_FAR - ENGINE_NEAR), 0, 1), 2);
   }
 
-  /* Per-frame canon mapping from the car state onto the voice. */
+  /* Per-frame mapping from the car state onto the voice. */
   function updateVoice(rpmArg) {
     var v = ensureVoice();
     if (!v) return;
     var ac = voiceCtx, t = ac.currentTime;
-    var st = (RC.car && RC.car.state) || {};
+    /* a passenger on a LAN hears the car he sits in, not his own */
+    var rode = RC.lanTuning && RC.lanVehicles ? RC.lanTuning.heard(RC.lanVehicles.ridden()) : null;
+    var st = rode || (RC.car && RC.car.state) || {};
+    if (rode) rpmArg = rode.rpm;
     var speed = Math.abs(st.speed || 0);                 /* m/s */
     var speedKmh = speed * 3.6;
     var throttle = st.throttle ? 1 : 0;
     var brake = 0;
-    try { brake = (RC.core && RC.core.input && RC.core.input.state().brake) ? 1 : 0; } catch (e) {}
+    try { brake = (!rode && RC.core && RC.core.input && RC.core.input.state().brake) ? 1 : 0; } catch (e) {}
     var rpm = clamp(rpmArg === undefined ? (st.rpm || 800) : rpmArg, 800, 6000);
     /* idle: hold 800 rpm with a slow 4 Hz +/-15 rpm modulation */
     if (speed < 0.2) rpm = 800 + 15 * Math.sin(2 * Math.PI * 4 * t);
@@ -324,10 +327,18 @@ RC.audio = (function () {
     v.bp.frequency.setTargetAtTime(4 * f0, t, 0.06);
     v.lp.frequency.setTargetAtTime(cutoff, t, 0.06);
     v.ng.gain.setTargetAtTime(Math.max(0.008 + 0.020 * r, 0.0001), t, 0.06);
-    v.eg.gain.setTargetAtTime(Math.max(gain * engineFade(), 0.0001), t, 0.05);
+    var fade = rode ? 1 : engineFade();
+    v.eg.gain.setTargetAtTime(Math.max(gain * fade, 0.0001), t, 0.05);
     var vv = clamp(speedKmh / 140, 0, 1);
     v.tg.gain.setTargetAtTime(Math.max(0.018 * vv, 0.0001), t, 0.10);
     v.wg.gain.setTargetAtTime(Math.max(0.035 * vv * vv, 0.0001), t, 0.15);
+    /* fitted parts and the turbo, on the same voice (js/tuning-audio.js) */
+    if (RC.tuningAudio) {
+      var ps = RC.player && RC.player.state;
+      RC.tuningAudio.drive(v, { ac: ac, noise: buildNoise(ac), rpm: rpm, f0: f0, load: throttle,
+        fade: fade, gain: Math.max(gain * fade, 0.0001), cutoff: cutoff,
+        engine: rode && rode.engine, driving: !!rode || !ps || ps.mode === 'driving' });
+    }
     var gear = st.gear || 1;
     if (gear !== lastGear) {
       var up = gear > lastGear;
@@ -374,7 +385,7 @@ RC.audio = (function () {
    * the filter target random-walks each pass so the bed never repeats
    * audibly. Everything runs through the synth master gain, so
    * mute silences the bed with everything else; pause, menu and the
-   * other non-play states fade it out (canon: pause silences loops).
+   * other non-play states fade it out (pause silences loops).
    */
   /* Pre-master. Measured at the master, A-weighted: about 4 dB under the
    * idling engine, so it is heard beside it (at 0.010 through 240 Hz it
@@ -447,9 +458,9 @@ RC.audio = (function () {
     };
   }
 
-  /* ---- siren manager (canon section 2) ---- */
+  /* ---- siren manager ---- */
 
-  /* Stable numeric id per vehicle object, for the canon phase offset. */
+  /* Stable numeric id per vehicle object, for the phase offset. */
   function vehicleId(v) {
     if (!sirenIds) return 0;
     var id = sirenIds.get(v);
@@ -509,7 +520,7 @@ RC.audio = (function () {
       if (!type) continue;
       var dx = v.x - pf.x, dz = v.z - pf.z;
       var d = Math.sqrt(dx * dx + dz * dz);
-      if (d > SIREN_FAR) continue;         /* silent beyond the canon range */
+      if (d > SIREN_FAR) continue;         /* silent beyond the range */
       /* relative X to the right of the player; heading convention:
          forward (-sin h, -cos h), so right is (cos h, -sin h) */
       var relX = dx * Math.cos(pf.h) - dz * Math.sin(pf.h);
@@ -646,7 +657,7 @@ RC.audio = (function () {
           ensureEngine(s);
           sirenPass();
           /* An activation that was pended before the context existed
-             (canon: the first tap's click sounds after resume). */
+             (the first tap's click sounds after resume). */
           if (pendingClick) {
             var pe = pendingClick;
             pendingClick = null;
@@ -761,7 +772,7 @@ RC.audio = (function () {
 
   /* The kept wrapper: same name and call shapes as the skeleton (a type
      string, or no argument). Every call runs an immediate manager pass —
-     the canon state of the merged modules decides what sounds, so a
+     the state of the merged modules decides what sounds, so a
      caller's request takes effect at once and a stop call fades the
      voices whose vehicles went inactive. */
   function siren(type) {
@@ -924,11 +935,11 @@ RC.audio = (function () {
     if (!s) return;
     /* Before the unlock there is no context: stay silent and unmarked,
        so the delegate can still play this activation's click once the
-       resume resolves (canon: the first tap's click sounds after
+       resume resolves (the first tap's click sounds after
        resume, and nothing sounds before the unlock). */
     if (s.contextState && s.contextState() === 'none') return;
     /* A keyboard activation caused by an auto-repeat keydown is a held
-       button, not a new activation: it never clicks (canon section 3).
+       button, not a new activation: it never clicks.
        Outside an event dispatch currentEvent is null, so programmatic
        calls (round complete, empty magazine) always sound. */
     if (currentEvent && currentEvent.detail === 0 && repeatFlag) return;
@@ -1021,7 +1032,7 @@ RC.audio = (function () {
      exist. car.js supplies slip, handbrake and groundSpeed (speed over
      the ground, slide included — forward speed alone collapses once
      the car is sideways, which would cut the loop mid-slide). The
-     canon starts the loop above 12 km/h on slip above 0.25 OR the
+     loop starts above 12 km/h on slip above 0.25 OR the
      handbrake; the synth re-gates on slip, so the handbrake alternative
      is fed as a slip floor just over the gate — the gain stays
      slip-driven, so a handbrake-only pull stays quiet. */
@@ -1050,7 +1061,7 @@ RC.audio = (function () {
   /* One pass of the skid loop onto the single synth handle. An
      explicit state (updateSkid) is fed as given; the internal pass
      from engine() reads the car and stays silent outside play. The
-     synth applies the canon trigger (above 12 km/h, slip above 0.25)
+     synth applies the trigger (above 12 km/h, slip above 0.25)
      and the gain formula itself. */
   function skidPass(state) {
     var s = synth();
@@ -1080,7 +1091,7 @@ RC.audio = (function () {
 
   /* Diagnostic snapshot of the skid loop for probes: the last values
      fed to the synth handle, whether the handle exists, and the app
-     state. The synth keeps its own nodes private, so the canon numbers
+     state. The synth keeps its own nodes private, so the numbers
      themselves are verified on a scratch page with a node-log harness. */
   function skidInfo() {
     var s = synth();
@@ -1121,7 +1132,7 @@ RC.audio = (function () {
       (x - pf.x) * Math.cos(pf.h) - (z - pf.z) * Math.sin(pf.h), 0.5);
   }
 
-  /* ---- button-click mapping  ---- */
+  /* ---- button-click mapping ---- */
 
   function buttonOf(ev) {
     var t = ev && ev.target;
@@ -1150,7 +1161,7 @@ RC.audio = (function () {
   /* Play the click for one activation now, or once the context resumes
      (first unlock, tab switch). Before the unlock there is no context:
      remember the activation so the unlock plays it when the resume
-     resolves (canon unlock rule). Returns true when the click was
+     resolves (unlock rule). Returns true when the click was
      played or pended. */
   function playOrPend(ev) {
     var s = synth();

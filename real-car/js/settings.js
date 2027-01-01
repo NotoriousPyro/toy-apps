@@ -39,6 +39,7 @@ window.addEventListener('DOMContentLoaded', function () {
   document.getElementById('btn-resume').after(open);
 
   function back() {
+    if (!spawnList.hidden) showSpawn(false);
     cheatPanel.hidden = true;
     panel.style.display = 'none';
     menu.style.display = '';
@@ -200,6 +201,13 @@ window.addEventListener('DOMContentLoaded', function () {
     cheatNote.textContent = 'Weapons added for this round.';
   });
   cheatPanel.appendChild(grantWeapons);
+  /* the picker takes the switches' place inside the same card */
+  var spawnOpen = button('cheat-spawn', 'Spawn…', function () { showSpawn(true); });
+  cheatPanel.appendChild(spawnOpen);
+  var spawnList = document.createElement('div');
+  spawnList.id = 'spawn-list';
+  spawnList.hidden = true;
+  cheatPanel.appendChild(spawnList);
   var cheatBack = button('btn-cheats-back', 'Back', closeCheats);
   cheatPanel.appendChild(cheatBack);
   pause.appendChild(cheatPanel);
@@ -221,10 +229,36 @@ window.addEventListener('DOMContentLoaded', function () {
       choice.control.textContent = choice.label + ' · ' + (on ? 'On' : 'Off');
     });
     grantWeapons.disabled = !editable;
+    spawnOpen.disabled = !editable;
     cheatNote.textContent = editable ? 'Applies to this session.' : 'Only the LAN host can change cheats.';
   }
 
+  function showSpawn(on) {
+    spawnList.hidden = !on;
+    cheatTitle.textContent = on ? 'Spawn' : 'Cheats';
+    choices.forEach(function (choice) { choice.control.hidden = on; });
+    grantWeapons.hidden = spawnOpen.hidden = on;
+    if (!on) {
+      syncCheats();
+      return;
+    }
+    cheatNote.textContent = 'It is put down in front of you.';
+    spawnList.textContent = '';
+    RC.hostSpawn.items().forEach(function (item) {
+      spawnList.appendChild(button('spawn-' + item.key, item.name, function () {
+        var done = RC.hostSpawn.spawn(item.key);
+        cheatNote.textContent = done.ok ? 'Put down in front of you: ' + item.name + '.' : done.reason;
+      }));
+    });
+    spawnList.firstChild.focus();
+  }
+
   function closeCheats() {
+    if (!spawnList.hidden) {
+      showSpawn(false);
+      spawnOpen.focus();
+      return;
+    }
     cheatPanel.hidden = true;
     cheatPanel.style.display = 'none';
     panel.style.display = 'flex';
@@ -293,7 +327,7 @@ window.addEventListener('DOMContentLoaded', function () {
   var request, start, frames;
 
   /* the version rides along so it is readable at a glance in play,
-     with or without the FPS part (both were only
+     with or without the FPS part (both were otherwise only
      findable by digging through Settings) */
   function versionTag() {
     return (RC.version || 'unknown') + ' · build ' + (RC.build || 'dev');

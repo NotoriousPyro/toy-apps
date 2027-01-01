@@ -7,7 +7,7 @@
  * file after it). Every route follows one sidewalk side of one edge;
  * pedestrians walk the waypoint polyline.
  *
- * Conventions (plan addenda 4/6): classic script, self-registers via
+ * Conventions: classic script, self-registers via
  * window.RC = window.RC || {}; RC.data = RC.data || {}; derived data
  * and small lookup functions only, no THREE, no DOM, no behavior.
  * Units meters; +Y up; north = -Z; east = +X; drive on the right.

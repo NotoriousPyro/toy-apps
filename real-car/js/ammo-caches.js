@@ -251,8 +251,16 @@ RC.ammoCaches = (function () {
     lan.on('end', function () { shared = []; });
   }
 
+  /* a can of one kind by itself, for js/host-spawn.js */
+  function model(kind) {
+    var c = { id: 0, kind: kind, x: 0, z: 0 };
+    build(c);
+    c.tag.visible = true;
+    return c.mesh;
+  }
+
   return {
-    init: init, update: update, layout: layout, KINDS: KINDS, SPOTS: SPOTS,
+    init: init, update: update, layout: layout, model: model, KINDS: KINDS, SPOTS: SPOTS,
     list: function () {
       return caches.map(function (c) {
         return { id: c.id, kind: c.kind, x: c.x, z: c.z, taken: taken(c.id) };

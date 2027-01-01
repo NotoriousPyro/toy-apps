@@ -133,7 +133,9 @@ RC.knockdown = (function () {
     RC.car.solidsNear(hull.x, hull.z, 7).forEach(function (o) {
       if (!inHull(hull, o)) return;
       var obj = o.obj;
-      if (o.key && typeof o.key === 'string' || obj && obj.userData.poles) {
+      if (o.door && o.door.smash) {                    /* a garden boundary */
+        if (o.door.smash(Infinity, dx, dz)) broke = true;
+      } else if (o.key && typeof o.key === 'string' || obj && obj.userData.poles) {
         var tip = RC.world.tipPole(o.x, o.z);
         if (!tip) return;
         var turn = lay(dx, dz, tip.arm);

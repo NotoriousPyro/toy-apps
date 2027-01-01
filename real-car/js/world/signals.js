@@ -8,13 +8,13 @@ RC.worldParts.signals = function (W) {
   var incident = W.incident, nodeWidth = W.nodeWidth, nowMs = W.nowMs,
     widthOf = W.widthOf;
 
-  var CYCLE = 36;         /* traffic light period, seconds (sec.6) */
+  var CYCLE = 36;         /* traffic light period, seconds */
   var lights = [];        /* {node, axis, lamps, last} */
   var trafficLightBatch = null;
   var infoCache = {};
   var t0 = nowMs();
 
-  /* ---------------- traffic lights (sec.6) ---------------- */
+  /* ---------------- traffic lights ---------------- */
 
   function intersectionInfo(nodeId) {
     if (infoCache[nodeId]) return infoCache[nodeId];

@@ -1,6 +1,6 @@
 /* Guest prediction uses the normal player controller. Send its requested
  * steps, not world positions. The host sweeps them through its own town,
- * acknowledges consumed inputs and publishes one frame for all four seats.
+ * acknowledges consumed inputs and publishes one frame for all seats.
  * Distances on the wire are millimetres, headings milliradians. */
 window.RC = window.RC || {};
 RC.lanMotion = (function () {
@@ -9,7 +9,7 @@ RC.lanMotion = (function () {
   var PERIOD = 0.05, HISTORY = 5, DELAY = 100;
   var players = {}, pending = [], doors = {}, dirty = {};
   var arrivals = {};
-  var elapsed = 0, serial = 0, last = null, correction = null, present;
+  var elapsed = 0, serial = 0, height = null, last = null, correction = null, present;
   var round = Math.round;
 
   function integer(n, limit) { return Number.isInteger(n) && Math.abs(n) <= limit; }
@@ -17,7 +17,9 @@ RC.lanMotion = (function () {
   /* Input [last sequence, pose, heading, ...[dx,dz,ms]], newest five
      repeated so a single dropped datagram does not lose a footstep.
      Snapshot rows [seat, incarnation, x,y,z, heading, pose, ack]. */
-  function clean(d, input) {
+  /* top: the highest seat there is, 4 unless a dedicated city has more */
+  function clean(d, input, top) {
+    top = top || 4;
     if (!Array.isArray(d)) return null;
     if (input) {
       if (d.length < 4 || d.length > HISTORY + 3 || !integer(d[0], 1e9) || d[0] < d.length - 3 ||
@@ -29,8 +31,8 @@ RC.lanMotion = (function () {
       }
       return d;
     }
-    return d.length && d.length <= 4 && d.every(function (r) {
-      return Array.isArray(r) && r.length === 8 && integer(r[0], 4) && r[0] > 0 &&
+    return d.length && d.length <= top && d.every(function (r) {
+      return Array.isArray(r) && r.length === 8 && integer(r[0], top) && r[0] > 0 &&
         integer(r[1], 1e9) && integer(r[2], 1500000) && integer(r[3], 100000) &&
         integer(r[4], 1500000) && integer(r[5], 3142) && integer(r[6], 127) && r[6] >= 0 &&
         integer(r[7], 1e9) && r[7] >= 0;
@@ -75,7 +77,10 @@ RC.lanMotion = (function () {
     w.input = d;
   }
 
-  function advance(w) {
+  /* The steps a walker asked for, no faster and no longer than he can have
+     walked: the one rule of the host's browser and the dedicated server.
+     step(x, z, ms) takes him there. */
+  function stride(w, run, crouched, step) {
     var d = w.input;
     if (!d) return;
     w.input = null;
@@ -83,19 +88,25 @@ RC.lanMotion = (function () {
     w.credit = Math.min(300, w.credit + now - w.at);
     w.at = now;
     w.pose = d[1]; w.m = w.pose & 1; w.h = d[2] / 1000;
-    var speed = w.pose & 2 ? RC.models.playerCrouch.SPEED : RC.player.runSpeed;
+    var speed = w.pose & 2 ? crouched : run;
     for (var i = 3; i < d.length; i++) {
       var n = d[0] - (d.length - 1 - i);
       if (n <= w.ack) continue;
       w.ack = n;
-      var step = d[i], ms = Math.min(w.credit, step[2]);
+      var ask = d[i], ms = Math.min(w.credit, ask[2]);
       w.credit -= ms;
       if (!w.m || !ms) continue;
-      var scale = Math.min(1, speed * ms / (Math.hypot(step[0], step[1]) || 1)) / 1000;
-      var pos = { x: w.x + step[0] * scale, z: w.z + step[1] * scale };
+      var scale = Math.min(1, speed * ms / (Math.hypot(ask[0], ask[1]) || 1)) / 1000;
+      step(w.x + ask[0] * scale, w.z + ask[1] * scale, ms);
+    }
+  }
+
+  function advance(w) {
+    stride(w, RC.player.runSpeed, w.input && w.input[1] & 2 ? RC.models.playerCrouch.SPEED : 0, function (x, z, ms) {
+      var pos = { x: x, z: z };
       w.y = RC.homes.remoteStep(w, w, pos, ms);
       w.x = pos.x; w.z = pos.z;
-    }
+    });
   }
 
   function row(id, w) {
@@ -108,6 +119,19 @@ RC.lanMotion = (function () {
     var ms = Math.min(250, Math.max(1, round(elapsed * 1000)));
     var moving = me.m && last.m;
     var dx = moving ? me.x - last.x : 0, dz = moving ? me.z - last.z : 0;
+    /* A dedicated city has no cars: out of the walking steps (driving, just
+       out, or put somewhere else) he says where he is. */
+    if (RC.lan.dedicated && (!moving || Math.hypot(dx, dz) > 3)) {
+      RC.lan.send('at', [round(me.x * 100), round(me.z * 100)]);
+      dx = dz = 0;
+      pending.length = 0;
+    }
+    /* a dedicated city has no floors or stairs of its own */
+    var high = round(me.y * 100);
+    if (RC.lan.dedicated && high !== height) {
+      height = high;
+      RC.lan.send('up', high);
+    }
     var k = Math.min(1000, 1200 / (Math.hypot(dx, dz) || 1));
     pending.push([round(dx * k), round(dz * k), ms]);
     if (pending.length > 32) pending.shift();
@@ -147,7 +171,11 @@ RC.lanMotion = (function () {
       var p = { x: r[2] / 1000, y: r[3] / 1000, z: r[4] / 1000,
         h: r[5] / 1000, pose: r[6], m: r[6] & 1 };
       if (id === RC.lan.id) reconcile(p, r[7]);
-      else { players[id] = p; present(p, id); }
+      else {
+        /* one a dedicated city has no height of (driving, or just in) */
+        if (RC.lan.dedicated && !p.y) p.y = RC.car.groundHeight(p.x, p.z);
+        players[id] = p; present(p, id);
+      }
     });
   }
 
@@ -315,7 +343,7 @@ RC.lanMotion = (function () {
     lan.on('leave', function (id) { delete players[id]; delete arrivals[id]; });
     lan.on('end', function () {
       players = {}; doors = {}; dirty = {}; pending = []; arrivals = {};
-      serial = elapsed = 0; last = correction = null;
+      serial = elapsed = 0; height = last = correction = null;
     });
     lan.define('leaf', { valid: validDoor });
     lan.on('leaf', applyDoor);
@@ -327,6 +355,6 @@ RC.lanMotion = (function () {
     });
   }
 
-  return { restore: restore, occupied: occupied, init: init, update: update, sample: sample, clean: clean, door: door, place: place, ride: ride,
+  return { stride: stride, restore: restore, occupied: occupied, init: init, update: update, sample: sample, clean: clean, door: door, place: place, ride: ride,
     player: function (id) { return id === RC.lan.id ? local() : players[id] || null; } };
 })();

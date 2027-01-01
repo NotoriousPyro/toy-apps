@@ -95,6 +95,25 @@ RC.lanPopulation = (function () {
           (w.down ? 1 : 0) | (w.officer ? 2 : 0)]);
       }
     });
+    /* officers out of their cruisers walk here too, and their bodies lie
+       where they fell while the host keeps them: the same rows, the same
+       stable id on the root through standing and lying */
+    (RC.police.footOfficers || []).forEach(function (f) {
+      var root = f.root;
+      if (!root || !root.parent || !root.visible) return;
+      if (near(f.x, f.z, at, NEAR_PEOPLE)) {
+        people.push([netId(root), ('foot' + netId(root)).slice(0, 24), dm(f.x), dm(f.z),
+          mrad(root.rotation.y), 2]);
+      }
+    });
+    (RC.police.fallenOfficers || []).forEach(function (b) {
+      var root = b.root, p = root.position;
+      if (!root.parent) return;
+      if (near(p.x, p.z, at, NEAR_PEOPLE)) {
+        people.push([netId(root), ('foot' + netId(root)).slice(0, 24), dm(p.x), dm(p.z),
+          mrad(root.rotation.y), 3]);
+      }
+    });
     var stars = RC.police.wantedOf(to);
     var mood = Math.max(0, MOODS.indexOf(RC.police.mood(to)));
     var views = stars ? RC.policeRadar.share(at, NEAR_CARS, RC.police.response().seat === to) : [];
@@ -226,5 +245,5 @@ RC.lanPopulation = (function () {
   }
 
   return { init: init, update: update, guest: guest, watchers: watchers, groups: groups,
-    suspect: suspect, busted: busted };
+    suspect: suspect, busted: busted, netId: netId };
 })();

@@ -58,6 +58,9 @@ RC.buildingRestoration = (function () {
     /* the army's tanks, and one he took and left */
     ((RC.armyResponse && RC.armyResponse.units) || []).concat(RC.tankDrive || [])
       .forEach(function (u) { if (u.tank) list.push(u.tank.state.pos); });
+    /* and what friends drive or have left standing */
+    if (RC.lanVehicles) RC.lanVehicles.meshes(function (mesh) { list.push(mesh.position); });
+    if (RC.lanTanks) RC.lanTanks.tanks().forEach(function (t) { list.push(t.state.pos); });
     if (RC.pedestrians) {
       RC.pedestrians.near(at.x, at.z, Math.hypot(size.x, size.z) / 2 + CLEAR).forEach(function (w) {
         list.push(w.root ? w.root.position : w);

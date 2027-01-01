@@ -280,6 +280,11 @@ RC.tankDrive = (function () {
     tank = null;
   }
 
+  /* the one he left standing, cleared away */
+  function retire() {
+    if (tank && !aboard) discard();
+  }
+
   function reset() {
     drop();
     RC.knockdown.reset();
@@ -298,7 +303,7 @@ RC.tankDrive = (function () {
     RC.player.alight({ x: s.pos.x - Math.cos(s.heading) * 3, z: s.pos.z + Math.sin(s.heading) * 3 }, s.heading);
   });
 
-  return { take: take, leave: leave, reach: reach, update: update, dials: dials, reset: reset,
+  return { take: take, leave: leave, reach: reach, update: update, dials: dials, reset: reset, retire: retire,
     fire: fire, muzzle: muzzle, active: function () { return aboard; },
     get tank() { return tank; } };
 })();

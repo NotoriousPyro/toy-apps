@@ -11,8 +11,8 @@
  *   road class (map road-class table; the classes are built from the
  *   3.5 m lane width): street 12, arterial 16, country 8, highway 17,
  *   ramp 6;
- * - ramp edges drawn as smooth curves, not straight segments (map
- *   road-class spec: "draw a smooth curve, radius >= 40 m, from the
+ * - ramp edges drawn as smooth curves, not straight segments (the
+ *   road-class rule: "draw a smooth curve, radius >= 40 m, from the
  *   highway edge lane to the country road end through the ramp mid
  *   node"): each loop uses two 40 m bends and straight approaches
  *   tangent to the right-hand lanes. The mid node identifies the
@@ -25,7 +25,7 @@
  *   straight ribbon at y = 0.02;
  * - one square intersection patch per junction node (nodes where roads
  *   actually cross or turn), side = the widest incident road width —
- *   the box between centerlines per the map road-class spec ("the
+ *   the box between centerlines per the road-class rule ("the
  *   crossing roads' surfaces overlap in the box between centerlines")
  *   — centered on the node, top at y = 0.025 just above the ribbons
  *   so joints join cleanly without z-fighting. No overshoot multipliers:
@@ -45,8 +45,8 @@
  *   height of the pavement;
  * - the same dropped kerb, as wide as the drive and without the panel,
  *   where a drive to a forecourt (models/service-drive.js) crosses it;
- * - corner curbs (map-layout sec.4 "corner radius ~8 m curbs,
- *   visual only"): where two untrimmed perpendicular strip ends meet
+ * - corner curbs (radius about 8 m,
+ *   visual only): where two untrimmed perpendicular strip ends meet
  *   at a node, a raised quarter-annulus of sidewalk centered on the
  *   node (inner radius = wider road half-width, outer = inner + 3 m,
  *   with top face, side walls and end caps like the box sidewalks)
@@ -103,13 +103,13 @@ RC.roads = (function () {
 
   var drops = [];         // dropped kerbs of the last build
 
-  var WIDTHS = { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6 };
+  var WIDTHS = { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6, lane: 7 };
   var COLORS = {
     street: 0x3a3a3e,
     arterial: 0x2e2e34,
     country: 0x55524a,
     highway: 0x2a2a30,
-    ramp: 0x44444a,
+    ramp: 0x44444a, lane: 0x3a3a3e,
     sidewalk: 0x9a9a94,
     shoulder: 0x8a8578
   };
@@ -427,6 +427,11 @@ RC.roads = (function () {
       throw new Error('RC.roads.build: a graph with nodes and edges is required');
     }
 
+    /* the shared surface profile: same shape for mesh and physics */
+    if (RC.roadProfile && typeof RC.roadProfile.init === 'function') {
+      RC.roadProfile.init(graph);
+    }
+
     /* fresh materials per call */
     var mats = {};
     function matFor(cls) {
@@ -491,7 +496,7 @@ RC.roads = (function () {
     }
 
     function patchSide(id) {
-      /* the box between centerlines (map road-class spec): the widest
+      /* the box between centerlines (road-class rule): the widest
          incident road width, centered on the node — the patch edge
          aligns with the widest road's edges, zero bulge onto grass */
       return nodeWidth[id] || WIDTHS.street;
@@ -558,16 +563,28 @@ RC.roads = (function () {
        drawn as arcs below) */
     for (i = 0; i < edges.length; i++) {
       e = edges[i];
-      if (e.class === 'ramp') continue;
+      /* a lane's broken asphalt is the estate's own (models/outer-suburb.js) */
+      if (e.class === 'ramp' || e.class === 'lane') continue;
       a = nodes[e.a];
       b = nodes[e.b];
       if (!a || !b) continue;
       cls = e.class;
       w = widthOf(cls);
 
-      var surface = ribbon(a.x, a.z, b.x, b.z, w, SURFACE_Y, matFor(cls), 0);
+      /* Road surfaces follow the shared profile (road-mesh.js) when it
+         is loaded: crests on long country edges, camber across every
+         class, skirts down to the terrain. Fall back to the flat box
+         ribbon when the profile modules are absent (vm tests). */
+      var surface = (RC.roadMesh && RC.roadProfile && RC.roadProfile.ready) ?
+        RC.roadMesh.surfaceRibbon(a.x, a.z, b.x, b.z, cls, w, matFor(cls), e.a, e.b) :
+        ribbon(a.x, a.z, b.x, b.z, w, SURFACE_Y, matFor(cls), 0);
       if (surface) {
-        surface.userData = { kind: 'surface', edge: [e.a, e.b], class: cls, width: w };
+        var sud = surface.userData || {};
+        sud.kind = 'surface';
+        sud.edge = [e.a, e.b];
+        sud['class'] = cls;
+        sud.width = w;
+        surface.userData = sud;
         group.add(surface);
         counts.surfaces++;
       }
@@ -646,35 +663,57 @@ RC.roads = (function () {
       } else if (cls === 'country') {
         /* 1 m gravel shoulders at road level, stopped short of the
            junction patches like the sidewalks, so no shoulder strip
-           pokes onto the crossing road's pavement at corners */
+           pokes onto the crossing road's pavement at corners. On
+           elevated sections (the profile gives the edge a crest) the
+           shoulders follow the crest and a verge skirt closes the
+           embankment down to the terrain. */
         var trimSA = needsPatch(e.a) ? patchSide(e.a) / 2 : 0;
         var trimSB = needsPatch(e.b) ? patchSide(e.b) / 2 : 0;
         var shLen = len - trimSA - trimSB;
         if (shLen > 1) {
           var saX = a.x + ux * trimSA, saZ = a.z + uz * trimSA;
           var sbX = b.x - ux * trimSB, sbZ = b.z - uz * trimSB;
+          var profSeg = (RC.roadProfile && RC.roadProfile.ready) ?
+            RC.roadProfile.segmentFor(e.a, e.b) : null;
+          var hasBump = !!(profSeg && profSeg.bumpA > 0 && RC.roadMesh);
           for (var s2 = -1; s2 <= 1; s2 += 2) {
             var off2 = (w / 2 + SHOULDER_W / 2) * s2;
-            var sh = ribbon(saX, saZ, sbX, sbZ, SHOULDER_W, SHOULDER_Y, shoulderMat, off2);
+            var sh = hasBump ?
+              RC.roadMesh.profileStrip(saX, saZ, sbX, sbZ, SHOULDER_W, off2,
+                shoulderMat, e.a, e.b, SHOULDER_Y) :
+              ribbon(saX, saZ, sbX, sbZ, SHOULDER_W, SHOULDER_Y, shoulderMat, off2);
             if (sh) {
-              sh.userData = { kind: 'shoulder', edge: [e.a, e.b], side: s2, class: cls };
+              var shud = sh.userData || {};
+              shud.kind = 'shoulder';
+              shud.edge = [e.a, e.b];
+              shud.side = s2;
+              shud['class'] = cls;
+              sh.userData = shud;
               group.add(sh);
               counts.shoulders++;
+            }
+            if (hasBump) {
+              var skirt = RC.roadMesh.vergeSkirt(saX, saZ, sbX, sbZ, cls, w,
+                shoulderMat, e.a, e.b, s2);
+              if (skirt) {
+                skirt.userData = { kind: 'verge', edge: [e.a, e.b], side: s2, 'class': cls };
+                group.add(skirt);
+              }
             }
           }
         }
       }
     }
 
-    /* corner curbs (map-layout sec.4: "corner radius ~8 m curbs,
-       visual only"): where two street/arterial edges meet at a node
+    /* corner curbs (radius about 8 m,
+       visual only): where two street/arterial edges meet at a node
        and both outward-facing sidewalk sides run untrimmed to the node
        center, the two strip ends are perpendicular and leave a corner
        gap on grass. Fill it with a quarter-arc annulus of sidewalk
        centered on the node — inner radius = the wider road's half
        width, outer = inner + SIDEWALK_W, so the arc ends land exactly
        on the two strip ends (center-line radius ~7.5 m street, the
-       canon's ~8 m). Interior corners (both facing sides trimmed for
+       ~8 m). Interior corners (both facing sides trimmed for
        the crossing road) are left to the patch, as before. */
     for (var nid in nodes) {
       var n0 = nodes[nid];

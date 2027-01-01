@@ -6,6 +6,10 @@
  *   invite()         host: Promise of an invite code for one more friend
  *   accept(reply)    host: Promise; takes that friend's reply code
  *   join(invite)     guest: Promise of the reply code to give the host
+ *   enter(url)       guest of a city that the host program itself runs
+ *                    (lan-host/dedicated/): no player is the host there
+ *   dedicated        true while in such a city
+ *   capacity         players it holds: 4, or what the city says
  *   leave()          end it, back to playing alone
  *   define(type, { valid(data) -> clean data or null, relay: bool })
  *   send(type, data, to) reliable and in order, to everybody (guest: to the
@@ -13,7 +17,7 @@
  *   on(type, fn)     fn(data, fromId); only data that passed valid()
  *   motion(data)     unreliable numbered input to host or snapshot to guests
  *   role             null, 'host' or 'guest'
- *   id               1 for the host, 2 to 4 for guests (the host gives it)
+ *   id               1 for the host, 2 onwards for guests (the host gives it)
  *   seed             number the host drew, the same for everybody
  *   peers            ids of the others now in the game
  * }
@@ -36,6 +40,13 @@ RC.lan = (function () {
   var links = [];              /* { pc, ev, mv, id, open, seen, count, since } */
   var pending = null;          /* the invite still waiting for its reply */
   var types = {}, listeners = {};
+  var served = false;          /* guest of a dedicated city: seat 1 is nobody */
+  var capacity = MAX;          /* its own number, once it has said */
+  /* A city is the server of this very page: it may say more, and more often,
+     than a friend, as a whole crowd is in one message. */
+  var CITY_LIMIT = 16384, CITY_PER_SECOND = 2000, CITY_MOST = 64;
+  /* this page, to a city: joining again takes its own place back */
+  var ticket = '';
   var mates = {};              /* guest: the other guests, by id: which joining of that id */
   var joinings = 0;            /* host: counts them, so a late packet of one who left is known */
 
@@ -108,13 +119,15 @@ RC.lan = (function () {
       links.forEach(function (o) { if (o.open) post(o.ev, { t: 'leave', id: link.id }); });
       emit('leave', link.id);
     } else if (role === 'guest') {
-      end(reason || (id ? 'The host has left the game' : ISOLATED));
+      end(reason || (id ? 'Lost the connection to the host' : ISOLATED));
     }
   }
 
   function end(reason) {
     var was = role;
     role = null;
+    served = false;
+    capacity = MAX;
     id = 0;
     var old = links;
     links = [];
@@ -156,28 +169,34 @@ RC.lan = (function () {
   }
 
   function receive(link, label, text) {
-    if (typeof text !== 'string' || text.length > LIMIT || links.indexOf(link) < 0) return;
+    if (typeof text !== 'string' || text.length > (served ? CITY_LIMIT : LIMIT) || links.indexOf(link) < 0) return;
     var now = performance.now();
     if (now - link.since > 1000) { link.since = now; link.count = 0; }
-    if (++link.count > PER_SECOND) return;
+    if (++link.count > (served ? CITY_PER_SECOND : PER_SECOND)) return;
     var m;
     try { m = JSON.parse(text); } catch (e) { return; }
     if (!m || typeof m !== 'object') return;
     var host = role === 'host';
     /* who sent it: the host knows its connection, a guest trusts the host */
     var from = host ? link.id : m.id;
-    var known = from === 1 || from === 2 || from === 3 || from === 4;
+    if (served && m.t === 'welcome' && !id && Number.isInteger(m.capacity) &&
+        m.capacity >= 1 && m.capacity <= CITY_MOST) capacity = m.capacity;
+    /* seat 1 is the host's or the city's, the players of a city follow it */
+    var top = served ? capacity + 1 : MAX;
+    var known = Number.isInteger(from) && from >= 1 && from <= top;
 
     if (label === 'mv') {
       /* Only the host publishes positions. Never relay a guest's input. */
       if (!id || m.t !== 'm' || !Number.isSafeInteger(m.n) || m.n <= (link.lastMotion || 0)) return;
-      var d = RC.lanMotion.clean(m.d, host);
+      var d = RC.lanMotion.clean(m.d, host, top);
       if (!d) return;
       link.lastMotion = m.n;
       emit('motion', d, host ? link.id : 1);
       return;
     }
-    if (m.t === 'bye') return drop(link);
+    if (m.t === 'bye') return drop(link, host ? undefined : LEFT);
+    if (served && m.t === 'full') return drop(link, 'The city is full' +
+      (Number.isInteger(m.capacity) ? ': ' + m.capacity + ' of ' + m.capacity + ' players' : ''));
     if (!host && m.t === 'welcome' && !id && known && m.id > 1 && number(m.seed, 4294967296)) {
       clearTimeout(link.timer);
       id = m.id;
@@ -202,6 +221,7 @@ RC.lan = (function () {
   /* Each seat has its own exchange. A late answer must never be
      applied to another peer's connection, even when a seat is reused. */
   var EXPIRED = 'Invite expired. Ask the host for a new invite.';
+  var LEFT = 'The host has left the game';
   var ISOLATED = 'Could not connect. Use the same Wi-Fi without guest isolation, then try a new invite.';
 
   function deadline(link, ms, reason) {
@@ -307,7 +327,43 @@ RC.lan = (function () {
     });
   }
 
+  /* One socket carries both channels; the server marks positions with 'm'. */
+  function enter(url) {
+    socketSupported();
+    if (role) leave();
+    role = 'guest';
+    served = true;
+    var link = { id: 1, open: false, since: 0, count: 0 };
+    links.push(link);
+    var socket = new WebSocket(url);
+    var channel = {
+      get readyState() { return socket.readyState === 1 ? 'open' : 'closed'; },
+      get bufferedAmount() { return socket.bufferedAmount; },
+      send: function (text) { socket.send(text); }
+    };
+    link.ev = link.mv = channel;
+    link.pc = { close: function () { socket.close(); } };
+    socket.onopen = function () {
+      if (links.indexOf(link) < 0) return;
+      link.open = true;
+      ticket = ticket || Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+      post(link.ev, { t: 'hello', k: ticket });
+    };
+    socket.onmessage = function (e) {
+      receive(link, typeof e.data === 'string' && e.data.indexOf('{"t":"m"') === 0 ? 'mv' : 'ev', e.data);
+    };
+    socket.onclose = function () { drop(link, id ? 'The city server has stopped or cannot be reached' : GONE); };
+    deadline(link, 10000, GONE);
+  }
+
+  var GONE = 'The city server does not answer. Is its window still open?';
+
+  function socketSupported() {
+    if (typeof WebSocket !== 'function') throw new Error('This browser cannot connect to the city');
+  }
+
   return {
+    enter: enter,
     invite: invite, accept: accept, join: join, leave: leave, define: define, send: send, on: on,
     motion: motion, generation: generation,
     get expires() {
@@ -315,11 +371,15 @@ RC.lan = (function () {
       return link && link.ticket ? link.ticket.until : 0;
     },
     get role() { return role; },
+    get dedicated() { return served; },
+    get capacity() { return capacity; },
     get id() { return id; },
     get seed() { return seed; },
     get peers() {
       if (role === 'host') return others().map(function (l) { return l.id; });
-      return role === 'guest' && id ? [1].concat(Object.keys(mates).map(Number).filter(function (seat) { return seat !== id; })) : [];
+      if (role !== 'guest' || !id) return [];
+      var rest = Object.keys(mates).map(Number).filter(function (seat) { return seat !== id; });
+      return served ? rest : [1].concat(rest);
     }
   };
 })();

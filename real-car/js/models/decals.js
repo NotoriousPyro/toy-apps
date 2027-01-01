@@ -27,20 +27,19 @@
  * material, the same convention as street.roadPaint, so they never
  * z-fight the surface below.
  *
- *   driveway(length)   dirt strip from the nearest road to a barn
- *                      (map sec.8 farm table) or to the clinic /
- *                      hospital (sec.7/8). Width 6 m along X (the map
- *                      pins no width), length along Z, default 20.
+ *   driveway(length)   dirt strip from the nearest road to a barn or to the clinic /
+ *                      hospital. Width 6 m along X (no width is
+ *                      specified), length along Z, default 20.
  *                      Rotate the group (rotation.y = +-PI/2) for
  *                      driveways that run along X. Dirt tiles every
  *                      4 m. userData.size = {x: 6, z: length, height: 0}.
- *   cropField(w, d)    crop field over a sec.8 field rect: w along X,
+ *   cropField(w, d)    crop field over a field rect: w along X,
  *                      d along Z. RC.textures.field row stripes run
  *                      along Z, spaced ~3 m along X at the default
  *                      repeat (one 24 m tile = 8 rows); rotate the
  *                      group to align rows with the field's long axis.
  *                      userData.size = {x: w, z: d, height: 0}.
- *   runwayStrip()      airport runway per map sec.8: 240 m along X by
+ *   runwayStrip()      airport runway: 240 m along X by
  *                      24 m along Z, centered on the origin (the world
  *                      places it at (0, 480)). Dark asphalt, dashed
  *                      white centerline along X (30 m dash / 20 m gap,
@@ -51,13 +50,13 @@
  *                      meshes named 'thresholdW' / 'thresholdE').
  *                      userData.size = {x: 240, z: 24, height: 0}.
  *   parkingLot(w, d)   asphalt lot, w along X, d along Z (clinic small
- *                      lot and the airport turnaround at N24, map
- *                      sec.8). The map pins no bay markings; they are
+ *                      lot and the airport turnaround at
+ *                      N24). No bay markings are specified; they are
  *                      left to the world integration.
  *                      userData.size = {x: w, z: d, height: 0}.
  *   parkPath(length, curbRamps)
- *                      park block path segment (map sec.7 "grass,
- *                      trees, paths"): 3 m wide along X (matching the
+ *                      park block path segment (grass,
+ *                      trees, paths): 3 m wide along X (matching the
  *                      sidewalk width), length along Z, default 20,
  *                      paved with the sidewalk texture tiling every
  *                      3 m. Compose the park's paths from segments and
@@ -141,10 +140,10 @@
  *   junction box is the patch square of the WIDEST incident road
  *   (roads.js patchSide; half-side hs = widest / 2), not the approach
  *   width — an approach narrower than the crossing road would
- *   otherwise put paint inside the box (map sec.4: no markings inside
+ *   otherwise put paint inside the box (no markings inside
  *   the box). boundary = hs / max(|u.x|, |u.z|) is the box edge along
- *   u (hs on the axis-aligned city grid). world.js also draws the map
- *   sec.6 stop line (0.4 m deep, same paint height) on every city
+ *   u (hs on the axis-aligned city grid). world.js also draws the
+ *   stop line (0.4 m deep, same paint height) on every city
  *   approach with incoming traffic: at hs + 2 when the approach has
  *   no crosswalk, or behind the crosswalk (outer edge + GAP + 0.2
  *   center) when it has one — the real order box, zebra, stop line —
@@ -176,9 +175,9 @@
  *   on this approach): the w / 2 + 8 rule, pushed out past the stop
  *   line (which world.js draws behind the crosswalk) and past this
  *   approach's crosswalk (arrow half-length 1.55 along u).
- *   lat = 1.75 (lane 1 center, map sec.1) except right-turn arrows on
- *   arterial/highway, which take the curb-lane center 5.25 (map sec.1
- *   lane centers (2k-1)*1.75; sec.4 edge lines at +/-7).
+ *   lat = 1.75 (lane 1 center) except right-turn arrows on
+ *   arterial/highway, which take the curb-lane center 5.25 (lane centers (2k-1)*1.75;
+ *   edge lines at +/-7).
  * - mulberry32 (the exact PRNG, standard public-domain algorithm):
  *     function mulberry32(a) {
  *       return function () {
@@ -199,8 +198,8 @@ RC.models.decals = (function () {
   var MARK_Y = 0.035;    // markings float 5 mm above the decal plane
   var DRIVEWAY_W = 6;    // driveway width (map pins no width)
   var PATH_W = 3;        // park path width (matches the sidewalk width)
-  var RUNWAY_L = 240;    // runway length along X (map sec.8)
-  var RUNWAY_W = 24;     // runway width along Z (map sec.8)
+  var RUNWAY_L = 240;    // runway length along X
+  var RUNWAY_W = 24;     // runway width along Z
 
   /* Flat plane facing +Y at height y (default DECAL_Y). */
   function groundPlane(w, d, material, x, y, z) {
@@ -547,7 +546,7 @@ RC.models.decals = (function () {
 
   var CLASS_W = { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6 };
   /* Curb-lane center for right-turn arrows on the multi-lane classes
-     (map sec.1: lane centers (2k-1)*1.75; sec.4: arterial and highway
+     (lane centers (2k-1)*1.75; arterial and highway
      edge lines at +/-7, so lane 2 spans 3.5..7 and centers at 5.25). */
   var OUTER_LANE = { arterial: 5.25, highway: 5.25 };
   var GAP = 0.3;   /* paint-to-paint clearance along an approach, m */
@@ -617,7 +616,7 @@ RC.models.decals = (function () {
         var rotY = Math.atan2(ux, uz);
         /* Box edge along u (hs on the axis-aligned city grid) and the
            far node's box edge; paint stays between them. The inner
-           limit also clears the sec.6 stop line at hs + 2 (0.4 deep). */
+           limit also clears the stop line at hs + 2 (0.4 deep). */
         var axis = Math.max(Math.abs(ux), Math.abs(uz)) || 1;
         var boundary = hs / axis;
         var farBoundary = ((widest[otherId] || 12) / 2) / axis;

@@ -118,6 +118,13 @@ RC.crimeReports = (function () {
         scene: { x: detail.x, z: detail.z } });
     },
     endSpeeding: endSpeeding,
+    /* nothing more comes of what was reported of this seat */
+    drop: function (seat) {
+      function other(e) { return (e.entry || e).seat !== seat; }
+      calls = calls.filter(other);
+      records = records.filter(other);
+      if (seat === 1) endSpeeding();
+    },
     clear: function () { records.length = calls.length = 0; endSpeeding(); },
     get latest() { return records[records.length - 1]; },
     get records() { return records.slice(); }

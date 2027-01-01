@@ -1,161 +1,146 @@
-/* Real Car — weather: fog and light follow the weather state.
+/* Real Car — weather: long clear spells, and now and then rain, a
+ * thunderstorm, fog or snow.
  *
- * RC.weather = { init(), stateAt(seconds), time(), state: { name, blend } }
+ * RC.weather = { stateAt(seconds), update(seconds), time(), state }
  *
- * Two states from RC.data.atmosphere.weather (js/data/atmosphere.js):
- * clear, which repeats the merged daylight base look, and foggy, dense haze
- * under a dimmer sun. A fixed timed cycle runs on a clock that starts with
- * the first applied frame: clear, transition, foggy, transition, repeat —
- * the same timeline on every reload. stateAt(seconds) is the pure timeline
- * function; the module's own tick applies it to the exported scene interfaces
- * (RC.core.scene fog, RC.core.sun), blending fog color, near/far and sun
- * intensity/color so transitions never pop. When the day cycle module is
- * present it composes the weather into its own application, so this module
- * then only keeps its state live (RC.weather.state) and leaves the scene
- * to it.
+ * The weather is a pure function of the shared clock (the day cycle's, which
+ * a LAN host sends round), so every machine has the same sky. It does not
+ * depend on the time of day: js/daycycle.js lays it over whatever light there
+ * is. state is one object, changed in place:
+ *   name        'clear', 'rain', 'storm', 'fog', 'snow' or 'transition'
+ *   from, to    the spells it is between, blend 0..1 of the way
+ *   intensity   0..1, how hard it rains, snows or how thick it lies
+ *   fog         { near, far } m; NO_FOG far when the air is clear
+ *   sun         share of the sunlight that gets through
+ *   overcast    0..1, how grey and covered the sky is
+ *   wind        { x, z } m/s
+ *   wetness     0..1, water on the ground: fills in rain, dries after
+ *   snow        0..1, snow lying: builds in snowfall, thaws after
  *
- * The module self-starts its tick on load because the app shell does not
- * call it yet; init() is exported and idempotent so the shell can call it
- * later, and the shell also owns the index.html script tag. world.js applies the base atmosphere
- * once at init and never per frame, so nothing here fights it.
- *
- * Classic script, self-registers on window.RC. No THREE; reads the app
- * state (and the controls overlay element) for its clock gate, like the
- * day cycle does.
- */
+ * Classic script, self-registers on window.RC. */
 window.RC = window.RC || {};
 RC.weather = (function () {
   'use strict';
 
-  var clock = 0;
-  var last = 0;
-  var started = false;
-  var state = { name: 'clear', from: 'clear', to: 'clear', blend: 0 };
+  var spells = [], random = 0x2f6b1d;
+  var state = {};
 
-  function data() {
-    return (RC.data && RC.data.atmosphere && RC.data.atmosphere.weather) || null;
+  function data() { return RC.data.atmosphere.weather; }
+
+  /* the same numbers on every machine */
+  function draw() {
+    random = (Math.imul(random, 1664525) + 1013904223) >>> 0;
+    return random / 4294967296;
   }
 
-  function hexToRgb(hex) {
-    var n = parseInt(hex.slice(1), 16);
-    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  function between(range) { return range[0] + (range[1] - range[0]) * draw(); }
+
+  function pick() {
+    var kinds = data().kinds, total = 0, name;
+    for (name in kinds) total += kinds[name].weight || 0;
+    var at = draw() * total;
+    for (name in kinds) {
+      at -= kinds[name].weight || 0;
+      if (at < 0) return name;
+    }
+    return 'rain';
   }
 
-  function rgbToHex(c) {
-    var h = '#';
-    for (var i = 0; i < 3; i++) {
-      var v = Math.max(0, Math.min(255, Math.round(c[i]))).toString(16);
-      h += v.length < 2 ? '0' + v : v;
+  function clamp(v) { return Math.max(0, Math.min(1, v)); }
+
+  /* wetness and snow after t seconds of a spell */
+  function ground(s, t) {
+    var w = data().ground;
+    var falling = s.intensity * Math.min(t, s.hold + s.change);
+    var wet = s.wet, snow = s.snow;
+    if (s.kind === 'snow') snow = clamp(snow + falling / w.settle);
+    else snow = clamp(snow - t / w.thaw);
+    if (s.kind === 'rain' || s.kind === 'storm') wet = clamp(wet + falling / w.soak);
+    else wet = clamp(wet - t / w.dry);
+    /* thawing snow leaves water */
+    if (s.snow > snow) {
+      wet = Math.max(wet, Math.min(0.6, s.snow - snow) - Math.max(0, t - s.snow * w.thaw) / w.dry);
     }
-    return h;
+    return { wetness: wet, snow: snow };
   }
 
-  function lerp(a, b, t) { return a + (b - a) * t; }
-
-  function lerpColor(a, b, t) {
-    var ca = hexToRgb(a), cb = hexToRgb(b);
-    return rgbToHex([
-      lerp(ca[0], cb[0], t),
-      lerp(ca[1], cb[1], t),
-      lerp(ca[2], cb[2], t)
-    ]);
+  /* Spells follow one another for ever: clear, something else, clear. */
+  function next() {
+    var last = spells[spells.length - 1];
+    var c = data().spells;
+    var kind = !last || last.kind !== 'clear' ? 'clear' : pick();
+    var s = {
+      kind: kind,
+      start: last ? last.start + last.change + last.hold : 0,
+      change: !last ? 0 : kind === 'clear' ? c.clearing : c.gathering,
+      hold: !last ? c.first : between(kind === 'clear' ? c.clear : c.other),
+      intensity: kind === 'clear' ? 0 : between([0.5, 1]),
+      bearing: draw() * Math.PI * 2,
+      wet: 0, snow: 0
+    };
+    if (last) {
+      var on = ground(last, last.change + last.hold);
+      s.wet = on.wetness;
+      s.snow = on.snow;
+    }
+    spells.push(s);
   }
 
-  /* Pure timeline: where the cycle is at t seconds. */
-  function stateAt(t) {
-    var w = data();
-    if (!w || !w.cycle || !w.states) {
-      return { name: 'clear', from: 'clear', to: 'clear', blend: 0 };
-    }
-    var c = w.cycle;
-    var clear = c.clear || 45;
-    var trans = c.transition || 10;
-    var foggy = c.foggy || 45;
-    var period = clear + trans + foggy + trans;
-    var phase = ((t % period) + period) % period;
-    if (phase < clear) {
-      return { name: 'clear', from: 'clear', to: 'clear', blend: 0 };
-    }
-    if (phase < clear + trans) {
-      return { name: 'transition', from: 'clear', to: 'foggy', blend: (phase - clear) / trans };
-    }
-    if (phase < clear + trans + foggy) {
-      return { name: 'foggy', from: 'foggy', to: 'foggy', blend: 0 };
-    }
+  function spellAt(t) {
+    while (!spells.length || spells[spells.length - 1].start + spells[spells.length - 1].change +
+        spells[spells.length - 1].hold <= t) next();
+    for (var i = spells.length - 1; i > 0; i--) if (spells[i].start <= t) return i;
+    return 0;
+  }
+
+  function values(s) {
+    var k = data().kinds[s.kind];
+    var wind = k.wind * (0.6 + 0.4 * s.intensity);
+    /* heavier weather closes in further */
+    var thick = s.kind === 'clear' ? 0 : 0.6 + 0.4 * s.intensity;
     return {
-      name: 'transition',
-      from: 'foggy',
-      to: 'clear',
-      blend: (phase - clear - trans - foggy) / trans
+      near: k.fog ? k.fog.near : NO_FOG / 2,
+      /* blended as 1/far, so that haze comes on evenly from none at all */
+      haze: k.fog ? thick / k.fog.far : 0,
+      sun: 1 - (1 - k.sun) * thick,
+      overcast: k.overcast * thick,
+      x: Math.sin(s.bearing) * wind,
+      z: Math.cos(s.bearing) * wind
     };
   }
 
-  function apply(s) {
-    var w = data();
-    var scene = RC.core && RC.core.scene;
-    var sun = RC.core && RC.core.sun;
-    if (!w || !w.states || !scene || !scene.fog || !sun) return false;
-    var A = w.states[s.from], B = w.states[s.to];
-    if (!A || !B || !A.fog || !B.fog || !A.sun || !B.sun) return false;
-    var t = s.blend;
-    state.name = s.name;
-    state.from = s.from;
-    state.to = s.to;
-    state.blend = s.blend;
-    /* The day cycle module composes the weather into its own application
-       every frame, so while it is present this module only keeps its
-       state live and leaves fog and sun to it - writing them here too
-       would fight it, whichever of the two runs last in the frame. */
-    if (RC.daycycle) return true;
-    scene.fog.near = lerp(A.fog.near, B.fog.near, t);
-    scene.fog.far = lerp(A.fog.far, B.fog.far, t);
-    scene.fog.color.setStyle(lerpColor(A.fog.color, B.fog.color, t));
-    sun.intensity = lerp(A.sun.intensity, B.sun.intensity, t);
-    sun.color.setStyle(lerpColor(A.sun.color, B.sun.color, t));
-    return true;
+  function stateAt(t) {
+    t = Math.max(0, t);
+    var i = spellAt(t), s = spells[i], p = spells[i - 1] || s;
+    var since = t - s.start;
+    var blend = s.change ? clamp(since / s.change) : 1;
+    var a = values(p), b = values(s), v = {};
+    for (var key in b) v[key] = a[key] + (b[key] - a[key]) * blend;
+    var far = v.haze > 1 / NO_FOG ? 1 / v.haze : NO_FOG;
+    var on = ground(s, since);
+    return {
+      name: blend < 1 ? 'transition' : s.kind,
+      from: blend < 1 ? p.kind : s.kind,
+      to: s.kind,
+      blend: blend < 1 ? blend : 0,
+      intensity: p.intensity + (s.intensity - p.intensity) * blend,
+      fog: { near: far === NO_FOG ? NO_FOG / 2 : Math.min(v.near, far * 0.3), far: far },
+      sun: v.sun,
+      overcast: v.overcast,
+      wind: { x: v.x, z: v.z },
+      wetness: on.wetness,
+      snow: on.snow
+    };
   }
 
-  function tick(now) {
-    if (!started) return;
-    if (!last) last = now;
-    var dt = (now - last) / 1000;
-    last = now;
-    if (dt > 0.05) dt = 0.05;
-    if (dt < 0) dt = 0;
-    var scene = RC.core && RC.core.scene;
-    if (scene && scene.fog) {
-      /* Only advance while the player has control, mirroring the day
-         cycle's driving() gate, so both clocks start together at round
-         start and pause together; the state still applies every frame
-         so a paused frame keeps its composition. */
-      if (driving()) clock += dt;
-      apply(stateAt(clock));
-    }
-    requestAnimationFrame(tick);
+  var NO_FOG = 2e7, clock = 0;
+
+  function update(t) {
+    clock = t;
+    return Object.assign(state, stateAt(t));
   }
 
-  /* Same gate as the day cycle: play state, and not the first-play
-     controls screen (which shows over play). */
-  function driving() {
-    if (!RC.app || typeof RC.app.getState !== 'function') return true;
-    if (RC.app.getState() !== 'play') return false;
-    var c = typeof document !== 'undefined' && document.getElementById('controls-overlay');
-    return !(c && c.style.display === 'flex');
-  }
+  update(0);
 
-  function init() {
-    if (started) return;
-    started = true;
-    last = 0;
-    requestAnimationFrame(tick);
-  }
-
-  init();
-
-  return {
-    init: init,
-    stateAt: stateAt,
-    time: function () { return clock; },
-    state: state
-  };
+  return { stateAt: stateAt, update: update, time: function () { return clock; }, state: state };
 })();

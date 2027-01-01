@@ -18,46 +18,44 @@
  *   graph, points, halfWidth, laneOffset,
  *   sampleCount, length }
  *
- * Built from the canonical data modules (all merged, classic scripts):
- *   RC.data.graph       road graph (58 nodes / 82 edges, map-layout.md
- *                       v2 sec.3) — also exported as RC.world.graph so the
+ * Built from the data modules (classic scripts):
+ *   RC.data.graph       road graph (62 nodes / 87 edges) — also
+ *                       exported as RC.world.graph so the
  *                       HUD minimap draws the real map;
- *   RC.data.placements  every building/prop instance (sec.7/8/9);
- *   RC.data.pois        start pose, quest markers, respawns (sec.9);
+ *   RC.data.placements  every building/prop instance;
+ *   RC.data.pois        start pose, quest markers, respawns;
  *   RC.data.atmosphere  sun/fog/ambient/sky values;
  *   RC.roads.build      road surface geometry (ribbons, intersection
  *                       patches, sidewalks, shoulders, ramp arcs);
  *   RC.textures         procedural canvas textures;
  *   RC.models.*         buildings, nature, street, vehicles factories.
  *
- * What they add on top of the data (all derived from map-layout.md
- * v2; section numbers below refer to it):
+ * What they add on top of the data:
  *   - ground plane + gradient sky dome + tree-line backdrop beyond
- *     +/-550 (sec.1), with a gap where the highway passes; the low hill
+ *     +/-550, with a gap where the highway passes; the low hill
  *     ring uses RC.models.backdrop.hillRidge when that model is loaded
  *     (fallback: simple stretched-sphere ridges), placed at +/-585 so
  *     the station and its tracks sit in front of the west line;
  *   - per-class road texturing of the RC.roads output (planar UVs baked
  *     per mesh; one material per road class per build — same-class meshes
  *     share it, so tinting one ribbon tints the whole class);
- *   - lane markings per road class (sec.4) and stop lines at city
- *     approaches (sec.6), merged into two draw calls (white + yellow);
+ *   - lane markings per road class and stop lines at city
+ *     approaches, merged into two draw calls (white + yellow);
  *   - traffic lights at every city intersection, one head per approach
- *     (sec.6: "4 heads per intersection" — corner intersections have
+ *     (4 heads per intersection — corner intersections have
  *     fewer approaches, so they get fewer heads), with a deterministic
  *     36 s cycle; lightState(id, dir) answers per approach. Country
  *     approaches have only a 1 m gravel shoulder beside the surface,
  *     so their pole center is clamped 0.5 m into that shoulder (4.5 m
  *     from the centerline) and the base stays on the paved verge;
  *   - highway guardrails at x=400+/-8.5 except the west-side ramp merge
- *     zones (sec.5), overhead sign gantries at z=-150/+150 with the
- *     pinned texts (sec.5), highway light poles every 60 m (sec.5),
- *     "road closed" barriers across the carriageway at z=+/-570 (sec.1);
+ *     zones, overhead sign gantries at z=-150/+150 with the
+ *     pinned texts, highway light poles every 60 m,
+ *     "road closed" barriers across the carriageway at z=+/-570;
  *   - parked cars in the street-class parking lanes: placed from
  *     RC.data.parkedCars when that data file is loaded (the police
  *     module reads the same list for the car-theft trigger, so positions
- *     must match), falling back to a derived 2 per street-edge side
- *     (sec.4) when it is not; cars within 12 m of the start pose are
+ *     must match), falling back to a derived 2 per street-edge side when it is not; cars within 12 m of the start pose are
  *     skipped either way;
  *   - placements from RC.data.placements, plus guarded placements for
  *     model files that are not merged yet (airport terminal/tower/plane,
@@ -65,7 +63,7 @@
  *     activates as soon as those RC.models.* exist — adding their
  *     <script> tags is all that is needed.
  *
- * Performance (* bands pinned across the LOD tasks: full <60 m, mid 60-150 m, far
+ * Performance (bands: full <60 m, mid 60-150 m, far
  * >150 m, measured from the placed origin):
  *   - Distance LOD: building and nature factories (models/buildings.js,
  *     models/nature.js) return THREE.LOD with the pinned bands, so
@@ -105,7 +103,7 @@
  *     frustum culling; merging their post geometry is the follow-up.
  *
  * Consumer notes:
- *   - startPose() returns the sec.9 START pose: right lane of 1st Ave at
+ *   - startPose() returns the START pose: right lane of 1st Ave at
  *     (-497,-150), heading 0 = north (-Z), matching the car heading
  *     convention forward = (-sin h, -cos h);
  *   - nearestRoad(pos) returns {dist, point, index, t, tangent, edge,
@@ -122,8 +120,7 @@
  *   - lightState(id, dir, atMs?): id = intersection node id ("C33") or
  *     combined "C33:n"; dir = approach TRAVEL direction 'n'|'s'|'e'|'w'
  *     (n = -Z). Returns 'green'|'yellow'|'red'; 'green' for
- *     non-signalized nodes. atMs overrides the clock (tests). Cycle per
- *     sec.6: 36 s, arterial-priority intersections green 0-18/yellow
+ *     non-signalized nodes. atMs overrides the clock (tests). Cycle: 36 s, arterial-priority intersections green 0-18/yellow
  *     18-21/red 21-36 on the primary axis with the cross axis red
  *     0-21/green 21-33/yellow 33-36; non-arterial intersections
  *     alternate 15 s green + 3 s yellow per axis; phases offset by
@@ -162,7 +159,7 @@ RC.world = (function () {
     nearestRoad = W.nearestRoad, nowMs = W.nowMs, pointAt = W.pointAt,
     prepGraph = W.prepGraph, startPose = W.startPose;
 
-  var HALF_WIDTH = 8.5;   /* widest road half width (highway, sec.4) */
+  var HALF_WIDTH = 8.5;   /* widest road half width (highway) */
   var SUN_DIST = 140;     /* sun distance from its target */
   var SKY_R = 600;        /* sky dome radius (< camera far 700) */
   var built = false;
@@ -448,7 +445,7 @@ RC.world = (function () {
   function cullDistantProps() {
     var cam = RC.camera && RC.camera.camera;
     if (!cam || !W.scene || !W.scene.fog) return;
-    var far = W.scene.fog.far;
+    var far = Math.min(W.scene.fog.far, 700);
     if (typeof far !== 'number' || far <= 0) return;
     var cx = cam.position.x, cz = cam.position.z;
     for (var i = 0; i < cullables.length; i++) {

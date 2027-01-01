@@ -369,6 +369,81 @@
     return jet;
   }
 
+  /* white letters on a colour, for a sign or (clear behind them) the ground */
+  function lettering(text, back) {
+    var cv = typeof document !== 'undefined' && document.createElement('canvas');
+    if (!cv) return new T.MeshBasicMaterial({ color: back || yellow });
+    cv.width = 512;
+    cv.height = 128;
+    var g = cv.getContext('2d');
+    if (back) {
+      g.fillStyle = back;
+      g.fillRect(0, 0, 512, 128);
+      g.strokeStyle = '#ffffff';
+      g.lineWidth = 8;
+      g.strokeRect(8, 8, 496, 112);
+    }
+    g.fillStyle = back ? '#ffffff' : '#ffd21e';
+    g.font = 'bold 60px sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(text, 256, 68, 470);
+    var map = new T.CanvasTexture(cv);
+    map.colorSpace = T.SRGBColorSpace;
+    /* unlit: it reads at night too */
+    return new T.MeshBasicMaterial({ map: map, transparent: !back });
+  }
+
+  /* A board on two posts. It faces +z before turning by `yaw`; each face in
+     `texts` (front, back) reads the right way round. The posts stop a car. */
+  function signBoard(name, texts, width, high, x, z, yaw) {
+    var sign = new T.Group(), post = new T.MeshStandardMaterial({ color: 0x8d949b, roughness: 0.5 });
+    var tall = width / 4;
+    sign.name = name;
+    [-1, 1].forEach(function (side) {
+      var leg = new T.Mesh(new T.CylinderGeometry(0.09, 0.09, high, 8), post);
+      leg.position.set(side * width * 0.4, high / 2, 0);
+      leg.castShadow = true;
+      sign.add(leg);
+    });
+    texts.forEach(function (text, k) {
+      var face = new T.Mesh(new T.PlaneGeometry(width, tall), lettering(text, '#0b3d91'));
+      face.position.set(0, high + tall / 2, k ? -0.1 : 0.1);
+      face.rotation.y = k * pi;
+      sign.add(face);
+    });
+    sign.position.set(x, 0, z);
+    sign.rotation.y = yaw;
+    sign.userData.solids = [-1, 1].map(function (side) {
+      return { x: side * width * 0.4, z: 0, hx: 0.12, hz: 0.12 };
+    });
+    return sign;
+  }
+
+  /* From the end of the airport road to the stand: signs and paint. The
+     hangar hides the jet from there. */
+  function wayThere(root) {
+    var paint = new T.MeshBasicMaterial({ color: yellow });
+    function flat(w, d, material, x, z, y) {
+      var m = new T.Mesh(new T.PlaneGeometry(w, d), material);
+      m.rotation.x = -pi / 2;
+      m.position.set(x, y || 0.08, z);
+      root.add(m);
+      return m;
+    }
+    /* the line to follow: south past the road's end, then west */
+    flat(0.35, 49, paint, -8, 438.5);
+    flat(82, 0.35, paint, -49, 463);
+    /* the stand */
+    flat(14, 0.3, paint, -99, 446.5);
+    flat(0.3, 16.5, paint, -106, 454.75);
+    flat(0.3, 16.5, paint, -92, 454.75);
+    /* read by somebody coming from the east */
+    flat(11, 2.75, lettering('FIGHTER JET'), -89.4, 454.5, 0.09).rotation.z = pi / 2;
+    root.add(signBoard('jet-road-sign', ['FIGHTER JET \u27a1'], 6, 2, -12, 418, pi));
+    root.add(signBoard('jet-stand-sign', ['FIGHTER JET', 'FIGHTER JET'], 6, 4.6, -90.5, 444, pi / 2));
+  }
+
   function place(root) {
     var jet = create();
     jet.position.set(-99, 0.05, 455);
@@ -381,7 +456,15 @@
     line.position.set(-99, 0.075, 468.5);
     root.add(line);
     RC.models.fighterJet.jet = jet;
+    wayThere(root);
+    /* Where the satnav takes him: the foot of the cockpit ladder, and the way
+       there from the road along the painted line, round the nose. */
+    var mount = jet.userData.mount, x = jet.position.x - mount.x, z = jet.position.z - mount.z;
+    RC.models.fighterJet.stand = { x: x, z: z, lane: [{ x: -8, z: 430 }, { x: -8, z: 463 },
+      { x: -94, z: 463 }, { x: -95.5, z: z }, { x: x, z: z }],
+      /* what to walk round from close by, and where to come in at the ladder */
+      around: { x0: -104.5, x1: -93.5, z0: 448, z1: 462, door: { x: -92.5, z: z } } };
   }
 
-  RC.models.fighterJet = { create: create, place: place, jet: null };
+  RC.models.fighterJet = { create: create, place: place, jet: null, stand: null };
 })();

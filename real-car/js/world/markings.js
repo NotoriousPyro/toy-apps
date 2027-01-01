@@ -266,6 +266,22 @@ RC.worldParts.markings = function (W) {
     mesh.geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   }
 
+  /* The slopes beside a raised road look like the ground they run into:
+     its texture, tint and place on the map. A copy, because road meshes
+     set a depth offset on their material that the ground must not get. */
+  function lawnCopy(material) {
+    var copy = material.clone();
+    copy.onBeforeCompile = material.onBeforeCompile;
+    return copy;
+  }
+
+  /* The UVs of the ground plane (4800 m, laid flat) at each vertex. */
+  function lawnUV(mesh) {
+    planarUV(mesh, 4800);
+    var uv = mesh.geometry.attributes.uv;
+    for (var i = 0; i < uv.count; i++) uv.setXY(i, 0.5 + uv.getX(i), 0.5 - uv.getY(i));
+  }
+
   function textureRoads(roadsGroup) {
     var mats = {};
     function roadMat(key, texName, tile, css) {
@@ -295,14 +311,34 @@ RC.worldParts.markings = function (W) {
         o.material = roadMat('road', 'asphalt', 8, '#ffffff');
         o.material.vertexColors = true;
         planarUV(o, 8);
-        flatLit(o);
+        /* profile-shaped surfaces keep their computed normals: the
+           slope is the point. Flat slabs get the flat-lighting pass. */
+        if (!ud.profileShaped) flatLit(o);
         tintRoad(o, ud['class'], country);
       } else if (ud.kind === 'sidewalk') {
         o.material = roadMat('sidewalk', 'sidewalk', 3, '#ffffff');
         planarUV(o, 3);
       } else if (ud.kind === 'shoulder') {
-        planarUV(o, 4);
-        RC.models.vergeSurface(o);
+        if (ud.profileShaped) {
+          /* profile-following shoulder strip: planar UVs with the dirt
+             texture; vergeSurface's box mapping needs BoxGeometry
+             parameters this custom geometry does not have */
+          o.material = roadMat('shoulder', 'dirt', 4, '#ffffff');
+          planarUV(o, 4);
+        } else {
+          planarUV(o, 4);
+          RC.models.vergeSurface(o);
+        }
+      } else if (ud.kind === 'verge') {
+        /* embankment under an elevated country road: grassy verge */
+        var lawn = W.root && W.root.getObjectByName && W.root.getObjectByName('ground');
+        if (lawn && lawn.material.map) {
+          o.material = mats.verge || (mats.verge = lawnCopy(lawn.material));
+          lawnUV(o);
+        } else {
+          o.material = roadMat('verge', 'grass', 4, '#ffffff');
+          planarUV(o, 4);
+        }
       }
       o.castShadow = false;
       o.receiveShadow = true;
@@ -334,7 +370,7 @@ RC.worldParts.markings = function (W) {
   }
 
   /* Where a city approach's road paint starts, measured from the node
-     along the edge: the sec.6 stop-line spot — behind the crosswalk
+     along the edge: the stop-line spot — behind the crosswalk
      when decals.js placed one on the approach, else crossHalf + 2.
      Null when the approach gets no stop line (not a city node, or a
      one-way edge that starts at the node). Also returns the frame
@@ -485,7 +521,7 @@ RC.worldParts.markings = function (W) {
         emitSolid(white, colWhite, sx, sz, ux, uz, usable, -shoulder, 0.15);
       }
     }
-    /* stop lines at city approaches (sec.6): across the approach lanes,
+    /* stop lines at city approaches: across the approach lanes,
        before the crossing road's edge. Skipped on one-way edges that
        start at the node (no approaching traffic). Placed behind this
        approach's crosswalk when decals.js placed one — the real order
@@ -506,10 +542,27 @@ RC.worldParts.markings = function (W) {
           cx + st.rx * barLen / 2, cz + st.rz * barLen / 2, 0, 0.4);
       }
     }
+    /* Lift painted markings onto the shaped road surface: every vertex
+     keeps its height above the surface (MARKING_Y - SURFACE_Y on the
+     flat convention) and follows the profile's crest and camber, so
+     paint on an elevated country road sits on the road, not under it. */
+  function conformToProfile(mesh) {
+    var P = RC.roadProfile;
+    if (!P || !P.ready) return;
+    var pos = mesh.geometry.attributes.position;
+    var lift = MARKING_Y - P.SURFACE_Y;
+    for (var i = 0; i < pos.count; i++) {
+      var h = P.heightAt(pos.getX(i), pos.getZ(i));
+      if (h > 0) pos.setY(i, h + lift);
+    }
+    pos.needsUpdate = true;
+    mesh.geometry.computeVertexNormals();
+  }
+
     var wm = markingsMesh(white, colWhite, 0xf0f0e8);
-    if (wm) { wm.name = 'markings-white'; W.root.add(wm); }
+    if (wm) { conformToProfile(wm); wm.name = 'markings-white'; W.root.add(wm); }
     var ym = markingsMesh(yellow, colYellow, 0xe8c21a);
-    if (ym) { ym.name = 'markings-yellow'; W.root.add(ym); }
+    if (ym) { conformToProfile(ym); ym.name = 'markings-yellow'; W.root.add(ym); }
   }
 
   return {

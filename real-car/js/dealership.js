@@ -211,6 +211,21 @@ RC.dealership = (function () {
     }
   }
 
+  /* The bought cars left standing, wherever that is now: [{ index, mesh }],
+     index into STOCK, which is the same in every game */
+  function parked() {
+    var ps = RC.player && RC.player.state, list = [];
+    if (!built || !ps) return list;
+    STOCK.forEach(function (s, index) {
+      var e = s.entry;
+      if (!isOwnedEntry(e) || ps.car && ps.car.entry === e) return;
+      var prop = (RC.player.props || []).find(function (p) { return p.entry === e; });
+      var mesh = prop ? !prop.away && prop.mesh : s.mesh;
+      if (mesh) list.push({ index: index, mesh: mesh, id: String(e.t) });
+    });
+    return list;
+  }
+
   function meshAt(world, e) {
     if (!world || !e) return null;
     var kids = world.children;
@@ -457,6 +472,7 @@ RC.dealership = (function () {
     clearStart: clearStart,
     update: update,
     hint: hint,
+    parked: parked,
     stock: STOCK
   };
 })()

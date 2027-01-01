@@ -2,8 +2,7 @@
  * Classic script; defines window.RC.synth. No external audio files,
  * samples, fetches or URLs — oscillators, a generated noise buffer,
  * filters, gains and a stereo panner only, so a double-clicked
- * index.html works over file:// as well as HTTP. Character and mix
- * follow projects/real-car/sound-design.md.
+ * index.html works over file:// as well as HTTP.
  *
  * Interface (consumers call these):
  *   engine()            -> { start(), stop(), setRpm(r) } — one continuous
@@ -56,8 +55,7 @@
  *                         press, each press owning its own timers, so a
  *                         stuck input cannot drone and an earlier press
  *                         cannot cut a later one short.
- *   trafficHorn(d, relX?, dur?, level?) — other vehicles' horn per sound-design.md
- *                         sec.3: the same two-tone recipe as the player
+ *   trafficHorn(d, relX?, dur?, level?) — other vehicles' horn : the same two-tone recipe as the player
  *                         horn (392+494 Hz triangles, 2200 Hz low-pass) at
  *                         HALF its gain (0.06 pre-master; optional level
  *                         overrides it), one single blast of dur seconds
@@ -120,7 +118,7 @@
  *                         an analyser in tests).
  *   contextState()      — diagnostic: 'none' | the AudioContext state.
  *
- * Mix (sound-design.md): sources -> master gain 0.70 -> compressor
+ * Mix: sources -> master gain 0.70 -> compressor
  * (threshold -18 dB, knee 12, ratio 4, attack 0.003 s, release 0.25 s)
  * -> destination. One 2 s white-noise buffer is generated at the context
  * sample rate and reused. Ramps are at least 0.005 s and never ramp
@@ -181,7 +179,7 @@
     return ctx;
   }
 
-  /* ---- lifecycle foundation (canon: unlock, lifecycle and output) ---- */
+  /* ---- lifecycle foundation (unlock, lifecycle and output) ---- */
 
   function isLive(ac) {
     /* OfflineAudioContext (tests) has startRendering; leave it untouched. */

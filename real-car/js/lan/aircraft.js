@@ -56,15 +56,46 @@ RC.lanAircraft = (function () {
 
   /* ---- what a row does to my town ---- */
 
+  function where(r) {
+    return { x: r[1] / 100, y: r[2] / 100, z: r[3] / 100, yaw: r[4] / 1000, pitch: r[5] / 1000,
+      roll: r[6] / 1000, speed: r[7] / 100, grounded: !!(r[8] & GROUNDED),
+      power: Math.floor(r[8] / THROTTLE) / 10 };
+  }
+
+  function away(c, r) {
+    return Math.hypot(r[1] / 100 - c.mesh.position.x, r[3] / 100 - c.mesh.position.z) > 1;
+  }
+
+  /* A new round stands every aircraft up again, on that machine alone. The
+     host's round is everybody's, so he says where they are now; a friend puts
+     them back where they were last said to be. */
+  function settle() {
+    crafts().forEach(function (c, i) {
+      var s = said[i];
+      if (!s || s.row[8] & (PILOTED | BURNT) || c.burnt || mine && mine.i === i || !away(c, s.row)) return;
+      if (!host()) return RC.flight.pose(c, where(s.row), 0);
+      var now = row(i, false);
+      said[i] = { row: now, by: 1, at: performance.now() };
+      lan().send('air', [1].concat(now));
+    });
+  }
+
+  /* the host has put one left lying back on its stand: tell everybody */
+  function retired(i) {
+    if (!host()) return;
+    delete rotors[i];
+    var now = row(i, false);
+    said[i] = { row: now, by: 1, at: performance.now() };
+    lan().send('air', [1].concat(now));
+  }
+
   function show(by, r) {
     var i = r[0], c = crafts()[i], old = said[i];
-    if (!c) return;
     var flags = r[8], piloted = !!(flags & PILOTED), burnt = !!(flags & BURNT);
     said[i] = { row: r, by: by, at: performance.now() };
+    if (!c) return;            /* not stood up here yet: settle() puts it */
     c.remote = piloted ? by : null;
-    var to = { x: r[1] / 100, y: r[2] / 100, z: r[3] / 100, yaw: r[4] / 1000, pitch: r[5] / 1000,
-      roll: r[6] / 1000, speed: r[7] / 100, grounded: !!(flags & GROUNDED),
-      power: Math.floor(flags / THROTTLE) / 10 };
+    var to = where(r);
     if (burnt) {
       if (c.burnt) return;
       RC.flight.pose(c, to, 0);
@@ -82,7 +113,7 @@ RC.lanAircraft = (function () {
     }
     /* it glides there while flown (update); left alone it is put there */
     if (!piloted) {
-      if (old && old.row[8] & PILOTED || !old) RC.flight.pose(c, to, 0);
+      if (old && old.row[8] & PILOTED || !old || away(c, r)) RC.flight.pose(c, to, 0);
       RC.flight.still(c);
       if (riding === i) stepOut();
     } else c.to = to;
@@ -275,6 +306,7 @@ RC.lanAircraft = (function () {
 
   function report(r) {
     if (host()) return accept(1, r);
+    said[r[0]] = { row: r, by: lan().id, at: performance.now() };
     lan().send('airmove', r);
   }
 
@@ -313,6 +345,7 @@ RC.lanAircraft = (function () {
 
   function update(dt) {
     if (!lan().id || !crafts().length) return;
+    settle();
     crafts().forEach(function (c) { if (c.remote) glide(c, dt); });
     /* a new round stood him up again */
     if (riding !== null && RC.player.state.mode !== 'passenger') {
@@ -398,6 +431,7 @@ RC.lanAircraft = (function () {
       if (host() || from !== 1 || !mine || mine.i !== i) return;
       /* somebody else was first: out again, and the craft is theirs */
       RC.flight.kick();
+      delete said[i];
       mine = null;
     });
     net.on('airride', function (d, from) { if (host()) ask(from, d[0], d[1] / 100, d[2] / 100); });
@@ -431,5 +465,5 @@ RC.lanAircraft = (function () {
       var c = crafts()[riding];
       return Object.assign({}, own, { pos: c.mesh.position, heading: c.yaw, speed: c.speed,
         aloft: true });            /* an aircraft has no gear to show */
-    } };
+    }, retired: retired };
 })();

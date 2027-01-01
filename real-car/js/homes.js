@@ -35,6 +35,7 @@ RC.homes = (function () {
   var LEAF = 0.9;          /* m, width of the door leaf */
   var BODY = 0.22;         /* m, half his width */
   var STEP = 0.1;          /* m, no wall is thinner than two of these */
+  var INSET = 0.1;         /* wall centre to plaster, as in interiors.js */
   var TALL = 1.9;          /* m, what is as high as this blocks the view */
   var SWING_MS = 650;      /* the front door opens or shuts */
   var KEPT = 5;            /* furnished insides held at once */
@@ -398,9 +399,12 @@ RC.homes = (function () {
   /* Walks him along the flight he is on, between its wall and its rail. */
   function climb(st, x, z) {
     var f = st.flights[flight];
-    /* a finger clear of the outer wall: left touching it he counts as stuck
-       at the head of the stairs, and a stuck man walks through walls */
-    x = Math.max(f.x0 + BODY + 0.02, Math.min(f.x1 - BODY - 0.02, x));
+    /* a finger clear of the outer wall, whose plaster stands INSET into the
+       flight: left inside it he counts as stuck on the landing, and a stuck
+       man walks through walls */
+    var lo = f.x0 + BODY + 0.02 + (st.side < 0 ? INSET : 0);
+    var hi = f.x1 - BODY - 0.02 - (st.side > 0 ? INSET : 0);
+    x = Math.max(lo, Math.min(hi, x));
     climbZ = z;
     if (z > f.zBottom) { storey = flight; flight = -1; }
     else if (z < f.zTop) { storey = flight + 1; flight = -1; }
@@ -474,18 +478,17 @@ RC.homes = (function () {
     home.upper.forEach(function (g) { if (g) g.visible = ready; });
   }
 
-  /* The body and camera follow walkY's continuous grade. Only shoe
-     placement needs the actual treads, including the first and last step
-     while the body is still on the landing. */
+  /* The flight under his feet, null on every floor and landing. The body
+     and camera follow walkY's continuous grade; only shoe placement and
+     his pace need the actual treads. */
   function stairAt(x, z, remoteY) {
     var remote = remoteY !== undefined;
     var home = remote ? nearest(x, z, 12) : active;
     var st = stairsOf(home);
-    if (!st || (!remote && !home.inside)) return null;
+    if (!st || (!remote && (!home.inside || home !== walking || flight < 0))) return null;
     var at = toHome(home, x, z), first = st.flights[0];
-    if (!ends(first, at.x) || at.z < first.zTop - 0.48 || at.z > first.zBottom + 0.48) return null;
-    var index = flight >= 0 ? flight : at.z >= first.zBottom ? storey : storey - 1;
-    var f = st.flights[index];
+    if (!ends(first, at.x) || at.z < first.zTop || at.z > first.zBottom) return null;
+    var f = st.flights[flight];
     if (remote) {
       /* The flights overlap in plan. Use the interpolated foot height,
          never the viewer's current flight, to pick the right treads. */
@@ -494,7 +497,7 @@ RC.homes = (function () {
         return Math.abs(y - remoteY) < 0.35;
       });
     }
-    if (!f || (!remote && flight < 0 && at.z > f.zTop && at.z < f.zBottom)) return null;
+    if (!f) return null;
     var origin = toWorld(home, (f.x0 + f.x1) / 2, f.zBottom);
     var m = home.shell.matrixWorld.elements;
     return { x: origin.x, z: origin.z, dx: -m[8], dz: -m[10],
@@ -726,6 +729,14 @@ RC.homes = (function () {
     }
   }
 
+  /* runs `tryStep` and leaves him in the room and on the storey he was */
+  function aside(tryStep) {
+    var saved = [active, walking, flight, storey, climbZ];
+    try { tryStep(); } finally {
+      active = saved[0]; walking = saved[1]; flight = saved[2]; storey = saved[3]; climbZ = saved[4];
+    }
+  }
+
   function floorAt(x, z) {
     if (active) {
       if (upstairs(active)) {
@@ -887,7 +898,7 @@ RC.homes = (function () {
   return {
     /* does move() look after this house, or is it just a solid ruin? */
     open: function (shell) { return list.some(function (h) { return h.shell === shell && !shut(h); }); },
-    remoteStep: remoteStep,
+    remoteStep: remoteStep, aside: aside,
     add: add, list: list, action: action, move: move, press: press, clearHead: clearHead, narrow: narrow, floorAt: floorAt,
     data: data, height: height, ceiling: ceiling, stairView: stairView, stairAt: stairAt,
     upstairs: function () { return !!active && upstairs(active); },

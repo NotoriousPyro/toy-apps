@@ -55,7 +55,7 @@
  *   everything and restore wheels and panels. Light bumps leave no mark.
  * - Horn (H): edge-polled from the raw key map (core.js input.state()
  *   only produces steer/throttle/brake) and forwarded to
- *   RC.audio.horn(down); the synth enforces the canon min/max press.
+ *   RC.audio.horn(down); the synth enforces the min/max press.
  * - Impacts: static obstacles (building, barn, silo, tree and fence
  *   footprints via userData.size under the world root, parked cars,
  *   plus the road-closed barriers) are collected once (a tree is solid at its trunk only,
@@ -187,6 +187,7 @@ RC.car = (function () {
   var cockpit = false;
   var wheelAngle = 0;           /* road wheel, degrees right */
   var tyres = RC.tyreForces.create();
+  var chassisTune = null;
   var tyreCar = null, wheelbase, tyreRadius, mass, chassis;
   var brakeHeld = false, reversing = false;
   var pedalIn = 0;               /* how far the engine has answered the throttle */
@@ -464,6 +465,15 @@ RC.car = (function () {
           solid(middle.x, middle.z, b.hx, b.hz, o);
         });
       }
+      if (o.name === 'hospital' && RC.models.landmarkDamage && !(o.parent && o.parent.isLOD)) {
+        RC.models.landmarkDamage.posts(o).forEach(function (p, i) {
+          var at = o.localToWorld(new THREE.Vector3(p.x, 0, p.z));
+          solid(at.x, at.z, p.r, p.r, null);
+          var piece = obstacles[obstacles.length - 1];
+          piece.porch = o;
+          piece.post = i;
+        });
+      }
       var recess = o.userData.recess;
       if (recess) {
         /* One footprint for the LOD, with two short returns beside the
@@ -601,11 +611,16 @@ RC.car = (function () {
      hit where strips overlap, without allocating a hit list per wheel. */
   function groundHeight(x, z) {
     if (!kerbGrid) buildKerbGrid();
-    if (!kerbGrid) return 0;
+    /* the shaped road surface is the base height: crests and camber
+       from the shared profile, so wheels never sink under a crest and
+       the collision surface matches the drawn mesh */
+    var height = (RC.roadProfile && RC.roadProfile.ready) ?
+      RC.roadProfile.heightAt(x, z) : 0;
+    if (!kerbGrid) return height;
     groundRay.ray.origin.set(x, 20, z);
     rampHits.length = 0;
     groundRay.intersectObjects(kerbRamps, false, rampHits);
-    var height = rampHits.length ? rampHits[0].point.y : 0;
+    if (rampHits.length && rampHits[0].point.y > height) height = rampHits[0].point.y;
     groundRidge = false;
     var column = kerbGrid[Math.floor(x / KERB_CELL)];
     var faces = column && column[Math.floor(z / KERB_CELL)];
@@ -709,19 +724,24 @@ RC.car = (function () {
     var targetY = sum / wheelRest.length;
     var targetRoll = Math.atan2(hR / (nR || 1) - hL / (nL || 1), maxX - minX || 1);
     var targetPitch = Math.atan2(hF / (nF || 1) - hB / (nB || 1), maxZ - minZ || 1);
-    var k = snap ? 1 : Math.min(1, dt * GROUND_LERP);
+    /* stiffer springs pass a kerb on to the body sooner */
+    var tune = chassisTune;
+    var k = snap ? 1 : Math.min(1, dt * GROUND_LERP * (tune ? tune.spring : 1));
     state.pos.y += (targetY - state.pos.y) * k;
     terrainRoll += (targetRoll - terrainRoll) * k;
     terrainPitch += (targetPitch - terrainPitch) * k;
     var hurt = tyreCar && RC.models.wheelDamage.effects(tyreCar);
-    var heave = hurt ? hurt.heave : 0;
+    /* ride height: the body and its tilt move, the wheels stay down */
+    var heave = (hurt ? hurt.heave : 0) - (tune ? (tune.front + tune.rear) / 2 : 0);
+    var rake = tune ? Math.atan((tune.front - tune.rear) / (maxZ - minZ || 1)) : 0;
     for (var j = 0; j < wheelRest.length; j++) {
       var hw = hurt && hurt.lost && tyreCar.userData.wheelDamage.wheels[j];
       wheelRest[j].ground = wheelH[j] - state.pos.y + heave -
         (hw && hw.node === wheelRest[j].node ? RC.models.wheelDamage.sink(hw) : 0);
     }
     RC.bodyAttitude.update(dt, snap, state, latVel, bodyTilt, wheelRest,
-      terrainPitch + (hurt ? hurt.pitch : 0), terrainRoll + (hurt ? hurt.roll : 0), tuning.bodyRoll, hitF, hitR);
+      terrainPitch + rake + (hurt ? hurt.pitch : 0), terrainRoll + (hurt ? hurt.roll : 0),
+      tuning.bodyRoll, hitF, hitR, tune);
     [bodyTilt, chassis, interior].forEach(function (part) {
       if (part) RC.models.wheelDamage.lower(part, heave);
     });
@@ -785,6 +805,7 @@ RC.car = (function () {
   function missingRail(o) {
     var damage = RC.buildingDamage;
     if (!o.porch || !damage) return false;
+    if (o.porch.name === 'hospital') return RC.models.landmarkDamage.gone(o.porch, o.post);
     return damage.fallenAt(o.porch, o.x, o.z) ||
       o.post !== undefined && !!RC.structuralParts && RC.structuralParts.gone(o.porch, o.post) ||
       o.rail !== undefined && damage.railingGone(o.porch, o.rail);
@@ -892,6 +913,8 @@ RC.car = (function () {
       }
     });
     if (RC.aircraftHulls) RC.aircraftHulls.meshes.forEach(function (mesh) {
+      /* a flown helicopter gives way: js/aircraft-contact.js */
+      if (RC.aircraftContact && RC.aircraftContact.live(mesh)) return;
       if (!mesh.parent || !mesh.visible || Math.abs(mesh.position.x - x0) > reach + 9 ||
           Math.abs(mesh.position.z - z0) > reach + 9) return;
       var ground = groundHeight(x0, z0);
@@ -1003,6 +1026,58 @@ RC.car = (function () {
       r = record(o.obj, o.x, o.z, Math.atan2(o.sin, o.cos));
       r.parked = true;
       roster.push(r);
+    }
+  }
+
+  /* ---- for js/aircraft-contact.js ---- */
+
+  function contactVehicle(mesh, x, z, heading, vx, vz, yawRate) {
+    var size = mesh.userData && mesh.userData.size || (mesh === root && sedanSize) ||
+      { x: 1.9, z: 4.4, height: 1.5 };
+    return { mesh: mesh, x: x, y: groundHeight(x, z), z: z, heading: heading, vx: vx, vz: vz,
+      yawRate: yawRate || 0, hx: size.x / 2, hz: size.z / 2, height: size.height || 1.5,
+      mass: RC.vehicleImpact.massOf(mesh === root ? { name: 'sedan', userData: { size: size } } : mesh) };
+  }
+
+  /* everybody who can be touched now, the car he drives first */
+  function contactVehicles() {
+    var list = [];
+    if (isDriving()) {
+      var sin = Math.sin(state.heading), cos = Math.cos(state.heading);
+      var me = contactVehicle(drivenRoot(), state.pos.x, state.pos.z, state.heading,
+        -sin * state.speed + cos * latVel, -cos * state.speed - sin * latVel, turning);
+      me.own = true;
+      list.push(me);
+    }
+    roster.forEach(function (v) {
+      if (v.dead && !v.wreck) return;
+      var b = vehicleBody(v), one = contactVehicle(v.mesh, v.x, v.z, b.heading, b.vx, b.vz, b.yawRate);
+      one.of = v;
+      list.push(one);
+    });
+    return list;
+  }
+
+  /* a change of speed from outside: a hard one makes it skid, a gentle one
+     only slows it or drags it aside */
+  function contactPush(car, dvx, dvz) {
+    car.vx += dvx;
+    car.vz += dvz;
+    if (car.own) {
+      var sin = Math.sin(state.heading), cos = Math.cos(state.heading);
+      state.speed += -sin * dvx - cos * dvz;
+      latVel += cos * dvx - sin * dvz;
+      return;
+    }
+    var v = car.of;
+    if (!v) return;
+    if (v.skid || v.loose || v.wreck || Math.hypot(dvx, dvz) > 0.5) {
+      var b = vehicleBody(v);
+      b.vx += dvx;
+      b.vz += dvz;
+      if (!holds(v, b, 1 / 60)) setSkid(v, b);
+    } else {
+      v.speed = Math.max(0, (v.speed || 0) + dvx * v.fx + dvz * v.fz);
     }
   }
 
@@ -1525,6 +1600,19 @@ RC.car = (function () {
         }
         me.vx = me.vz = 0;
       }
+      /* A garden wall or fence that gives way takes some speed and no more. */
+      if (wall.door && wall.door.smash) {
+        var wayX = -sn * state.speed + cs * latVel, wayZ = -cs * state.speed - sn * latVel;
+        var closing = -(wayX * best.nx + wayZ * best.nz);
+        if (closing > 0 && wall.door.smash(closing, -best.nx, -best.nz)) {
+          state.speed *= 0.85;
+          latVel *= 0.85;
+          crashDamage(drivenRoot(), closing * 0.4);
+          scatterImpact(best, closing, null);
+          solids.splice(solids.indexOf(wall), 1);
+          continue;
+        }
+      }
       var key = wall.key || wall;
       var fresh = !fixedContacts.has(key) && !contacts.has(key);
       /* A porch post that gives way costs its strength in speed and no more. */
@@ -1573,7 +1661,7 @@ RC.car = (function () {
         }, function () {
           return paintedWindow(building, touched.x, touched.z, touched.nx, touched.nz);
         }, 1 / me.invMass);
-      } else if (damage && wall.porch) {
+      } else if (damage && wall.porch && wall.porch.name === 'home') {
         damage.porch(wall.porch, { x: best.x, z: best.z, nx: best.nx, nz: best.nz }, impact,
           1 / me.invMass);
       } else scatterImpact(best, impact, wall.obj);
@@ -2855,6 +2943,7 @@ RC.car = (function () {
     state.speed = 0;
     state.rpm = IDLE_RPM;
     state.gear = 1;
+    if (RC.tuningEngine) RC.tuningEngine.reset();
     state.steer = 0;
     state.throttle = 0;
     state.slip = 0;
@@ -3351,6 +3440,9 @@ RC.car = (function () {
     }
 
     var mesh = drivenRoot();
+    /* the tyres and suspension fitted to it (js/tuning-chassis.js) */
+    chassisTune = RC.tuningChassis ? RC.tuningChassis.forCar(mesh === root ? 'own' :
+      RC.tuningParts.current()) : null;
     if (mesh !== tyreCar) {
       resetTyres(mesh);
       applyTerrain(0, true);
@@ -3381,7 +3473,9 @@ RC.car = (function () {
     /* a compact, a sedan, a sports car and a van each drive their own way */
     var kind = RC.vehicleHandling.of(mesh === root ? null : mesh);
     var topSpeed = tuning.maxSpeed * kind.top;
-    mu *= handling * kind.grip;
+    var tune = chassisTune;
+    var tyreGrip = tune ? grass ? tune.grass : tune.grip : 1;
+    mu *= handling * kind.grip * tyreGrip;
     pedalIn = throttle ? Math.min(1, pedalIn + dt / (kind.lag || dt || 1)) : 0;
     /* Down/S and the touch pedal share a latch. Pressed at rest it backs
        at once; held after braking to a stop, after a short pause. A crash
@@ -3402,9 +3496,15 @@ RC.car = (function () {
     /* Heavier vehicles have larger brakes and engines, but less force
        per kg. The bike already supplies its own acceleration curve. */
     var scale = Math.pow(Math.min(1, car.massKg / mass), 0.25);
+    /* fitted engine and turbo parts, by the revs (js/tuning-engine.js);
+       stepped every frame so boost falls away off the throttle too */
+    var tuned = RC.tuningEngine ? RC.tuningEngine.step(dt, state.rpm,
+      braking || handbrake ? 0 : pedalIn, state.gear) : 1;
     var drive = 0;
     if (!braking && !handbrake) {
-      if (throttle) drive = interpolate(tuning.accelCurve, Math.max(0, v)) * scale * kind.accel * pedalIn;
+      if (throttle) {
+        drive = interpolate(tuning.accelCurve, Math.max(0, v)) * scale * kind.accel * pedalIn * tuned;
+      }
       else if (reversing) drive = -back[1];
     }
 
@@ -3413,7 +3513,7 @@ RC.car = (function () {
        the lock comes off early in reverse. Parking speed keeps it all. */
     var lockV = v < 0 ? absV + 0.5 * Math.max(0, absV - 3) : absV;
     var target = steer * Math.min(rack.maxAngleDeg,
-      handling * kind.steer * interpolate(rack.angleBySpeed, lockV));
+      handling * kind.steer * tyreGrip * interpolate(rack.angleBySpeed, lockV));
     /* Unwind promptly on release or reversal. At highway speeds keep
        enough travel time for a tap to give only a fraction of lock. */
     var rate = rack.maxRateDegPerSec * handling * kind.rate;
@@ -3442,8 +3542,9 @@ RC.car = (function () {
       frontMu: hurt ? mu * hurt.muFront : null, rearMu: hurt ? mu * hurt.muRear : null,
       massKg: mass, wheelbaseM: wheelbase, radiusM: tyreRadius,
       frontBias: kind.bias, drag: kind.drag, recovery: kind.recovery, cgHeightM: kind.cg,
-      yawInertia: mass * wheelbase * wheelbase * 0.23 * kind.turnIn,
-      brakeScale: mass / car.massKg * scale * tuning.brakeDecel / DEFAULTS.brakeDecel *
+      yawInertia: mass * wheelbase * wheelbase * 0.23 * kind.turnIn * (tune ? tune.turnIn : 1),
+      stiffness: tune ? tune.stiffness : 1,
+      brakeScale: mass / car.massKg * scale * tuning.brakeDecel / DEFAULTS.brakeDecel * tyreGrip *
         (hurt ? hurt.brake : 1)
     });
     if (hurt) {
@@ -3464,6 +3565,7 @@ RC.car = (function () {
        in the final axes, so carry that world velocity through each turn. */
     if (!obstacles) buildObstacles();
     collectRoster(dt);
+    if (RC.aircraftContact) RC.aircraftContact.others(dt);
     var shape = mesh === root && sedanSize ? { name: 'sedan', userData: { size: sedanSize } } : mesh;
     var me = RC.vehicleImpact.body(shape, state.pos.x, state.pos.z, state.heading, 0, 0, turning);
     var radius = Math.hypot(me.hx, me.hz);
@@ -3630,6 +3732,7 @@ RC.car = (function () {
     if (window.RC && RC.carFirefx && typeof RC.carFirefx.update === 'function') {
       RC.carFirefx.update(dt);
     }
+    if (RC.models.exhaustFlames) RC.models.exhaustFlames.update(dt);
   }
 
   var api = {
@@ -3677,6 +3780,8 @@ RC.car = (function () {
     /* a vehicle that still slides from a crash */
     sliding: function (mesh) { return skidding.some(function (v) { return v.mesh === mesh; }); },
     solidsNear: solidsNear,
+    contactVehicles: contactVehicles,
+    contactPush: contactPush,
     refreshSolids: function () { if (obstacles) buildObstacles(); },
     shoveStanding: shoveStanding,
     sweepMarks: sweepMarks,

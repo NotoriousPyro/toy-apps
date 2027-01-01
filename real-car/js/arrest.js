@@ -1571,7 +1571,10 @@ RC.arrest = (function () {
     if (body) body.stop();
     delete officer.userData.weaponTarget;
     if (run.source) delete run.source.officerOut;
-    if (fallen !== true) officer.visible = false;
+    if (fallen !== true) {
+      officer.visible = false;
+      if (RC.npcWounds) RC.npcWounds.heal(officer);
+    }
     pistol.visible = shadow.visible = cuffs.visible = false;
     if (run.leftArm && run.rightArm) run.leftArm.rotation.z = run.rightArm.rotation.z = 0;
     driverDoor.open(0);

@@ -18,8 +18,8 @@
  * shows Busted, and respawn() clears the stars and places the car
  * stationary at the nearest respawn spot.
  *
- * Proportionate stopping, by wanted stars (judgment call within the
- * ruling that higher stars mean stronger attempts to stop the player):
+ * Proportionate stopping, by wanted stars (higher stars
+ * mean stronger attempts to stop the player):
  * one cruiser per star; the pursuit target is the road class limit plus
  * a per-star margin from the data (1 star: margin 0, containment — the
  * cruiser holds the limit, so a legal-limit driver is followed but not
@@ -34,7 +34,7 @@
  * all of it non-graphic, no damage and no physics pushed into the player
  * car.
  *
- * Takedown attempts (same ruling, judgment calls within it): at 3 stars,
+ * Takedown attempts: at 3 stars,
  * and only there, one cruiser at a time close behind or alongside a
  * fleeing driver leaves the graph and drives at him — a ram straight
  * from behind, or a PIT that pulls alongside and steers into his rear
@@ -50,7 +50,7 @@
  * two stars never attach, and the off-road and on-foot regimes are
  * untouched.
  *
- * Roadblock attempts (same ruling, judgment calls within it): from
+ * Roadblock attempts: from
  * 2 stars police also try stationary roadblocks — cruiser cars parked
  * across the player's road ahead on the graph, on top of the chase,
  * which stays untouched; 1 star keeps chase-only. Attempts come due on
@@ -63,8 +63,8 @@
  * the haze and leaves room to stop. Its cars only ever leave unseen: far
  * away, or behind the player. That also holds when the stars drop below
  * 2; until then they stand with their lights off and catch nobody.
- * The cars are static meshes like the world's parked cars (ambient
- * traffic does not yield to them),
+ * The cars are static meshes like the world's parked cars (ambient traffic does not
+ * yield to them),
  * tagged userData.roadblock, light bars flashing and siren in range
  * like cruisers. A player slow within catch range of a block car is
  * caught there (Busted), so a block that makes the player stop works
@@ -274,6 +274,9 @@ RC.police = (function () {
      on foot. { root, rig, pistol, x, z, v, walk, side, onFoot, officerDown } */
   var footOfficers = [];
   var FOOT_SPEED = 4.5;       /* m/s: a little faster than the player runs */
+  /* what a wound leaves of an officer (npc-wounds.js) */
+  function stride(root) { return RC.npcWounds ? RC.npcWounds.slow(root) : 1; }
+  function reload(root) { return RC.npcWounds ? RC.npcWounds.delay(root) : 1; }
   var FOOT_ROOM = 0.35;       /* m he keeps from walls and cars */
   var FOOT_NEAR = 60;         /* m: this close he keeps the player from escaping */
   var FOOT_KEEP = 140;        /* m: left further behind he is out of the chase */
@@ -3459,6 +3462,7 @@ RC.police = (function () {
     if (!fireOfficer) return;
     fireOfficer.visible = false;
     if (fireOfficer.parent) fireOfficer.parent.remove(fireOfficer);
+    if (RC.npcWounds) RC.npcWounds.heal(fireOfficer);
   }
 
   /* Hit by the player: his fire ends at once. The weapons module tips the
@@ -3729,7 +3733,7 @@ RC.police = (function () {
     if (goal && !pose.active) {
       if (!search.reachable(root.position, goal)) abandon();
       else {
-        var part = Math.min(1, FOOT_SPEED * dt / footGap(f, goal));
+        var part = Math.min(1, FOOT_SPEED * stride(root) * dt / footGap(f, goal));
         f.x += (goal.x - f.x) * part;
         f.z += (goal.z - f.z) * part;
         face = Math.atan2(x - goal.x, z - goal.z);
@@ -3755,7 +3759,7 @@ RC.police = (function () {
       if ((friend() || !onFoot() || point) && RC.crewCover.clear(origin, lastMuzzle, root, nearby) &&
           RC.crewCover.clear(origin, point || target, root, nearby)) {
         weapon.fire();
-        returnFireAt = time + RETURN_FIRE_EVERY;
+        returnFireAt = time + RETURN_FIRE_EVERY * reload(root);
         if (friend()) RC.lanCombat.officer(suspect, origin, target);
         else RC.weapons.policeShot(origin, target.clone().setY(target.y - 1.05), root, point);
         d.out = false;
@@ -3802,6 +3806,31 @@ RC.police = (function () {
       seenAt[suspect] = time;
     }
     return lastSight;
+  }
+
+  /* does any unit have this point in view? ignore: what stands there */
+  function watches(point, ignore) {
+    return footOfficers.concat(cruisers.filter(looking), roadblocks, RC.airPursuit.units())
+      .some(function (u) {
+        var root = u.onFoot ? u.root : u.mesh;
+        return !u.dead && !u.officerDown && !u.officerOut && !u.arresting &&
+          !(u.balance && u.balance.owns) && !!root && !!root.parent && root.visible &&
+          RC.policeSight.witness(u, point, ignore, 150);
+      });
+  }
+
+  /* The player here has shaken them off for good: his stars, the search for
+     him and the calls still on their way. What others are wanted for stays. */
+  function pardon() {
+    RC.crimeReports.drop(1);
+    delete assaults[1];
+    if (suspect === 1) setWanted(0);
+    else {
+      delete record[1];
+      delete files[1];
+      delete seenAt[1];
+      RC.policeSearch.forget(1);
+    }
   }
 
   /* Those the force is not after just now: their stars go while no unit sees
@@ -4220,7 +4249,7 @@ RC.police = (function () {
       var yaw = footWay(f, goal);
       if (yaw !== null) {
         face = yaw;
-        var step = Math.min(gap, dt * (target ? FOOT_SPEED : 1.6));
+        var step = Math.min(gap, dt * (target ? FOOT_SPEED : 1.6) * stride(f.root));
         f.x -= Math.sin(face) * step;
         f.z -= Math.cos(face) * step;
       }
@@ -4308,7 +4337,7 @@ RC.police = (function () {
       } else if (state.wanted > 0 && room > 0 && !covering) {
         var yaw = footWay(f, pp);
         /* easing up near him, so running beside him stays smooth */
-        if (yaw !== null) { face = yaw; pace = Math.min(FOOT_SPEED, playerSpeed() + room * 3); }
+        if (yaw !== null) { face = yaw; pace = Math.min(FOOT_SPEED * stride(f.root), playerSpeed() + room * 3); }
       }
       /* as near the spot as he gets with nobody in sight: he looks all round */
       if (searching && !f.leaving && f.car && (room < 0.5 || !pace)) {
@@ -4478,6 +4507,7 @@ RC.police = (function () {
     cooldowns = {};
     incidents = [];
     RC.crimeReports.clear();
+    RC.garageSighting.reset();
     stopSiren();
     RC.airPursuit.reset();
   }
@@ -4511,6 +4541,7 @@ RC.police = (function () {
       var pistol = RC.player.heldPistol;
       if (!searching && pistol) lastMuzzle = pistol.userData.muzzle.getWorldPosition(new THREE.Vector3());
     }
+    RC.garageSighting.update(dt);
     dispatch(actual);
     if (!away) checkSpeeding(dt);
     leftCar = findLeftCar();
@@ -4557,6 +4588,7 @@ RC.police = (function () {
     respawn: respawn,
     respondToCrew: respondToCrew,
     leaveCover: leaveCover,
+    watches: watches, pardon: pardon,
     wantedOf: wantedOf, mood: mood, forget: forget, mirrorRoadblocks: mirrorRoadblocks,
     stars: function () { return wantedOf(1); },
     threatActive: threatActive,
@@ -4571,6 +4603,7 @@ RC.police = (function () {
     strikeOfficer: function (f, dx, dz) { tipFootOfficer(f, dx, dz, 0.8); },
     /* block cars stand outside the traffic list; the player can take them */
     get footOfficers() { return footOfficers; },
+    get fallenOfficers() { return fallenOfficers; },
     get roadblocks() { return roadblocks; },
     state: state
   };

@@ -1,0 +1,27 @@
+name: Build Real Car Mac host
+on:
+  push:
+    branches: ['T-1092-put-real-car-online/T-1321-*']
+    paths: ['.github/workflows/pack-mac.yml']
+permissions:
+  contents: write
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: NotoriousPyro/fair-share-example
+          ref: 1a10ece0b067db69b774a04dbd8d3b8f03777e05
+          path: source
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: git -C source config core.abbrev 8 && python3 .github/pack-real-car.py source/real-car out darwin-arm64 darwin-x64
+      - run: |
+          cp out/real-car-host-darwin-*.zip real-car/downloads/
+          git add real-car/downloads
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Add the Real Car Mac host downloads"
+          git pull --rebase origin "$GITHUB_REF_NAME"
+          git push origin "HEAD:$GITHUB_REF_NAME"

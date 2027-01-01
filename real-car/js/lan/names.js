@@ -35,7 +35,7 @@ RC.lanNames = (function () {
     var wanted = clean(text), name = wanted;
     delete names[id];
     /* 'Host' and 'Player 3' belong to the seats */
-    if (!wanted || /^(host|player [1-4])$/i.test(wanted)) return;
+    if (!wanted || /^(host|player \d+)$/i.test(wanted)) return;
     var taken = [1].concat(RC.lan.peers).filter(function (other) { return other !== id; })
       .map(function (other) { return of(other).toLowerCase(); });
     for (var n = 2; taken.indexOf(name.toLowerCase()) >= 0; n++) name = wanted + ' ' + n;
@@ -44,7 +44,8 @@ RC.lanNames = (function () {
 
   /* ids: whose names are not as they were */
   function changed(before) {
-    var ids = [1, 2, 3, 4].filter(function (id) { return names[id] !== before[id]; });
+    var ids = Object.keys(Object.assign({}, before, names)).map(Number)
+      .filter(function (id) { return names[id] !== before[id]; });
     if (ids.length) listeners.forEach(function (fn) { fn(ids); });
   }
 
@@ -66,7 +67,8 @@ RC.lanNames = (function () {
         tell();
       } else if (typeof d === 'object') {
         names = {};
-        [1, 2, 3, 4].forEach(function (id) {
+        Object.keys(d).map(Number).forEach(function (id) {
+          if (!(Number.isInteger(id) && id >= 1 && id <= 65)) return;   /* a city's most */
           /* the host numbers a second "Ann" past the longest name */
           var name = typeof d[id] === 'string' ? d[id].slice(0, LONGEST + 2) : '';
           if (name) names[id] = name;

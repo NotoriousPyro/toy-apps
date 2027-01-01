@@ -121,5 +121,18 @@ RC.panelDeformation = (function () {
     damaged.delete(vehicle);
   }
 
-  return { hit: hit, repair: repair };
+  /* The car's own copy of a mesh's geometry, for whatever else bends it
+     (js/models/roof-crush.js): one copy, so one repair() restores both. */
+  function writable(vehicle, mesh) {
+    var records = damaged.get(vehicle);
+    if (!records) damaged.set(vehicle, records = new Map());
+    var record = records.get(mesh);
+    if (!record) {
+      records.set(mesh, record = { original: mesh.geometry, bent: mesh.geometry.clone() });
+      mesh.geometry = record.bent;
+    }
+    return record;
+  }
+
+  return { hit: hit, repair: repair, writable: writable };
 })();

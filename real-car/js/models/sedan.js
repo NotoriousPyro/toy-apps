@@ -1443,6 +1443,7 @@
     var trim = new THREE.Mesh(rearTrim(model), standard({ color: 0x30282a, roughness: 0.55 }));
     trim.name = 'rear-panel-trim';
     group.add(trim);
+    if (RC.models.exhaustTips) RC.models.exhaustTips.fit(group);
     var rearPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.54, 0.17),
       plateMaterial(options.plate || 'RC 01', 0.54 / 0.17));
     rearPlate.name = 'license_plate_rear';

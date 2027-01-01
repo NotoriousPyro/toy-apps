@@ -9,7 +9,7 @@
  * in meters (footprint along X/Z, wall height along Y), userData.doorSide
  * the side the entrance faces. Orientation rule: each
  * POI building authors its entrance/canopy facing
- * its canonical road at rotation.y = 0, per map-layout.md sec.7-9, so the
+ * its road at rotation.y = 0, so the
  * world places POI buildings at the map coordinates with no rotation;
  * generic house(variant) keeps the +Z default and the world rotates it
  * via userData.doorSide; vehicles face -Z. Overhangs beyond userData.size
@@ -22,9 +22,8 @@
  * file — no external images (file:// rule). Factories also work with
  * global.THREE set and no document (textures fall back to plain colors).
  *
- * Distance LOD (bands
- * pinned across the LOD tasks, same 60/150 m as nature/backdrop
- * and world): every factory returns a THREE.LOD with three levels
+ * Distance LOD (the same 60/150 m bands
+ * as nature, backdrop and world): every factory returns a THREE.LOD with three levels
  * — full detail under 60 m, mid 60-150 m, far beyond 150 m, measured
  * from the placed origin (the same reference nature uses) — which the
  * renderer switches automatically by camera distance, so world and
@@ -40,8 +39,8 @@
  *                  the 24.5 m roof and no ground or intro camera ever sees
  *                  it). Everything else is identical, Standard materials.
  *   far (>150 m):  mid's merging plus the cheaper Lambert material for
- *                  every surface (same colors and canvas maps; leader
- *                  ruling: simplified materials faraway), the hospital
+ *                  every surface (same colors and canvas maps; simplified
+ *                  materials faraway), the hospital
  *                  helipad disc (up-facing, never seen from the ground),
  *                  and the hangar's painted strip dashes and threshold
  *                  stripes (grazing-angle ground paint, sub-pixel height
@@ -52,7 +51,7 @@
  *                  auto-vs-forced readPixels diffs at 1280x720: dropped
  *                  door/panes reached max 149-204 of 255 over hundreds
  *                  of pixels; a dropped chimney changes the roofline,
- *                  which is not wanted). Silhouettes (walls,
+ *                  which must not happen). Silhouettes (walls,
  *                  roofs, canopies, signs, corner trims, chimneys) stay
  *                  identical in every band.
  * Doors sit on the ground line in every band: the
@@ -78,45 +77,44 @@
  * at C33 north. The frame counter reads 59-60 fps both ways on the
  * real-GPU machine — vsync-capped, so the cap, not the LOD, sets the
  * frame rate there; at street level frustum culling already hides most
- * buildings, and the remaining scene cost belongs to world.js (* draw distance, occlusion culling). Re-measured with the day cycle
+ * buildings, and the remaining scene cost belongs to world.js (draw distance,
+ * occlusion culling). Re-measured with the day cycle
  * active: clear day is the worst case (max 19 on the hospital);
  * evening measures max 12 and night 0 (dimmer sun, denser fog).
  *
  *   hospital()      60 x 50, walls 24 — city hospital, light walls with
  *                   window bands, red roof "H" on a dark helipad circle.
  *                   ER canopy, EMERGENCY sign, doors and driveway apron
- *                   on the +Z face = the Main St side (map-layout.md
- *                   sec.7/9; doorSide '+z'). Canopy overhang in
+ *                   on the +Z face = the Main St side (doorSide '+z'). Canopy overhang in
  *                   userData.canopy.
  *   shop()          12 x 10, walls 5 — corner shop, warm walls, flat roof
  *                   with parapet; shopfront (display window, door,
  *                   striped awning, CORNER SHOP sign face) on -X = the
- *                   2nd Ave side where the Q1 marker sits (map-layout.md
- *                   sec.7/9; doorSide '-x'), plus a second SHOP sign on
+ *                   2nd Ave side where the Q1 marker sits (doorSide '-x'), plus a second SHOP sign on
  *                   +Z for the South St frontage. Awning overhang in
  *                   userData.overhang.
  *   blueHouse()     14 x 12, walls 6 + gable roof — clearly BLUE walls,
  *                   white corner trim and window frames, front gable,
  *                   door, windows and porch step on -Z = the North St
- *                   side (map-layout.md sec.7/9; doorSide '-z'), chimney
+ *                   side (doorSide '-z'), chimney
  *                   at the back. Porch overhang in userData.overhang.
  *   station()       28 x 22, walls 9 — cream station with roof parapet
  *                   and center block; raised platform deck + canopy on
  *                   +X (faces 1st Ave) with STATION sign and clock above
  *                   it; door on +X under the canopy, opening onto the
- *                   platform deck (map-layout.md sec.7/9; doorSide
+ *                   platform deck (doorSide
  *                   '+x'). Canopy in userData.canopy.
  *   airportHangar() 25 x 18, walls 7 — grey hangar with a curved
  *                   half-cylinder roof and a big ribbed door on +Z = the
- *                   apron/runway side (map-layout.md sec.8 puts the
- *                   runway south of the hangar; doorSide '+z'), plus a
+ *                   apron/runway side (the
+ *                   runway is south of the hangar; doorSide '+z'), plus a
  *                   small strip marker in front on +Z (asphalt strip,
  *                   dashed centerline, threshold stripes, windsock);
  *                   strip geometry in userData.strip, outside the
  *                   hangar footprint.
  *   clinic()        18 x 14, walls 7 — white clinic, red cross sign,
  *                   door with small canopy and step on +X = the x=100
- *                   road side (map-layout.md sec.8/9; doorSide '+x').
+ *                   road side (doorSide '+x').
  *                   Canopy overhang in userData.overhang.
  *   house(variant, heightM?) 10-14 x 8-12, walls 5-7 (or the given
  *                   heightM) + pitched roof. The variant (default 0)
@@ -135,7 +133,7 @@
   var RC = root.RC = root.RC || {};
   var models = RC.models = RC.models || {};
 
-  /* Distance LOD bands, pinned across the LOD tasks (fixed): full detail under 60 m, mid 60-150 m,
+  /* Distance LOD bands, pinned across the LOD tasks : full detail under 60 m, mid 60-150 m,
    * far beyond 150 m, measured from the placed origin. */
   var LOD_MID = 60;
   var LOD_FAR = 150;
@@ -173,7 +171,7 @@
   /* Materials are created PER CALL — no module-level
    * material caches, so a per-instance tint or dispose must never leak
    * into other instances. The far band takes the cheaper Lambert
-   * material (simplified materials faraway), same color. */
+   * material, same color. */
   /* Night wall tint: one shared uniform patched into every building
    * material's fragment shader, so walls follow the day cycle's night
    * weight without per-material bookkeeping. Materials stay per-call —
@@ -276,6 +274,16 @@
     return c;
   }
 
+  /* Pictures that come out the same are painted once and sent to the
+     graphics card once: a town full of houses repeats them. A clone keeps
+     the shared picture and may tile it its own way. */
+  var painted = new Map();
+  function shared(key, make) {
+    var t = painted.get(key);
+    if (t === undefined) painted.set(key, t = make());
+    return t && t.clone();
+  }
+
   function texFrom(canvas) {
     var t = new THREE.CanvasTexture(canvas);
     if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace;
@@ -297,6 +305,7 @@
        carries a sky band across its top and a wider bright frame, so
        windows still read as glass when the texture minifies at distance
        instead of collapsing into one dark grid tone. */
+    var t = shared('facade ' + JSON.stringify([wallCss, glass, frame, opts.finish, opts.trim]), function () {
     var cv = makeCanvas(128, 128, function (g, w, h) {
       var cell = 64;
       for (var cy = 0; cy < 2; cy++) {
@@ -372,8 +381,10 @@
         }
       }
     });
-    if (!cv) return mat(wallCss, 0.8);
-    var t = texFrom(cv);
+    return cv && texFrom(cv);
+    });
+    if (!t) return mat(wallCss, 0.8);
+    t.needsUpdate = true;
     t.wrapS = THREE.RepeatWrapping;
     t.wrapT = THREE.RepeatWrapping;
     /* half a pattern is one whole window, so the count per wall stays */
@@ -831,15 +842,31 @@
     panes.children[0].castShadow = false;
     g.add(panes);
 
-    part(26, 0.5, depth, stone, 0, 5.5, depth / 2);
-    part(26.1, 1.28, 0.26, red, 0, 5.47, depth - 0.12);
-    part(26.14, 0.09, 0.32, steel, 0, 6.75, depth - 0.12);
+    /* The canopy stands apart from the wall, in pieces that break one by
+       one (models/landmark-damage.js): each half of the roof, each column,
+       the sign, and the lamps that hang from the middle. */
+    var canopy = {};
+    function piece(name) {
+      if (!canopy[name]) {
+        canopy[name] = new THREE.Group();
+        canopy[name].userData.canopyPart = name;
+      }
+      return canopy[name];
+    }
+    function on(name, w, h, d, material, x, y, z) {
+      piece(name).add(box(w, h, d, material, x, y, face + z));
+    }
     [-1, 1].forEach(function (s) {
-      part(0.17, 1.28, depth, red, s * 12.96, 5.47, depth / 2);
-      [1, depth - 1].forEach(function (z) {
-        outside.add(cyl(0.35, 5.5, pale, s * 11, 0, face + z, 12));
-        outside.add(cyl(0.36, 0.8, dark, s * 11, 0, face + z, 12));
-        outside.add(cyl(0.36, 0.18, red, s * 11, 1.06, face + z, 12));
+      var half = s < 0 ? 'roofL' : 'roofR';
+      on(half, 13, 0.5, depth, stone, s * 6.5, 5.5, depth / 2);
+      on(half, 13.05, 1.28, 0.26, red, s * 6.525, 5.47, depth - 0.12);
+      on(half, 13.07, 0.09, 0.32, steel, s * 6.535, 6.75, depth - 0.12);
+      on(half, 0.17, 1.28, depth, red, s * 12.96, 5.47, depth / 2);
+      [1, depth - 1].forEach(function (z, k) {
+        var column = piece('column' + ((s < 0 ? 0 : 2) + k));
+        column.add(cyl(0.35, 5.5, pale, s * 11, 0, face + z, 12));
+        column.add(cyl(0.36, 0.8, dark, s * 11, 0, face + z, 12));
+        column.add(cyl(0.36, 0.18, red, s * 11, 1.06, face + z, 12));
       });
     });
     /* Painted lane edges leave a clear crossing to the sliding doors. */
@@ -863,12 +890,21 @@
     if (sign.map) lampMat(sign, '#ffffff', 0.95, sign.map);
     var reception = signMat('RECEPTION', '#155468', '#ffffff');
     if (reception.map) lampMat(reception, '#ffffff', 0.85, reception.map);
-    g.add(facePlane(8.1, 1.24, sign, 0, 6.11, face + depth + 0.03));
+    piece('sign').add(facePlane(8.1, 1.24, sign, 0, 6.11, face + depth + 0.03));
     g.add(facePlane(5.6, 0.83, sign, 0, 3.51, face + 0.16));
     g.add(facePlane(3.6, 0.63, reception, -6.36, 3.55, face + 0.07));
     g.add(facePlane(3.6, 0.63, reception, -5.9, 2.4, face - 5.55));
     g.add(facePlane(2.8, 0.52, signMat('TREATMENT', '#155468', '#ffffff'), 0, 3.3, face - 5.68));
-    canopyLight(g, face, depth, 5.5);
+    canopyLight(piece('lamps'), face, depth, 5.5);
+    Object.keys(canopy).forEach(function (name) {
+      var group = canopy[name];
+      if (name !== 'lamps' && name !== 'sign') {
+        mergeStaticParts(group);
+        neutralUndersides(group);
+      }
+      group.traverse(function (o) { o.userData.canopy = true; });
+      g.add(group);
+    });
   }
 
   function hospitalLevel(band) {
@@ -1129,8 +1165,7 @@
       g.add(cyl(0.12, 3.4, mat('#9a968c', 0.6), p[0], 0, p[1], 6));
     });
     /* threshold plate in front of the door slab (which ends at
-       W/2+0.12): low and shallow so the door reads on the ground line
-       */
+       W/2+0.12): low and shallow so the door reads on the ground line */
     g.add(box(0.5, 0.06, 3, mat('#b8b4a8', 0.8), W / 2 + 0.37, 0, 0));
     g.userData.size = { x: W, z: D, height: H };
     g.userData.doorSide = '+x';
@@ -1592,7 +1627,7 @@
     var W = 10 + (hsh % 3) * 2;
     var D = 8 + ((hsh >> 3) % 3) * 2;
     /* Optional explicit wall height (placement data uses it for the
-       sec.7 start-area override, low houses 6-10 m); default keeps the
+       start-area override, low houses 6-10 m); default keeps the
        deterministic 5-7 m range. */
     var H = heightM || 5 + ((hsh >> 6) % 3);
     var number = typeof variant === 'number' ? variant >>> 0 : hsh;
@@ -1888,6 +1923,7 @@
      the grime that splashes up from the doorstep. */
   function weathered(css, rough) {
     var m = mat(css, rough);
+    var picture = shared('weathered', function () {
     var cv = makeCanvas(128, 256, function (g, w, h) {
       var seed = 11;
       function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
@@ -1907,7 +1943,9 @@
         g.fillRect(rnd() * w, h - rnd() * rnd() * h * 0.45, 1 + rnd() * 2.5, 1 + rnd() * 1.5);
       }
     });
-    if (cv) m.map = texFrom(cv);
+    return cv && texFrom(cv);
+    });
+    if (picture) { picture.needsUpdate = true; m.map = picture; }
     return m;
   }
 
@@ -1997,7 +2035,8 @@
   function home(kind, paintIndex) {
     var plan = HOMES[kind] || HOMES.cottage;
     var paint = plan.paints[(paintIndex || 0) % plan.paints.length];
-    var maps = homeMaps(plan, paint);
+    /* one set for all the houses of this kind and paint */
+    var maps = paint.maps || (paint.maps = homeMaps(plan, paint));
     var lod = buildingLOD('home', function (band) {
       return homeLevel(HOMES[kind] ? kind : 'cottage', plan, paint, maps, band);
     });

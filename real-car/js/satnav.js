@@ -35,6 +35,8 @@
  *   join         m from the start position to the first point
  *   gap          m from the last point to the target, across the pavement or
  *                open ground
+ *   leg          [{ x, z }] from the last point to the target, round what
+ *                stands between them when the target is a picked spot
  *   blocked      true when something stands between him and the first point:
  *                do not draw a line from him to it then
  * }
@@ -48,7 +50,7 @@ window.RC = window.RC || {};
 RC.satnav = (function () {
   'use strict';
 
-  var SPEED = { street: 12, arterial: 15, country: 19, highway: 26, ramp: 13 }; /* m/s */
+  var SPEED = { street: 12, arterial: 15, country: 19, highway: 26, ramp: 13, lane: 8 }; /* m/s */
   var TURN_COST = 4;          /* s a turn takes */
   var U_TURN_COST = 25;       /* s, turning round in the road, */
   var U_TURN_HIGHWAY = 90;    /*   and on the highway */
@@ -59,7 +61,8 @@ RC.satnav = (function () {
   var SEARCH = 150;           /* m further than the nearest road he may join */
   var DRIVEWAY = 6;           /* m from the middle of a driveway counts as on it */
   var ARRIVED = 12;           /* m */
-  var BESIDE = 60;            /* m: the road this near serves a fenced-in place */
+  var CELL = 8;               /* m: the step of a walk round what is in the way */
+  var CELLS = 6000;           /*   and how many are tried before giving up */
   var LOST_AFTER = 0.6;       /* s off the route before it is planned again */
   var WRONG_WAY = 1.5;        /* s against the route, likewise */
 
@@ -82,6 +85,7 @@ RC.satnav = (function () {
   /* ---------- the road network ---------- */
 
   function nameOf(a, b, cls) {
+    if (cls === 'lane') return 'Mill Lane';      /* the only one there is */
     if (cls !== 'street' && cls !== 'arterial') return cls === 'highway' ? 'Highway' : '';
     return (a.x === b.x ? NAMES.x[a.x] : a.z === b.z ? NAMES.z[a.z] : '') || '';
   }
@@ -253,6 +257,49 @@ RC.satnav = (function () {
     return { link: best.link, s: best.s, gap: best.dist, clear: true, lane: [] };
   }
 
+  /* The way on foot from a point to a road it can be seen from, round fences
+     and houses: [road point, ..., p], or null if it is shut in. */
+  function around(p) {
+    var queue = [{ x: p.x, z: p.z, prev: null }], seen = { '0,0': true };
+    for (var head = 0; head < queue.length && head < CELLS; head++) {
+      var c = queue[head], road = near(c)[0];
+      if (clear(c, road)) {
+        var path = [road];
+        for (var at = c; at; at = at.prev) path.push(at);
+        /* straight from each corner to the furthest one in sight */
+        var out = [{ x: road.x, z: road.z }], i = 0;
+        while (i < path.length - 1) {
+          var j = path.length - 1;
+          while (j > i + 1 && !clear(path[i], path[j])) j--;
+          out.push({ x: path[j].x, z: path[j].z });
+          i = j;
+        }
+        return out;
+      }
+      [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(function (d) {
+        var i = Math.round((c.x - p.x) / CELL) + d[0], j = Math.round((c.z - p.z) / CELL) + d[1];
+        var next = { x: p.x + i * CELL, z: p.z + j * CELL, prev: c };
+        if (seen[i + ',' + j] || Math.abs(next.x) > EDGE || Math.abs(next.z) > EDGE || !clear(c, next)) return;
+        seen[i + ',' + j] = true;
+        queue.push(next);
+      });
+    }
+    return null;
+  }
+
+  /* How far along the walk from the road, and how far off it, he is. */
+  function beside(leg, p) {
+    var best = { d: Infinity, left: 0 }, after = 0;
+    for (var i = leg.length - 1; i > 0; i--) {
+      var a = leg[i - 1], b = leg[i], dx = b.x - a.x, dz = b.z - a.z, len = Math.hypot(dx, dz);
+      var t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / (len * len || 1)));
+      var d = Math.hypot(p.x - a.x - dx * t, p.z - a.z - dz * t);
+      if (d < best.d) best = { d: d, left: after + len * (1 - t) };
+      after += len;
+    }
+    return best;
+  }
+
   /* ---------- the way ---------- */
 
   /* Which way a link runs at s, driven in direction dir. */
@@ -359,7 +406,8 @@ RC.satnav = (function () {
     var t = known || target;
     if (!t || !isFinite(t.x) || !isFinite(t.z) || typeof t.x !== 'number' || typeof t.z !== 'number') return null;
     return { id: id || null, name: t.name || (target && target.name) || id || '', x: t.x, z: t.z,
-      radius: (poi && poi.radius) || t.radius || 0, approach: t.approach || null };
+      radius: (poi && poi.radius) || t.radius || 0, approach: t.approach || null,
+      lane: t.lane || null, around: t.around || null };
   }
 
   // The short service drives end within the ordinary road arrival radius.
@@ -367,13 +415,108 @@ RC.satnav = (function () {
     return target.id === 'garage' || target.id === 'dealership';
   }
 
+  /* A place off the road may come with its own way in, target.lane, from the
+     road to the spot. Turns on it are told where both legs are long. */
+  function laneTurns(points, from, manoeuvres) {
+    for (var i = Math.max(1, from); i < points.length - 1; i++) {
+      var a = points[i - 1], p = points[i], b = points[i + 1];
+      if (p.at - a.at < 8 || b.at - p.at < 8) continue;
+      var angle = turn({ x: p.x - a.x, z: p.z - a.z }, { x: b.x - p.x, z: b.z - p.z });
+      if (Math.abs(angle) >= SLIGHT) {
+        manoeuvres.push({ type: sideOf(angle, ''), at: p.at, x: p.x, z: p.z, road: '' });
+      }
+    }
+  }
+
+  function laneRoute(list, join) {
+    var points = [{ x: list[0].x, z: list[0].z, at: 0 }], manoeuvres = [];
+    list.slice(1).forEach(function (p) {
+      var last = points[points.length - 1], step = Math.hypot(p.x - last.x, p.z - last.z);
+      if (step >= 0.05) points.push({ x: p.x, z: p.z, at: last.at + step });
+    });
+    laneTurns(points, 1, manoeuvres);
+    var end = points[points.length - 1];
+    manoeuvres.push({ type: 'arrive', at: end.at, x: end.x, z: end.z, road: '', side: 'ahead' });
+    return { ok: true, points: points, length: end.at, manoeuvres: manoeuvres,
+      leg: [{ x: end.x, z: end.z }], join: join, gap: 0, blocked: false };
+  }
+
+  /* does the straight line from a to b cross the box */
+  function crosses(a, b, box) {
+    var from = 0, to = 1;
+    [[a.x, b.x - a.x, box.x0, box.x1], [a.z, b.z - a.z, box.z0, box.z1]].forEach(function (s) {
+      if (!s[1]) {
+        if (s[0] <= s[2] || s[0] >= s[3]) to = -1;
+        return;
+      }
+      var m = (s[2] - s[0]) / s[1], n = (s[3] - s[0]) / s[1];
+      from = Math.max(from, Math.min(m, n));
+      to = Math.min(to, Math.max(m, n));
+    });
+    return from < to;
+  }
+
+  /* Close by, on any side of it: over to where one comes in, going round. */
+  function roundIt(start, goal) {
+    var box = goal.around;
+    if (!box || Math.hypot(start.x - goal.x, start.z - goal.z) > 32) return null;
+    var x0 = box.x0 - 1, x1 = box.x1 + 1, z0 = box.z0 - 1, z1 = box.z1 + 1;
+    var nodes = [start, { x: x0, z: z0 }, { x: x1, z: z0 }, { x: x1, z: z1 }, { x: x0, z: z1 }, box.door];
+    var dist = [0], way = [[start]], done = [];
+    for (;;) {
+      var at = -1;
+      for (var i = 0; i < nodes.length; i++) {
+        if (!done[i] && dist[i] !== undefined && (at < 0 || dist[i] < dist[at])) at = i;
+      }
+      if (at < 0) return null;
+      if (at === nodes.length - 1) break;
+      done[at] = true;
+      for (var j = 1; j < nodes.length; j++) {
+        var d = dist[at] + Math.hypot(nodes[j].x - nodes[at].x, nodes[j].z - nodes[at].z);
+        if (!done[j] && !crosses(nodes[at], nodes[j], box) && !(dist[j] <= d)) {
+          dist[j] = d;
+          way[j] = way[at].concat(nodes[j]);
+        }
+      }
+    }
+    return laneRoute(way[at].concat(goal.lane.slice(-2)), 0);
+  }
+
+  /* Already on that way in: only the rest of it, not back out to the road. */
+  function alongLane(start, goal) {
+    var best = null;
+    for (var i = 1; i < goal.lane.length; i++) {
+      var a = goal.lane[i - 1], b = goal.lane[i], dx = b.x - a.x, dz = b.z - a.z;
+      var t = Math.max(0, Math.min(1, ((start.x - a.x) * dx + (start.z - a.z) * dz) / (dx * dx + dz * dz || 1)));
+      var x = a.x + dx * t, z = a.z + dz * t, d = Math.hypot(start.x - x, start.z - z);
+      if (d <= 10 && (!best || d < best.d)) best = { d: d, x: x, z: z, next: i };
+    }
+    return best && laneRoute([{ x: best.x, z: best.z }].concat(goal.lane.slice(best.next)), best.d);
+  }
+
   function plan(start, target) {
     if (!links && !build()) return { ok: false, reason: 'no-road' };
     var goalAt = resolve(target);
     if (!goalAt) return { ok: false, reason: 'unknown' };
     if (Math.abs(goalAt.x) > EDGE || Math.abs(goalAt.z) > EDGE) return { ok: false, reason: 'outside' };
+    var short = goalAt.lane && (roundIt(start, goalAt) || alongLane(start, goalAt));
+    if (short) return short;
     var a = access(start), b = access(goalAt.approach || goalAt, service(goalAt));
     if (!a || !b) return { ok: false, reason: 'no-road' };
+    if (goalAt.lane) {
+      var foot = near(goalAt.lane[0])[0];
+      b = { link: foot.link, s: foot.s, gap: 0, clear: true,
+        lane: [{ x: foot.x, z: foot.z }].concat(goalAt.lane) };
+    }
+    /* a spot on the map with something between it and the road: walk round */
+    var walk = null;
+    if (!b.clear && !goalAt.id && !goalAt.approach) {
+      walk = around(goalAt);
+      if (walk) {
+        var road = near(walk[0])[0];
+        b = { link: road.link, s: road.s, gap: 0, clear: true, lane: [] };
+      }
+    }
     if (!b.clear) return { ok: false, reason: 'no-access' };
     var onDrive = a.lane.length > 0;
     var heading = onDrive || a.gap > 12 ? undefined : start.heading;
@@ -434,7 +577,12 @@ RC.satnav = (function () {
       pts.forEach(put);
     });
     var last = steps[steps.length - 1], dir = tangent(last.link, last.s1, last.dir), end = points[points.length - 1];
-    if (b.lane.length) {
+    if (goalAt.lane) {
+      var joined = points.length - 1;
+      b.lane.forEach(put);
+      laneTurns(points, joined, manoeuvres);
+      end = points[points.length - 1];
+    } else if (b.lane.length) {
       say(sideOf(turn(dir, { x: b.lane[1].x - end.x, z: b.lane[1].z - end.z }), ''), '');
       dir = { x: b.lane[1].x - b.lane[0].x, z: b.lane[1].z - b.lane[0].z };
       b.lane.forEach(put);
@@ -443,7 +591,11 @@ RC.satnav = (function () {
     var to = { x: goalAt.x - end.x, z: goalAt.z - end.z }, gap = Math.hypot(to.x, to.z);
     var side = turn(dir, to);
     say('arrive', last.link.name).side = gap < 2 || Math.abs(side) < 0.5 ? 'ahead' : side > 0 ? 'right' : 'left';
-    return { ok: true, points: points, length: end.at, manoeuvres: manoeuvres,
+    var leg = [{ x: end.x, z: end.z }].concat(walk ? walk.slice(1) : [{ x: goalAt.x, z: goalAt.z }]);
+    if (walk) {
+      gap = leg.reduce(function (sum, p, i) { return i ? sum + Math.hypot(p.x - leg[i - 1].x, p.z - leg[i - 1].z) : 0; }, 0);
+    }
+    return { ok: true, points: points, length: end.at, manoeuvres: manoeuvres, leg: leg,
       join: Math.hypot(points[0].x - start.x, points[0].z - start.z), gap: gap,
       blocked: !a.clear || (!onDrive && !clear(start, points[0])) };
   }
@@ -455,8 +607,8 @@ RC.satnav = (function () {
   var lost = 0, wrong = 0, planned = { t: 0, x: 0, z: 0 };
 
   function me() {
-    var p = RC.player && RC.player.state, car = RC.car && RC.car.state;
-    var foot = p && p.mode === 'foot', own = foot || (p && p.pos) ? p : car;
+    var p = RC.player && RC.player.state;
+    var foot = p && p.mode === 'foot', own = RC.satnavPosition.state();
     if (!own || !own.pos) return null;
     return { x: own.pos.x, z: own.pos.z, heading: foot ? undefined : own.heading,
       speed: Math.abs(own.speed || 0) };
@@ -492,11 +644,19 @@ RC.satnav = (function () {
     var on = !best || best.d <= width / 2 + 3;
     if (best && on) state.progress = best.at;
     state.offRoad = !best || on ? 0 : best.d;
+    /* a picked spot off the road: the guidance goes on to it */
+    var leg = !state.target.id && r.gap > ARRIVED ? beside(r.leg, here) : null;
+    var walking = leg && state.progress > r.length - 40 && leg.d < ARRIVED;
+    if (walking) {
+      on = true;
+      state.progress = r.length;
+      state.offRoad = 0;
+    }
     lost = on ? 0 : lost + dt;
     var along = best && typeof here.heading === 'number' ?
       -Math.sin(here.heading) * best.x - Math.cos(here.heading) * best.z : 1;
-    wrong = on && along < -0.5 && here.speed > 3 ? wrong + dt : 0;
-    state.remaining = r.length - state.progress + state.offRoad;
+    wrong = !walking && on && along < -0.5 && here.speed > 3 ? wrong + dt : 0;
+    state.remaining = r.length - state.progress + state.offRoad + (walking ? leg.left : leg ? r.gap : 0);
     state.next = null;
     for (var k = 0; k < r.manoeuvres.length && !state.next; k++) {
       var m = r.manoeuvres[k];
@@ -504,7 +664,14 @@ RC.satnav = (function () {
         m.type === 'arrive' || m.at > state.progress + 1;
       if (due) {
         state.next = { type: m.type, x: m.x, z: m.z, road: m.road, side: m.side,
-          distance: Math.max(0, m.at - state.progress) + state.offRoad };
+          distance: m.type === 'arrive' && leg ? state.remaining :
+            Math.max(0, m.at - state.progress) + state.offRoad };
+      }
+      /* off the road the side is seen from where he faces, not from the road */
+      if (due && walking && m.type === 'arrive' && typeof here.heading === 'number') {
+        var side = turn({ x: -Math.sin(here.heading), z: -Math.cos(here.heading) },
+          { x: state.target.x - here.x, z: state.target.z - here.z });
+        state.next.side = Math.abs(side) < 0.5 ? 'ahead' : side > 0 ? 'right' : 'left';
       }
     }
     return road.dist <= width / 2 + 3;
@@ -518,7 +685,11 @@ RC.satnav = (function () {
     var onRoad = follow(here, dt), end = state.route.points[state.route.points.length - 1], t = state.target;
     var atEnd = Math.hypot(here.x - end.x, here.z - end.z);
     var atTarget = Math.hypot(here.x - t.x, here.z - t.z);
-    if (service(t) ? atEnd < 4 : atEnd < ARRIVED || atTarget < Math.max(t.radius, 6)) {
+    /* a picked spot is reached at the spot, not where the road ends */
+    var off = !t.id && state.route.gap > ARRIVED;
+    /* at the end of a way in: near enough to get in on foot, or to get out */
+    var reach = t.lane ? (here.heading === undefined ? 2.5 : 6) : service(t) ? 4 : 0;
+    if (reach ? atEnd < reach : off ? atTarget < 8 : atEnd < ARRIVED || atTarget < Math.max(t.radius, 6)) {
       state.status = 'arrived';
       state.remaining = 0;
       state.next = null;
@@ -537,14 +708,6 @@ RC.satnav = (function () {
       var here = me();
       if (here && state.target) {
         replan(here);
-        /* a place picked behind a fence or a house: to the road beside it */
-        if (state.reason === 'no-access' && !state.target.id && !state.target.approach) {
-          var beside = RC.world.nearestRoad(state.target);
-          if (beside.dist <= BESIDE) {
-            state.target.approach = { x: beside.point.x, z: beside.point.z };
-            replan(here);
-          }
-        }
       } else {
         state.status = 'unreachable';
         state.reason = state.target ? 'no-road' : 'unknown';
@@ -561,6 +724,7 @@ RC.satnav = (function () {
       state.version++;
     },
     route: plan,
+    edge: EDGE,
     update: update
   };
 })();

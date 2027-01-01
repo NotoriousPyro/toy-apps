@@ -47,7 +47,12 @@ RC.policeSight = (function () {
       if (v.mesh) add(v.mesh, v.mesh.position.x, v.mesh.position.z, 7);
     }
     RC.car.solidsNear(eye.x, eye.z, c.range).forEach(function (o) {
-      if (o.obj) add(o.obj, o.x, o.z, Math.hypot(o.hx, o.hz));
+      if (!o.obj) return;
+      /* the garage stops a car with unseen boxes: look at the building */
+      if (o.obj.name === 'garage-wall') {
+        var b = o.obj.parent.parent;
+        add(b, b.position.x, b.position.z, 14);
+      } else add(o.obj, o.x, o.z, Math.hypot(o.hx, o.hz));
     });
     RC.homes.list.forEach(function (h) {
       var p = h.shell.position;

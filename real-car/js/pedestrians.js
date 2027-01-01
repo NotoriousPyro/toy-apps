@@ -134,7 +134,7 @@ RC.pedestrians = (function () {
   var RECYCLE_AFTER = 260;   /* m: recycle only beyond this, and unseen */
   var RECYCLE_BEHIND = 140;  /* m: at the cap, drop those far behind first */
   var RECYCLE_AGE = 10;      /* s: grace before a walker can be recycled */
-  var FOG_FALLBACK = 420;    /* m when the scene carries no fog */
+  var FOG_FALLBACK = 420;    /* m, the farthest anybody is kept */
   var OFFICER_SHARE = 0.083; /* seeded share on foot patrol (1 in 12) */
   var BOB_HEIGHT = 0.035;    /* m, the walk bob amplitude */
   var BOB_RATE = 7.5;        /* rad of bob phase per meter walked */
@@ -200,7 +200,7 @@ RC.pedestrians = (function () {
 
   function fogFar(sc) {
     return (sc && sc.fog && typeof sc.fog.far === 'number') ?
-      sc.fog.far : FOG_FALLBACK;
+      Math.min(sc.fog.far, FOG_FALLBACK) : FOG_FALLBACK;
   }
 
   /* One frustum per update, composed from the live camera. */
@@ -598,7 +598,7 @@ RC.pedestrians = (function () {
      curb top on the sidewalk strips and corner curves, the road
      surface on the roadway ribbons and patches, the ground elsewhere. */
 
-  var ROAD_W = { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6 };
+  var ROAD_W = { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6, lane: 7 };
   var CURB_W = 3;        /* roads.js SIDEWALK_W */
   var SHOULDER_W = 1;    /* roads.js SHOULDER_W */
 
@@ -790,7 +790,7 @@ RC.pedestrians = (function () {
     return d;
   }
 
-  function surfaceY(x, z) {
+  function surfaceYBase(x, z) {
     /* the walking height under a point: the raised curb top on a
        sidewalk strip or round corner curb, else the road surface on a
        roadway ribbon, junction patch or gravel shoulder, else the
@@ -840,6 +840,20 @@ RC.pedestrians = (function () {
       if (sperp >= s.inner - 1e-9 && sperp <= s.outer + 1e-9) return ROAD_Y;
     }
     return 0;
+  }
+
+  /* Walking height under a point: the strip/patch height above, raised
+     to the shaped road surface (crest + camber + verge blend) when the
+     profile puts the ground higher — so walkers cross an elevated
+     country road on its surface, not through it. */
+  function surfaceY(x, z) {
+    var base = surfaceYBase(x, z);
+    var P = RC.roadProfile;
+    if (P && P.ready) {
+      var ph = P.heightAt(x, z);
+      if (ph > base) return ph;
+    }
+    return base;
   }
 
   function pathSurface(pts) {
@@ -1980,6 +1994,7 @@ RC.pedestrians = (function () {
     var fleeing = running || !!wary;
     var speed = running ? RUN_SPEED : !wary ? WALK_SPEED :
       WARY_SPEED * Math.min(1, (time - wary.since) / 0.6);
+    if (RC.npcWounds) speed *= RC.npcWounds.slow(w.root);
     var leanTarget = running ? FLEE_LEAN : 0;
     w.lean += (leanTarget - w.lean) * Math.min(1, dt * 8);
     w.root.rotation.x = w.gait ? 0 : -w.lean;
@@ -2852,7 +2867,13 @@ RC.pedestrians = (function () {
     var pp = dangerPos();
     if (!sc || !pp) return;
     time += dt;
-    if (RC.lanPopulation && RC.lanPopulation.guest()) return;   /* mirror() */
+    if (RC.lanPopulation && RC.lanPopulation.guest()) {
+      /* the town is the host's, drawn by mirror(), but the crews and guards
+         walk here: their falls are played here too */
+      stepActors(dt);
+      carHits(actors);
+      return;
+    }
     var friends = RC.lanPopulation ? RC.lanPopulation.watchers() : [];
     var cap = MAX_WALKERS * (1 + (friends.length ? RC.lanPopulation.groups() : 0));
     var px = pp.x, pz = pp.z;
@@ -2932,10 +2953,7 @@ RC.pedestrians = (function () {
       });
       if (around < NEAR_TARGET && walkers.length < cap) trySpawn(sc, f.x, f.z);
     });
-    actors.forEach(function (actor) {
-      if (actor.down) stepWalker(actor, dt);
-      else syncActor(actor);
-    });
+    stepActors(dt);
     var people = actors.length ? walkers.concat(actors) : walkers;
     carHits(people);
     trafficCarHits(people);
@@ -2945,6 +2963,13 @@ RC.pedestrians = (function () {
     carsShoveBodies();
     updateCarBlood();
     updateContacts(sc);
+  }
+
+  function stepActors(dt) {
+    actors.forEach(function (actor) {
+      if (actor.down) stepWalker(actor, dt);
+      else syncActor(actor);
+    });
   }
 
   function reset() {
@@ -3011,7 +3036,8 @@ RC.pedestrians = (function () {
     meetPlayer: meetPlayer,
     balance: { create: createBalance, before: beforeWalk, clearStride: clearStride,
       after: afterWalk, stop: stopBalance, brush: brush },
-    registerActor: registerActor, registerBody: registerBody, restPoses: REST_POSES, blast: blast, reportHarm: reportCarHarm,
+    registerActor: registerActor,
+    actor: function (root) { return actors.filter(function (a) { return a.root === root; })[0] || null; }, registerBody: registerBody, restPoses: REST_POSES, blast: blast, reportHarm: reportCarHarm,
     bailOut: bailOut, roomAhead: roomAhead, near: near, lyingOnRoad: lyingOnRoad, handsUp: handsUp,
     hail: hail, fighters: fighters, engage: engage, defend: defend, stand: stand, disengage: disengage,
     knockOut: knockOut, scare: fleeWave, waiting: waiting, there: there, walkTo: walkTo, release: release,

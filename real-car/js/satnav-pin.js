@@ -18,8 +18,7 @@
  * pin.clear()          no pin
  * pin.destroy()        the card goes too
  * pin.status    'none' | 'ready' | 'unreachable'
- * pin.target    { x, z, name, approach? } or null. approach is the road beside a
- *               pin that has a fence or a house in between
+ * pin.target    { x, z, name } or null
  * pin.route     what RC.satnav.route answered, for the preview line, or null
  *               while there is no pin or no way to it
  * pin.arrival   { x, z } where he leaves the road for the pin, or null
@@ -30,7 +29,6 @@ RC.satnavPin = (function () {
   'use strict';
 
   var ON_ROAD = 8;            /* m: this near to the route's end is at the road */
-  var BESIDE = 60;            /* m: behind a fence, but the road is this near */
   var WHY = {
     outside: 'This is outside the map.',
     'no-access': 'You can’t get here from the road.',
@@ -70,11 +68,14 @@ RC.satnavPin = (function () {
     return (m < 100 ? Math.round(m) : Math.round(m / 10) * 10) + ' m';
   }
 
+  function coordinate(n) { return String(Math.round(n * 10) / 10); }
+
   /* Where he is; on foot he has no direction the route must keep to. */
   function here() {
-    var p = RC.player && RC.player.state, car = RC.car && RC.car.state;
-    if (p && p.mode === 'foot' && p.pos) return { x: p.pos.x, z: p.pos.z };
-    return car && car.pos ? { x: car.pos.x, z: car.pos.z, heading: car.heading } : null;
+    var me = RC.satnavPosition.state();
+    if (!me || !me.pos) return null;
+    if (me.mode === 'foot') return { x: me.pos.x, z: me.pos.z };
+    return { x: me.pos.x, z: me.pos.z, heading: me.heading };
   }
 
   function drawPin(ctx, at, reachable) {
@@ -111,16 +112,17 @@ RC.satnavPin = (function () {
   }
 
   /* The way on from the road, and the spot where he stops. */
-  function drawArrival(ctx, at, pin) {
+  /* the road's end, and the way from it to the pin */
+  function drawArrival(ctx, leg) {
+    var at = leg[0], pin = leg[leg.length - 1];
     ctx.save();
-    if (Math.hypot(at.x - pin.x, at.y - pin.y) > 14) {
+    if (leg.length > 2 || Math.hypot(at.x - pin.x, at.y - pin.y) > 14) {
       [['#06121a', 5], ['#fff', 2.5]].forEach(function (s) {
         ctx.strokeStyle = s[0];
         ctx.lineWidth = s[1];
         ctx.setLineDash([5, 5]);
         ctx.beginPath();
-        ctx.moveTo(at.x, at.y);
-        ctx.lineTo(pin.x, pin.y);
+        leg.forEach(function (p, i) { ctx[i ? 'lineTo' : 'moveTo'](p.x, p.y); });
         ctx.stroke();
       });
       ctx.setLineDash([]);
@@ -141,6 +143,7 @@ RC.satnavPin = (function () {
     card.hidden = true;
     card.setAttribute('role', 'status');
     var title = add(card, 'div', 'satnav-pin-title');
+    var where = add(card, 'div', 'satnav-pin-text');
     var text = add(card, 'div', 'satnav-pin-text');
     var buttons = add(card, 'div', 'satnav-pin-buttons');
     var start = add(buttons, 'button', 'satnav-pin-start', 'Start');
@@ -159,15 +162,11 @@ RC.satnavPin = (function () {
     function place(x, z) {
       var from = here(), target = { x: x, z: z, name: 'Dropped pin' };
       var route = from ? RC.satnav.route(from, target) : { ok: false, reason: 'no-road' };
-      var beside = !route.ok && route.reason === 'no-access' && RC.world.nearestRoad(target);
-      if (beside && beside.dist <= BESIDE) {
-        target.approach = { x: beside.point.x, z: beside.point.z };
-        route = RC.satnav.route(from, target);
-      }
       pin.target = target;
       pin.route = route.ok ? route : null;
       pin.status = route.ok ? 'ready' : 'unreachable';
       pin.arrival = null;
+      where.textContent = 'X ' + coordinate(x) + ' · Z ' + coordinate(z);
       if (route.ok) {
         var end = route.points[route.points.length - 1];
         var road = route.manoeuvres[route.manoeuvres.length - 1].road;
@@ -175,8 +174,7 @@ RC.satnavPin = (function () {
         if (road) target.name = 'Pin near ' + road;
         title.textContent = target.name;
         text.textContent = metres(route.length + route.join) + ' to drive' +
-          (route.gap > ON_ROAD ? ', then ' + metres(route.gap) + ' from the road' : '') +
-          (target.approach ? ', with something in the way' : '');
+          (route.gap > ON_ROAD ? ', then ' + metres(route.gap) + ' off the road' : '');
       } else {
         title.textContent = 'Can’t drive here';
         text.textContent = (WHY[route.reason] || WHY['no-road']) + ' Tap another place.';
@@ -196,7 +194,7 @@ RC.satnavPin = (function () {
     pin.draw = function (ctx, map) {
       if (!pin.target) return;
       var at = map.project(pin.target);
-      if (pin.arrival) drawArrival(ctx, map.project(pin.arrival), at);
+      if (pin.arrival) drawArrival(ctx, pin.route.leg.map(map.project));
       drawPin(ctx, at, pin.status === 'ready');
     };
     pin.destroy = function () {

@@ -115,7 +115,7 @@ RC.gangConflicts = (function () {
       }
     } else if (goal && Math.abs(delta) < 0.65) {
       m.blocked = 0;
-      var d = distance(p, goal), step = m.speed * dt;
+      var d = distance(p, goal), step = m.speed * (RC.npcWounds ? RC.npcWounds.slow(root) : 1) * dt;
       var t = Math.min(1, step / Math.max(0.001, d));
       p.x += (goal.x - p.x) * t;
       p.z += (goal.z - p.z) * t;

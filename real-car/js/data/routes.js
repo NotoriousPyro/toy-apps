@@ -8,32 +8,32 @@
  * }
  *
  * Pure data, classic script, self-registers on window.RC. No THREE, no DOM.
- * Units meters; north = -Z, east = +X (map-layout.md section 1). Graph:
+ * Units meters; north = -Z, east = +X. Graph:
  * RC.data.graph (js/data/map-graph.js); POIs: RC.data.pois (js/data/pois.js).
  * Read by the traffic, missions and police modules.
  *
  * spawns — where ambient vehicles enter the road graph, derived from the
- * map areas (map-layout.md v2):
- * - city: the four city exits to the country named in map section 3
+ * map areas:
+ * - city: the four city exits to the country
  *   (Main St east C35, North St east C15, South St east C55, Central Ave
  *   south C53) — vehicles drive into the grid from the country.
- * - country: the interchange country sides (N4 north, N17 south, map
- *   section 5), the airport turnaround N24 (map sections 3/8) and the
+ * - country: the interchange country sides (N4 north,
+ *   N17 south), the airport turnaround N24 and the
  *   north end of the x=100 road N5 (edge C15-N5).
- * - highway: the interchange highway nodes H2 (z=-300) and H4 (z=300)
- *   (map sections 3/5), inside the playable extent. The map-edge ends
+ * - highway: the interchange highway nodes H2 (z=-300) and H4 (z=300),
+ *   inside the playable extent. The map-edge ends
  *   H1/H5 are routing endpoints only: they sit beyond the "road closed"
- *   barriers at z=-570/+570 and outside the +/-580 playable extent
- *   (map section 1), so no spawns there.
+ *   barriers at z=-570/+570 and outside the +/-580 playable extent,
+ *   so no spawns there.
  * - emergency: the ambulance is based at the hospital driveway edge
- *   C33-C34 (node C34; mission-texts.md puts Dispatch at the hospital),
+ *   C33-C34 (node C34; Dispatch is at the hospital),
  *   with further starting points at three corners of the city grid (C51
  *   southwest, C11 northwest, C15 northeast) so a dispatch request still
  *   has an out-of-sight spawn when the player can see the hospital; one
  *   corner alone can be in the same view as it. The firetruck spawn at
  *   node C44 (4th Ave & South St) is an honest derivation choice, not
  *   doc-grounded: no fire-station, depot or warehouse POI exists in any
- *   canonical doc — move this spawn if the world places a service base.
+ *   design — move this spawn if the world places a service base.
  *   A second firetruck starting point at node C41 (1st Ave & Main St,
  *   the west side opposite C44) mirrors the ambulance pattern so a
  *   fire far from C44 still gets an engine when C44 is in view.
@@ -52,10 +52,9 @@
  * starting points for the traffic module to tune: enough to feel alive
  * on city streets and the highway, fewer in the country.
  *
- * ambulanceRoute — the Ambulance Escort route (mission-texts.md:
- * hospital -> clinic, one way), transcribed verbatim from the pinned
- * sequence in map-layout.md v2 section 10. The map pins the route; it
- * is not a computed shortest path. Node ids in drive order. The POI
+ * ambulanceRoute — the Ambulance Escort route (hospital ->
+ * clinic, one way). The route is a fixed sequence,
+ * not a computed shortest path. Node ids in drive order. The POI
  * markers sit mid-edge, so the driven route is: start at the hospital
  * marker (-250,-308) on edge C33-C34, west on Main St — first node
  * C33; ... ; last node N2, then the final leg north on edge N2-N5 to

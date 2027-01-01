@@ -12,7 +12,8 @@
  * Space up, Shift down, Z view, E step out once it stands still.
  * The plane needs a take-off run and speed to stay up; the helicopter lifts
  * straight and hovers when left alone. A hard or crooked landing, or a
- * building or tree in the way, wrecks it; it returns to its stand on respawn.
+ * building or tree in the way, wrecks it; the wreck lies
+ * there until vehicle-respawn.js puts a whole one on its stand.
  * While aboard, player.state stays 'foot' with pos following the aircraft,
  * so the map follows; app.js leaves walking, weapons and police alone. */
 window.RC = window.RC || {};
@@ -307,9 +308,11 @@ RC.flight = (function () {
     /* without the tail rotor nothing holds the body against the engine */
     c.yawRate = toward(c.yawRate, (1 - d.yaw) * c.spin * 2.5, 1.2 * dt);
     c.yaw += c.yawRate * dt;
-    /* the lift leans with the airframe and drags it that way */
-    c.driftX = (c.driftX - G * c.lean * Math.cos(c.yaw) * dt) * Math.exp(-0.35 * dt);
-    c.driftZ = (c.driftZ + G * c.lean * Math.sin(c.yaw) * dt) * Math.exp(-0.35 * dt);
+    /* the lift leans with the airframe and drags it that way; the air takes
+       the speed off again, but not off skids that stand on a car */
+    var air = c.seated ? 1 : Math.exp(-0.35 * dt);
+    c.driftX = (c.driftX - G * c.lean * Math.cos(c.yaw) * dt) * air;
+    c.driftZ = (c.driftZ + G * c.lean * Math.sin(c.yaw) * dt) * air;
   }
 
   /* ---- the edge of the map ---- */
@@ -413,6 +416,9 @@ RC.flight = (function () {
     p.y += vy * dt;
     p.x += c.driftX * dt;
     p.z += c.driftZ * dt;
+    /* on, or against, a car (js/aircraft-contact.js) */
+    var on = RC.aircraftContact && RC.aircraftContact.press(c, k, dt);
+    if (on && on.crash) return crash(c);
     floor = ground(p);
     if (c.grounded) p.y = floor;
     else if (p.y <= floor && vy >= 0) p.y = floor;       /* just lifting off */
@@ -443,16 +449,21 @@ RC.flight = (function () {
     if (!RC.car.solidsNear || (c.grounded && Math.abs(c.speed) < 1)) return false;
     var solids = RC.car.solidsNear(p.x, p.z, 10);
     c.mesh.updateMatrixWorld();
+    c.struck = null;
     function hits(local, tip) {
       var at = c.mesh.localToWorld(local.clone());
       return solids.some(function (s) {
         if (s.aircraft && (s.aircraft === c.mesh || at.y < s.minY || at.y > s.maxY)) return false;
         if (tip && RC.rotorStrike.handles(s.obj)) return false;
+        /* cars give way (js/aircraft-contact.js); the blades still strike them */
+        if (!tip && c.kind === 'heli' && s.obj && s.obj.userData && s.obj.userData.wheels) return false;
         var size = s.obj && s.obj.userData && s.obj.userData.size;
         var top = size && size.height ? size.height : s.obj ? 4 : 0;
         if (!s.aircraft && at.y - ground(at) > top) return false;
         var dx = at.x - s.x, dz = at.z - s.z;
-        return Math.abs(dx * s.cos - dz * s.sin) < s.hx && Math.abs(dx * s.sin + dz * s.cos) < s.hz;
+        var inside = Math.abs(dx * s.cos - dz * s.sin) < s.hx && Math.abs(dx * s.sin + dz * s.cos) < s.hz;
+        if (inside) c.struck = { solid: s, at: at, tip: Math.abs(local.x) > 2 };
+        return inside;
       });
     }
     if (c.points.some(function (point) { return hits(point, false); })) return true;
@@ -463,6 +474,20 @@ RC.flight = (function () {
       c.rotorTips.some(function (point) { return hits(point, true); });
   }
 
+  /* Where a plane flies into a building it breaks it there; that building
+     is then not hurt again by its wreck bursting. Returns it, or null. */
+  function gash(c, speed) {
+    var hit = c.struck;
+    c.struck = null;
+    if (c.kind !== 'plane' || !hit || !hit.solid.obj || !RC.buildingDamage ||
+        !RC.buildingDamage.covers(hit.solid.obj)) return null;
+    var body = RC.buildingDamage.bodyOf(hit.solid.obj);
+    RC.impactDistribution.aircraft(hit.solid, hit.at, c.yaw, speed, hit.tip).forEach(function (b) {
+      RC.buildingDamage.rotor(hit.solid.obj, b.point, b.normal, b.energy, b.torn);
+    });
+    return body;
+  }
+
   function crash(c) {
     if (!c || c !== flying || RC.app.getState() !== 'play') return false;
     var at = c.mesh.position, d = c.mesh.userData.rotorDamage;
@@ -471,6 +496,7 @@ RC.flight = (function () {
     window.dispatchEvent(new CustomEvent('rc:vehicle-destroyed', { detail: {
       mesh: c.mesh, position: c.mesh.getWorldPosition(v3()),
       cause: d && (d.lift < 1 || d.yaw < 1) ? 'rotor' : 'crash' } }));
+    var speed = c.speed;
     release(c);
     /* a jet's wreck comes down; it does not hang on the wall it struck */
     var burst = at.clone();
@@ -483,18 +509,14 @@ RC.flight = (function () {
       RC.player.state.pos.copy(RC.cheats.escape(at, c.yaw, 10));
       RC.player.hideBody(false);
     } else RC.app.die(burst);
-    if (RC.blast) RC.blast.detonate({ x: burst.x, y: burst.y + 1, z: burst.z }, { kind: 'rocket' });
+    if (RC.blast) RC.blast.detonate({ x: burst.x, y: burst.y + 1, z: burst.z },
+      { kind: 'rocket', spared: gash(c, speed) });
     return true;
   }
 
-  /* a friend's wreck stays until he is back (lan/aircraft.js) */
+  /* The pilot is back. His wreck stays where it came down until it has been
+     left long enough (vehicle-respawn.js), or a new round. */
   function recover() {
-    list.forEach(function (c) {
-      if (!c.burnt || c.remoteWreck) return;
-      RC.carFirefx.remove(c.burnt);
-      c.burnt = null;
-      park(c);
-    });
     if (wrecked) still();
     wrecked = null;
   }
@@ -537,6 +559,7 @@ RC.flight = (function () {
   /* back on its stand, whole */
   function stand(c) {
     unwreck(c);
+    if (RC.panelDeformation) RC.panelDeformation.repair(c.mesh);
     silence(c);
     park(c);
   }
@@ -638,7 +661,9 @@ RC.flight = (function () {
 
   function readout(c) {
     var p = c.mesh.position;
-    var text = Math.round(Math.abs(c.speed) * 3.6) + ' km/h \u00b7 height ' +
+    /* standing on a car he goes as fast as it carries him */
+    var pace = c.seated ? Math.hypot(Math.sin(c.yaw) * c.speed - c.driftX, Math.cos(c.yaw) * c.speed - c.driftZ) : Math.abs(c.speed);
+    var text = Math.round(pace * 3.6) + ' km/h \u00b7 height ' +
       Math.round(Math.max(0, p.y - ground(p))) + ' m \u00b7 ' +
       (c.climb >= 0 ? '+' : '') + c.climb.toFixed(1) + ' m/s' +
       (c.kind === 'plane' ? ' \u00b7 power ' + Math.round(c.power * 100) + '%' : '');
@@ -775,7 +800,8 @@ RC.flight = (function () {
   function reset() {
     if (flying) leave(flying);
     recover();
-    list.forEach(park);
+    /* a friend's wreck stays as long as he says (lan/aircraft.js) */
+    list.forEach(function (c) { if (!c.remoteWreck) stand(c); });
   }
 
   return {

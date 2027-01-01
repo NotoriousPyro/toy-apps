@@ -4,7 +4,7 @@
  *
  * One entry per prop. type is a builder name in RC.models.street
  * ('signPost', 'hydrant', 'litterBin', 'bollard'). x/z is the prop's
- * ground position on the SIDEWALK center line, so the join places the
+ * ground position on the SIDEWALK center line, so world.js places the
  * group at y = 0.15 (the sidewalk top, roads.js SIDEWALK_H).
  * rotationY turns the prop to face the road (models face -Z at
  * rotation 0; rotationY = atan2(-fx, -fz) for facing direction f, the
@@ -49,7 +49,7 @@
  *     };
  *   }
  *
- * Conventions (plan addenda 4/6): classic script, self-registers via
+ * Conventions: classic script, self-registers via
  * window.RC = window.RC || {}; RC.data = RC.data || {}; pure data and
  * pure functions only — no THREE, no DOM, no Math.random.
  */

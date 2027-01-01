@@ -503,6 +503,8 @@ RC.hud = (function () {
   function buildMinimap() {
     var panel = el('div', 'panel minimap');
     RC.satnavUI.bind(panel, clearInput);
+    /* his signed X/Z pill rides above the round canvas, in the panel's flow */
+    if (RC.satnavPosition) panel.appendChild(RC.satnavPosition.mount(panel));
     root.appendChild(panel);
     /* The 3D satnav module owns the panel when it is loaded and WebGL
        works; the 2D canvas below stays as the fallback. */
@@ -649,13 +651,14 @@ RC.hud = (function () {
   function hasEraseProgress() {
     if (!RC.save || typeof RC.save.load !== 'function') return false;
     var s = RC.save, d = s.load(), def = s.defaults, g = d.garage;
-    /* progress only, per the ruling: a finished round, wallet moved,
+    /* progress only: a finished round, wallet moved,
        quests, owned cars, upgrades, intro seen. Settings (muted,
        showFPS, cameraMode) are kept by the reset and never guard it. */
     return d.roundsCompleted > 0 ||
       d.wallet !== def.wallet ||
       Object.keys(d.quests).length > 0 ||
       d.ownedCars.length > 0 ||
+      Object.keys(d.carParts).length > 0 ||
       d.introSeen === true ||
       !!(g && (g.damage > 0 || g.engine > 0 || g.handling > 0 || !!g.plate));
   }
@@ -1039,7 +1042,7 @@ RC.hud = (function () {
     /* Stroke width follows each road's real width at the map scale
        (RC.roads.widths, the roads.js WIDTHS table), floored and
        capped so every class stays visible at any zoom. */
-    var roadWidths = (RC.roads && RC.roads.widths) || { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6 };
+    var roadWidths = (RC.roads && RC.roads.widths) || { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6, lane: 7 };
     data.segments.forEach(function (segment) {
       var a = project(segment.a);
       var b = project(segment.b);
@@ -1506,11 +1509,12 @@ RC.hud = (function () {
     updateLoot(onFoot);
     if (RC.minimap3d && RC.minimap3d.active()) RC.minimap3d.update(carState, false);
     else drawMinimap(carState, false);
+    if (RC.satnavPosition) RC.satnavPosition.update(carState);
   }
 
   /* Ammo readout: live mag/reserve from the weapons module's documented
      interface, only while a weapon is equipped. Hidden when the module
-     is not loaded (the join wires it) — no stand-in numbers. */
+     is not loaded (app.js wires it) — no stand-in numbers. */
   function updateAmmo() {
     if (!ammoEl) return;
     var w = RC.weapons;
@@ -1549,7 +1553,7 @@ RC.hud = (function () {
   }
 
   /* Cash readout: the save module's wallet in the dash readout, every
-     layout (the desktop stays pixel-unchanged; the money readout is
+     layout (the money readout is
      wanted on desktop too). */
   function updateMoney() {
     if (!moneyValueEl || !moneyValueEl.parentNode) return;
@@ -1800,15 +1804,16 @@ RC.hud = (function () {
     return wallet + '|' + (a ? a.mag + ',' + a.reserve + ',' + (a.reloading ? 1 : 0) : '');
   }
 
-  function flashShopMsg(text) {
+  function flashShopMsg(text, ms) {
     if (!shopMsgEl) return;
     shopMsgEl.textContent = text;
+    shopMsgEl.classList.toggle('notice', !!ms);     /* a long one wraps */
     shopMsgEl.style.display = '';
     if (shopMsgTimer) clearTimeout(shopMsgTimer);
     shopMsgTimer = setTimeout(function () {
       if (shopMsgEl) shopMsgEl.style.display = 'none';
       shopMsgTimer = null;
-    }, 1600);
+    }, ms || 1600);
   }
 
   function updateActionButtons(carState) {
@@ -1857,6 +1862,8 @@ RC.hud = (function () {
     /* ...and robs the bank or the till (bank-robbery.js) */
     var rob = RC.bankRobbery ? RC.bankRobbery.hint() : null;
     if (rob) { take = rob; inRange = false; }
+    /* ...and opens a garden gate (world/garden-boundaries.js) */
+    if (!take && RC.gardenBoundaries) take = RC.gardenBoundaries.hint();
     /* ...and picks up a passenger or ends the ride (jobs.js) */
     var job = RC.jobs ? RC.jobs.prompt() : null;
     if (job && !job.button) job = null;
@@ -1961,11 +1968,12 @@ RC.hud = (function () {
   }
 
   return {
+    clearInput: clearInput,
     init: init,
     update: update,
     setStars: setStars,
     setObjective: setObjective,
-    flash: flashShopMsg,   /* a short message in the middle of the screen */
+    flash: flashShopMsg,   /* a message in the middle of the screen, short unless ms says */
     show: show,
     setMuted: setMuted,
     togglePause: togglePause,

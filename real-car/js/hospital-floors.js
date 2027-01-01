@@ -1,7 +1,11 @@
 /* The hospital behind reception: a stair hall, one stairwell through all six
    floors, and on each floor above a ring corridor with rooms along the
    windows. Coordinates are the building's own; floor k is at y = 4k. Each
-   floor is built once and only those next to him are drawn. */
+   floor is built once and only those next to him are drawn.
+
+   Where the building has come down, so have the floors, walls, doors and
+   furniture up there: what stands is what RC.buildingDamage.storeysAt says,
+   which is the same for friends. Rebuilt, it is all back. */
 RC.hospitalFloors = (function () {
   'use strict';
   var FLOORS = 6, HIGH = 4, BODY = 0.28, THICK = 0.2;
@@ -73,8 +77,20 @@ RC.hospitalFloors = (function () {
     for (var m = 0; m < 13; m++) windows.push({ side: 'x', at: -25 + (m + 0.5) * 50 / 13, half: 25 / 26 });
   })();
 
+  /* is there still a storey k at (x, z), in the building's own frame? */
+  function up(x, z, k) {
+    var damage = RC.buildingDamage;
+    if (!damage || !damage.storeysAt || !building) return true;
+    var top = damage.storeysAt(building, building.position.x + x, building.position.z + z);
+    return top === null || k < top;
+  }
+
   /* every floor or tread at a point, lowest first */
   function surfaces(x, z) {
+    return allSurfaces(x, z).filter(function (s) { return up(x, z, Math.floor(s / HIGH + 1e-6)); });
+  }
+
+  function allSurfaces(x, z) {
     var list = [], k;
     if (Math.abs(x) < 3 && z > END && z < TOP) {
       for (k = 0; k < FLOORS - 1; k++) {
@@ -123,22 +139,23 @@ RC.hospitalFloors = (function () {
     return building;
   }
 
-  function standing() {
-    var damage = RC.buildingDamage;
-    return !(damage && damage.fallen && damage.fallen(building));
-  }
+
+  var CLEAR = DOOR - BODY - 0.01;   /* from the middle, still free of the jambs */
 
   /* true when the step from `from` to `pos` was ruled here */
   function move(from, pos) {
-    if (!find() || !standing()) { if (on) reset(); return false; }
+    if (!find()) { if (on) reset(); return false; }
     var bx = building.position.x, bz = building.position.z;
     var x = from.x - bx, z = from.z - bz, tx = pos.x - bx, tz = pos.z - bz;
     /* put somewhere else: he is no longer on the stairs */
     if (on && Math.hypot(from.x - last.x, from.z - last.z) > 1.5) reset();
     if (!on) {
-      if (!(z >= FRONT && tz < FRONT && Math.abs(tx) < 1.25)) return false;
+      /* anywhere in the doorway, however reception's walls led him there */
+      if (!(Math.abs(z - FRONT) < 0.5 && tz < FRONT && Math.abs(x) < DOOR + 0.2 && up(tx, tz, 0))) return false;
       on = true;
       y = 0;
+      /* at a jamb: inside the door's walls he could go neither on nor back */
+      x = Math.max(-CLEAR, Math.min(CLEAR, x));
     }
     var n = Math.max(1, Math.ceil(Math.hypot(tx - x, tz - z) / 0.08));
     var dx = (tx - x) / n, dz = (tz - z) / n;
@@ -147,6 +164,10 @@ RC.hospitalFloors = (function () {
       if (s !== null) { x += dx; y = s; }
       s = stand(x, z + dz, y);
       if (s !== null) { z += dz; y = s; }
+      /* a shoulder on the jamb on his way out: round it into the doorway */
+      else if (dz > 0 && y < 0.05 && z > FRONT - 0.5 && Math.abs(x) > CLEAR && Math.abs(x) < DOOR + 0.1) {
+        x -= Math.sign(x) * Math.min(dz, Math.abs(x) - CLEAR);
+      }
     }
     pos.x = bx + x;
     pos.z = bz + z;
@@ -211,7 +232,8 @@ RC.hospitalFloors = (function () {
     var parts = {};
     return {
       box: function (color, w, h, d, x, yy, z, tilt) {
-        var g = new THREE.BoxGeometry(w, h, d).toNonIndexed();
+        /* in pieces, so that part of a floor or wall can come down */
+        var g = new THREE.BoxGeometry(w, h, d, Math.ceil(w / PIECE), 1, Math.ceil(d / PIECE)).toNonIndexed();
         if (tilt) g.rotateX(tilt);
         g.translate(x, yy, z);
         (parts[color] || (parts[color] = [])).push(g);
@@ -248,6 +270,7 @@ RC.hospitalFloors = (function () {
       new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c) }));
   }
 
+  var PIECE = 2.5;      /* m */
   var WALL = '#c4c4b8', TRIM = '#56737d', LINO = '#6f8581', CEIL = '#e6e6df',
     TREAD = '#8d9092', NOSE = '#3f4a50', RAIL = '#5d6a70', LEAF = '#7fa3b5';
 
@@ -390,21 +413,146 @@ RC.hospitalFloors = (function () {
     f.add(floorSign);
     b.into(f);
     var furnish = RC.models && RC.models.hospitalRooms;
-    if (level && furnish) {
+    if (furnish) {
       var made = furnish.build(level, rooms.filter(function (r) { return r.floor === level; }));
       if (made) {
         f.add(made);
-        Array.prototype.push.apply(walls[level], made.userData.colliders || []);
+        if (!solidFurniture[level]) Array.prototype.push.apply(walls[level], made.userData.colliders || []);
+        solidFurniture[level] = true;
       }
     }
+    if (ruined) prune(f, level);
     return f;
+  }
+
+  var solidFurniture = [];
+
+  /* takes out of storey `level` every triangle over a bay that has lost it */
+  function prune(f, level) {
+    f.updateMatrixWorld(true);
+    var p = new THREE.Vector3(), meshes = [];
+    f.traverse(function (o) { if (o.isMesh) meshes.push(o); });
+    meshes.forEach(function (mesh) {
+      var g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry;
+      var at = g.attributes.position, keep = [];
+      for (var i = 0; i + 2 < at.count; i += 3) {
+        var x = 0, z = 0;
+        for (var j = 0; j < 3; j++) {
+          p.fromBufferAttribute(at, i + j).applyMatrix4(mesh.matrixWorld);
+          x += p.x / 3;
+          z += p.z / 3;
+        }
+        if (up(x, z, level)) keep.push(i, i + 1, i + 2);
+      }
+      if (keep.length === at.count) return;
+      var out = new THREE.BufferGeometry();
+      Object.keys(g.attributes).forEach(function (name) {
+        var from = g.attributes[name], n = from.itemSize;
+        var array = new from.array.constructor(keep.length * n);
+        keep.forEach(function (v, k) {
+          for (var c = 0; c < n; c++) array[k * n + c] = from.array[v * n + c];
+        });
+        out.setAttribute(name, new THREE.BufferAttribute(array, n, from.normalized));
+      });
+      mesh.geometry = out;
+      mesh.visible = keep.length > 0;
+    });
+    /* a door goes whole */
+    doors.forEach(function (d) {
+      if (d.level === level && !up(d.x, d.z, level)) d.pivot.visible = false;
+    });
+  }
+
+  /* ---- when it comes down ---- */
+
+  var seen = null, shape = '', ruined = false;
+
+  /* the storeys standing over the plan, as one string; '' while whole */
+  function standingShape() {
+    var damage = RC.buildingDamage, list = '', any = false;
+    if (!damage || !damage.storeysAt) return '';
+    for (var x = -28; x <= 28; x += 4) {
+      for (var z = -23; z <= 23; z += 4.6) {
+        var top = damage.storeysAt(building, building.position.x + x, building.position.z + z);
+        if (top !== null) any = true;
+        list += (top === null ? FLOORS : top) + ',';
+      }
+    }
+    return any ? list : '';
+  }
+
+  /* can he still get from (x, z) on storey `level` down the stairs? */
+  function wayDown(x, z, level) {
+    for (var k = 0; k < level; k++) if (!up(-1.575, 14.6, k) || !up(1.575, 14.6, k)) return false;
+    if (Math.abs(x) < 3 && z > END && z < TOP) return true;
+    if (!up(0, 17.8, level)) return false;
+    var STEP = 0.5, todo = [[Math.round(x / STEP), Math.round(z / STEP)]], been = {};
+    while (todo.length) {
+      var c = todo.pop(), cx = c[0] * STEP, cz = c[1] * STEP;
+      if (Math.abs(cx) < 3 && cz > TOP - 0.5 && cz < FRONT) return true;
+      [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(function (d) {
+        var i = c[0] + d[0], j = c[1] + d[1], nx = i * STEP, nz = j * STEP, key = i + ',' + j;
+        if (been[key] || Math.abs(nx) > 30 || Math.abs(nz) > 25) return;
+        been[key] = true;
+        /* furniture can be squeezed past */
+        if (!solid(level, nx, nz, 0.1) && up(nx, nz, level)) todo.push([i, j]);
+      });
+    }
+    return false;
+  }
+
+  /* He comes down with it: out in front of the nearest side, clear of the
+     rubble, and the higher he was the worse hurt. */
+  function bringDown(player, level) {
+    var pos = player.pos, bx = building.position.x, bz = building.position.z;
+    var x = pos.x - bx, z = pos.z - bz;
+    var heap = RC.buildingDamage.footprint && RC.buildingDamage.footprint(building) || [];
+    function free(px, pz) {
+      return !heap.some(function (b) { return Math.abs(px - b.x) < b.hx + 0.6 && Math.abs(pz - b.z) < b.hz + 0.6; });
+    }
+    var out = [[0, 1], [0, -1], [1, 0], [-1, 0]].map(function (side) {
+      var px = side[0] ? side[0] * 33 : x, pz = side[1] ? side[1] * 28 : z;
+      for (var n = 0; n < 12 && !free(px, pz); n++) { px += side[0] * 1.5; pz += side[1] * 1.5; }
+      return { x: px, z: pz, far: Math.hypot(px - x, pz - z) };
+    }).sort(function (a, b) { return a.far - b.far; })[0];
+    reset();
+    pos.x = bx + out.x;
+    pos.z = bz + out.z;
+    pos.y = RC.car && RC.car.groundHeight ? RC.car.groundHeight(pos.x, pos.z) : 0;
+    if (RC.camera && RC.camera.snap) {
+      RC.camera.snap({ pos: pos, heading: player.heading || 0, speed: 0 });
+    }
+    if (level && RC.weapons && RC.weapons.playerBlastHarm) {
+      RC.weapons.playerBlastHarm(1 - Math.min(0.8, 0.2 + level * 0.15), { x: bx, z: bz }, 1);
+    }
+  }
+
+  function settle(player) {
+    var damage = RC.buildingDamage, version = damage && damage.version ? damage.version() : 0;
+    if (version === seen) return;
+    seen = version;
+    var now = standingShape();
+    if (now === shape) return;
+    shape = now;
+    ruined = !!now;
+    floors.forEach(function (f) {
+      group.remove(f);
+      f.traverse(function (o) { if (o.isMesh) o.geometry.dispose(); });
+    });
+    floors = [];
+    doors = [];
+    if (!on) return;
+    var x = player.pos.x - building.position.x, z = player.pos.z - building.position.z;
+    var level = Math.max(0, Math.min(FLOORS - 1, Math.floor((y + 0.6) / HIGH)));
+    var under = nearest(surfaces(x, z), y);
+    if (under === null || Math.abs(under - y) > 0.7 || y > 0.5 && !wayDown(x, z, level)) bringDown(player, level);
   }
 
   function show() {
     if (!group) return;
     var level = Math.floor((y + 0.6) / HIGH);
     floors.forEach(function (f, k) {
-      f.visible = standing() && (on ? Math.abs(k - level) <= 1 : k === 0);
+      f.visible = on ? Math.abs(k - level) <= 1 : k === 0;
     });
   }
 
@@ -412,6 +560,10 @@ RC.hospitalFloors = (function () {
   function update(scene, player, dt) {
     RC.hospitalFloors.scene = scene;
     if (!find()) return;
+    /* put somewhere else, as after dying up there: no longer on a floor */
+    if (on && (player.mode !== undefined && player.mode !== 'foot' ||
+        Math.hypot(player.pos.x - last.x, player.pos.z - last.z) > 1.5)) reset();
+    if (group) settle(player);
     var dx = player.pos.x - building.position.x, dz = player.pos.z - building.position.z;
     if (Math.abs(dx) > 45 || Math.abs(dz) > 45) {
       if (group) group.visible = false;
@@ -424,6 +576,10 @@ RC.hospitalFloors = (function () {
       floors = [];
       doors = [];
       building.parent.add(group);
+      seen = null;
+      shape = '';
+      ruined = false;
+      settle(player);
     }
     group.visible = true;
     if (floors.length < FLOORS) {
