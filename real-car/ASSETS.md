@@ -133,3 +133,9 @@ directly (a 307 redirect to cdn.mint.gg — follow redirects; a browser
 User-Agent and a `Referer` header for the model page may be required),
 no account needed. CC0 1.0 deed:
 https://creativecommons.org/publicdomain/zero/1.0/.
+
+## Change to three.js
+
+`js/vendor/three.min.js` is r152 with one change, as later releases have it: a
+shader's uniforms are read when it is first drawn with, not when it is built,
+so that the start menu can build shaders without waiting for each.

@@ -124,6 +124,7 @@ RC.armyBunker = (function () {
   function press(name, open) {
     var d = doors[name];
     d.open = open;
+    if (api.onDoor) api.onDoor(name, open);
     try {
       if (RC.synth && RC.synth.doorOpen) RC.synth[open ? 'doorOpen' : 'doorClose']();
     } catch (e) { /* a door works without its sound */ }
@@ -413,6 +414,8 @@ RC.armyBunker = (function () {
     var ps = RC.player.state, pos = ps.pos;
     if (!pos) return;
     var away = Math.hypot(pos.x - X, pos.z - Z);
+    /* a friend may be going through them, however far off this one is */
+    moveDoors(dt);
     yard.forEach(function (o) { o.visible = away < HAZE; });
     if (away > FAR) {
       if (guards.length) dismiss();
@@ -428,7 +431,6 @@ RC.armyBunker = (function () {
       guards.push(enlist(guards.length));
       spawnAt = clock + 0.15;
     }
-    moveDoors(dt);
     if (room && room.name !== 'porch' && room.name !== 'backPorch' && !saved().bunkerFound) {
       saved().bunkerFound = true;
       RC.save.save();
@@ -485,14 +487,21 @@ RC.armyBunker = (function () {
   }
 
   var vault = {
-    x: X, z: Z - 8.9, reach: 1.6, heading: 0, action: null,
+    x: X, z: Z - 8.9, reach: 0.9, heading: 0, action: null,
+    /* what is taken lies here: half widths along x and z */
+    cradle: { x: X, z: Z - 11, hx: 0.8, hz: 1.5 },
     inVault: function (pos) { var r = roomAt(pos); return !!r && r.name === 'vault'; },
     get open() { return !!doors.vault && doors.vault.share > 0.8; },
     get warhead() { return parts && parts.warhead; },
     get rest() { return new THREE.Vector3(X, 0.93, Z - 11); }
   };
 
-  return {
+  /* the doors for a LAN game (lan/bunker.js) */
+  function setDoor(name, open) { if (doors[name]) doors[name].open = open; }
+  function openDoors() { return Object.keys(doors).filter(function (n) { return doors[n].open; }); }
+
+  var api = {
+    setDoor: setDoor, openDoors: openDoors, onDoor: null,
     init: init, update: update, reset: reset, action: action, inside: inside, lampsAt: lampsAt,
     place: place, raiseAlarm: raiseAlarm, vault: vault,
     get found() { return !!saved().bunkerFound; },
@@ -500,4 +509,5 @@ RC.armyBunker = (function () {
     get hits() { return hits; },
     get guards() { return guards; }
   };
+  return api;
 })();

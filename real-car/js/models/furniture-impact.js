@@ -179,7 +179,9 @@ RC.furnitureImpact = (function () {
     var near = box.clone().expandByScalar(0.3), ring = box.clone().expandByScalar(0.8);
     var sums = {}, dark = [];
     inside.children[0].children.forEach(function (mesh) {
-      var geo = mesh.isMesh && mesh.geometry, a = geo && geo.attributes;
+      /* a room cut open is drawn from the whole shape, which owns the parts */
+      var holed = mesh.userData.holed;
+      var geo = mesh.isMesh && (holed ? holed.bare : mesh.geometry), a = geo && geo.attributes;
       if (!a || !a.lampTint) return;
       var taken = new Uint8Array(a.position.count);
       (own.get(geo) || []).forEach(function (part) { taken.fill(1, part.first, part.first + part.count); });

@@ -26,6 +26,8 @@ RC.app = (function () {
   var waiting = null;         /* what New game or Continue will do once they are built */
   var warmCam = null;
   var shaderQueue = null;    /* meshes whose shaders the menu still has to build */
+  var beside = null;         /* the card's way of building them beside the page */
+  var asked = 0, allBuilt = false;
   var shaderList = null, lampCount = 0, lampCounts = [];   /* once per number of emergency lamps */
   var shaderSeen = {};       /* materials and ways of drawing them already queued */
   var lateQueue = [], lateWait = 0;   /* added to the town since */
@@ -85,22 +87,34 @@ RC.app = (function () {
     cam.updateMatrixWorld(true);
   }
 
-  /* The play view, then what only an arrest shows. */
+  /* The play view, then what only an arrest shows: one part a call, so the
+     menu answers between them. True once all are done. */
+  var playParts = null;
   function warmPlayViews() {
-    if (!playViewWarmed && carPaintDecoded()) {
-      playViewWarmed = true;
-      warmUpPlayView(function (view) { RC.core.renderer.render(RC.core.scene, view); });
+    if (!carPaintDecoded()) return false;
+    if (!playParts) {
+      var view = function (draw) { return function () { warmUpPlayView(draw); }; };
+      playParts = [
+        /* a few things a call until the view has been sent */
+        function () {
+          var sent = false;
+          warmUpPlayView(function (cam) { sent = drawSlice(cam); });
+          return !sent;
+        },
+        view(function (cam) { RC.core.renderer.render(RC.core.scene, cam); }),
+        function () {
+          var more = false;
+          warmUpPlayView(function (cam) { more = RC.arrest.warmUp(cam); });
+          return more;
+        },
+        view(function (cam) { RC.models.patientStretcher.warmUp(cam); }),
+        view(function (cam) { RC.armyResponse.warmUp(cam); }),
+        function () { RC.models.interiors.warmPlayer(RC.core.renderer); },
+        view(RC.core.warmShadows)
+      ];
     }
-    if (playViewWarmed && !arrestWarmed) {
-      arrestWarmed = true;
-      warmUpPlayView(function (view) {
-        RC.arrest.warmUp(view);
-        RC.models.patientStretcher.warmUp(view);
-        RC.armyResponse.warmUp(view);
-      });
-      RC.models.interiors.warmPlayer(RC.core.renderer);
-      warmUpPlayView(RC.core.warmShadows);
-    }
+    if (playParts.length && !playParts[0]()) playParts.shift();
+    return !playParts.length;
   }
 
   /* Prebuild police lights, smoke and car fire before the first chase.
@@ -129,6 +143,12 @@ RC.app = (function () {
       map: RC.policeGlowRed ? RC.policeGlowRed.texture() : null,
       transparent: true, depthWrite: false
     })));
+  }
+
+  var firstDraw = null;
+  function drawSlice(cam) {
+    if (!firstDraw) firstDraw = RC.firstDraw.create();
+    return firstDraw(RC.core.renderer, RC.core.scene, RC.core.sun, cam);
   }
 
   /* For a round started before the menu got to them. */
@@ -186,8 +206,10 @@ RC.app = (function () {
 
   /* Each shader program takes about 0.05 s to build, and a town has some
      hundred. Built by the first frame that draws them, the page would hang
-     for seconds and ignore its buttons. So the menu builds them one a
-     frame, all that the game has, and only then draws the town. */
+     for seconds and ignore its buttons. So the menu builds them, all that
+     the game has, and only then draws the town. A graphics card that can
+     build beside the page is handed them as fast as the frames allow;
+     without that they go one a frame. */
   function buildNextShader() {
     var renderer = RC.core.renderer, scene = RC.core.scene, cam = RC.camera.camera;
     if (shaderQueue && !shaderQueue.length && lampCounts.length) {
@@ -202,6 +224,10 @@ RC.app = (function () {
       queueUnseen(scene, shaderQueue);
       queueUnseen(chaseParts, shaderQueue);
       shaderList = shaderQueue.slice();
+      var gl = renderer.getContext && renderer.getContext();
+      beside = gl && gl.getExtension('KHR_parallel_shader_compile');
+      /* asking how a shader turned out waits until it is built */
+      if (beside) renderer.debug.checkShaderErrors = false;
       for (var n = 0; n <= RC.emergencyLighting.count; n++) lampCounts.push(n);
       lampCount = lampCounts.shift();
     }
@@ -212,7 +238,7 @@ RC.app = (function () {
     var until = performance.now() + 4;
     var part = Object.create(scene);
     part.traverse = function (visit) {
-      while (shaderQueue.length && renderer.info.programs.length === built &&
+      while (shaderQueue.length && (beside || renderer.info.programs.length === built) &&
              performance.now() < until) visit(shaderQueue.pop());
     };
     RC.emergencyLighting.withCount(lampCount, function () { renderer.compile(part, cam); });
@@ -296,7 +322,14 @@ RC.app = (function () {
   }
 
   function shadersBuilt() {
-    return !!shaderQueue && !shaderQueue.length && !lampCounts.length;
+    if (!shaderQueue || shaderQueue.length || lampCounts.length) return false;
+    if (!beside || allBuilt) return true;
+    /* each question goes to the card: none more once all are answered */
+    var gl = RC.core.renderer.getContext(), programs = RC.core.renderer.info.programs;
+    while (asked < programs.length &&
+           gl.getProgramParameter(programs[asked].program, beside.COMPLETION_STATUS_KHR)) asked++;
+    allBuilt = asked === programs.length;
+    return allBuilt;
   }
 
   /* A round started now would build the shaders that are left in one go and
@@ -308,6 +341,11 @@ RC.app = (function () {
     button.textContent = 'Loading\u2026';
     waiting = function () {
       button.textContent = label;
+      /* a card he opened meanwhile would lie over the game */
+      ['btn-controls-back', 'btn-credits-back'].forEach(function (id) {
+        var back = document.getElementById(id);
+        if (back && back.offsetParent) back.click();
+      });
       start();
     };
   }
@@ -548,9 +586,11 @@ RC.app = (function () {
   }
 
   function toggleCamera() {
-    /* Walking keeps the chase view. Flight handles its own camera. */
+    /* Walking keeps the chase view, and so does riding in another's car:
+       it has no inside, and the friends sit where the eye would be.
+       Flight handles its own camera. */
     var ps = RC.player && RC.player.state;
-    if (ps && ps.mode === 'foot') return;
+    if (ps && (ps.mode === 'foot' || ps.mode === 'passenger')) return;
     var next = RC.camera.getMode() === 'chase' ? 'cockpit' : 'chase';
     RC.camera.setMode(next);
     save.cameraMode = next;
@@ -685,13 +725,13 @@ RC.app = (function () {
       menuAngle += dt * 0.06;
       if (!shadersBuilt()) {
         buildNextShader();
-      } else if (waiting) {
+      } else if (waiting && !holdScene) {
         var start = waiting;
         waiting = null;
         start();
         return true;
-      } else {
-        warmPlayViews();
+      } else if (!holdScene) {
+        warmPlayViews();     /* the art that had to load last */
       }
       var cam = RC.camera.camera;
       if (cam) {
@@ -726,11 +766,9 @@ RC.app = (function () {
       /* The first drawings of the town and of the play view send all their
          shapes and pictures to the graphics card, about a second each.
          Do them before the town shows, not while it is already turning. */
-      if (holdScene && shadersBuilt() && carPaintDecoded()) {
-        if (!waiting) {
-          RC.core.renderer.render(RC.core.scene, cam);
-          warmPlayViews();
-        }
+      if (holdScene && shadersBuilt() && carPaintDecoded() && drawSlice(cam) &&
+          (waiting || warmPlayViews())) {
+        if (!waiting) RC.core.renderer.render(RC.core.scene, cam);
         menuEl.classList.remove('preparing');
         holdScene = false;
       }

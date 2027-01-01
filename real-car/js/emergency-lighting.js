@@ -126,6 +126,7 @@ RC.emergencyLighting = (function () {
     var i;
     for (i = 0; i < fleet.length; i++) if (!fleet[i].dead) consider(fleet[i].mesh);
     for (i = 0; i < blocks.length; i++) consider(blocks[i].mesh);
+    if (RC.lanVehicles) RC.lanVehicles.meshes(consider);
     if (!nearest) return;
     var phase = RC.daycycle.phase;
     var dark = (phase.from === 'night' ? 1 - phase.blend : 0) +

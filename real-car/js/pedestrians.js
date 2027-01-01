@@ -2300,6 +2300,16 @@ RC.pedestrians = (function () {
     for (var s = 0; s < skeletons.length; s++) skeletons[s].dispose();
   }
 
+  /* Beyond the fog nobody is kept. */
+  function gone(d, fog) { return d > fog + 20; }
+
+  /* May somebody start this far off? In the picture only far ahead, and never
+     in the fog: one put where he is not kept is built and dropped each frame. */
+  function maySpawn(d, seen, fog) {
+    return seen ? d >= FAR_SPAWN_MIN && d <= Math.min(FAR_SPAWN_MAX, fog) :
+      d >= SPAWN_MIN && d <= SPAWN_MAX;
+  }
+
   function trySpawn(sc, px, pz) {
     var list = routeData();
     if (!list.length) return false;
@@ -2327,12 +2337,7 @@ RC.pedestrians = (function () {
              before. In the picture, start only far ahead (140-200 m),
              where a person is a few pixels high, so the streets ahead
              fill while driving and nobody pops up close by. */
-          if (vis) {
-            if (d2 < FAR_SPAWN_MIN * FAR_SPAWN_MIN ||
-                d2 > FAR_SPAWN_MAX * FAR_SPAWN_MAX) continue;
-          } else if (d2 < SPAWN_MIN * SPAWN_MIN || d2 > SPAWN_MAX * SPAWN_MAX) {
-            continue;
-          }
+          if (!maySpawn(Math.sqrt(d2), vis, fogFar(sc))) continue;
           var w = buildWalker(slotId, entry, s, wp.x, wp.z);
           if (!w) return false;
           walkers.push(w);
@@ -2900,8 +2905,8 @@ RC.pedestrians = (function () {
       var ahead = (w.x - px) * fx + (w.z - pz) * fz > 0;
       var seen = inView(w.x, 1, w.z);
       if (d2 < NEAR_WINDOW * NEAR_WINDOW && seen) near++;
-      if (d2 > (far + 20) * (far + 20) && friends.every(function (f) {
-        return dist2(w.x, w.z, f.x, f.z) > (far + 20) * (far + 20);
+      if (gone(Math.sqrt(d2), far) && friends.every(function (f) {
+        return gone(Math.sqrt(dist2(w.x, w.z, f.x, f.z)), far);
       })) {
         removeWalker(i);
         continue;
@@ -3002,7 +3007,7 @@ RC.pedestrians = (function () {
     }
   }
 
-  return { update: update, reset: reset, sample: sample, mirror: mirror, walking: function () { return walkers; }, rigWalker: rigWalker, disposeWalker: disposeWalker,
+  return { update: update, reset: reset, gone: gone, maySpawn: maySpawn, sample: sample, mirror: mirror, walking: function () { return walkers; }, rigWalker: rigWalker, disposeWalker: disposeWalker,
     meetPlayer: meetPlayer,
     balance: { create: createBalance, before: beforeWalk, clearStride: clearStride,
       after: afterWalk, stop: stopBalance, brush: brush },

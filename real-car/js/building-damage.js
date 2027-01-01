@@ -1262,7 +1262,11 @@ RC.buildingDamage = (function () {
 
   /* Geometry without what lies in the boxes [x0, x1, y0, y1, z0, z1], and
      what was taken; null if nothing was. */
-  function* carve(geo, matrix, boxes) {
+  /* `share`: keep is not built anew. It draws the untouched triangles from
+     the very lists of `geo`, which the graphics card already has, and
+     carries the pieces left of the others as keep.edges (or null).
+     Nothing is made of what was taken. */
+  function* carve(geo, matrix, boxes, share) {
     var names = Object.keys(geo.attributes), index = geo.index, pos = geo.attributes.position;
     var count = index ? index.count : pos.count;
     var groups = geo.groups.length ? geo.groups : [{ start: 0, count: count, materialIndex: 0 }];
@@ -1333,6 +1337,24 @@ RC.buildingDamage = (function () {
       took.groups.push([gone, took.data.length - gone, group.materialIndex]);
     }
     if (!any) return null;
+    function* shared() {
+      var out = new THREE.BufferGeometry(), whole = [], made = { data: [], groups: [] };
+      for (var name of names) out.setAttribute(name, geo.attributes[name]);
+      for (var group of keep.groups) {
+        var first = whole.length, rest = made.data.length;
+        for (var n = group[0]; n < group[0] + group[1]; n += 3) {
+          if (n % 768 === 0) yield;
+          /* a whole triangle is three numbers, a piece three new corners */
+          var to = typeof keep.data[n] === 'number' ? whole : made.data;
+          to.push(keep.data[n], keep.data[n + 1], keep.data[n + 2]);
+        }
+        if (geo.groups.length && whole.length > first) out.addGroup(first, whole.length - first, group[2]);
+        made.groups.push([rest, made.data.length - rest, group[2]]);
+      }
+      out.setIndex(new THREE.BufferAttribute(new Uint32Array(whole), 1));
+      out.edges = made.data.length ? yield* build(made) : null;
+      return out;
+    }
     function* build(part) {
       var out = new THREE.BufferGeometry(), at = 3;
       for (var name of names) {
@@ -1360,6 +1382,7 @@ RC.buildingDamage = (function () {
       }
       return out;
     }
+    if (share) return { keep: yield* shared(), took: null };
     return { keep: yield* build(keep), took: yield* build(took) };
   }
 

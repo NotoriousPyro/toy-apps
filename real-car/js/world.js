@@ -258,7 +258,7 @@ RC.world = (function () {
     var mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
     if (RC.textures && RC.textures.grass) {
       var tex = RC.textures.grass();
-      tex.repeat.set(300, 300); /* 8 m tiles over 2400 m */
+      tex.repeat.set(600, 600); /* 8 m tiles over 4800 m */
       mat.map = tex;
     } else {
       mat.color = new THREE.Color(0x4a7c3a);
@@ -276,10 +276,11 @@ RC.world = (function () {
       }
       if (!mat.map) return;
       /* First compile follows road and house placement. The plane spans
-         2400 m and the survey covers the central 1280 m. */
+         4800 m, past what a pilot at the edge of the flight area sees,
+         and the survey covers the central 1280 m. */
       shader.uniforms.lawn = { value: W.lawnSurvey() };
       shader.vertexShader = 'varying vec2 lawnUV;\n' + shader.vertexShader.replace(
-        '#include <uv_vertex>', '#include <uv_vertex>\nlawnUV = (uv - 0.5) * 1.875 + 0.5;');
+        '#include <uv_vertex>', '#include <uv_vertex>\nlawnUV = (uv - 0.5) * 3.75 + 0.5;');
       shader.fragmentShader = 'varying vec2 lawnUV; uniform sampler2D lawn;\n' +
         shader.fragmentShader.replace('#include <map_fragment>', [
           '#include <map_fragment>',
@@ -293,7 +294,7 @@ RC.world = (function () {
           'diffuseColor.rgb *= mix(tint, vec3(1.85,0.43,0.59), wear) * (1.0 - 0.52 * turf.b);'
         ].join('\n'));
     };
-    var ground = new THREE.Mesh(new THREE.PlaneGeometry(2400, 2400, 64, 64), mat);
+    var ground = new THREE.Mesh(new THREE.PlaneGeometry(4800, 4800, 128, 128), mat);
     /* Tessellated: a single 2-triangle quad interpolates depth across its
        whole span, which beats the road ribbons (y=0.02) at grazing
        angles and flickers grass through the asphalt in the distance. */

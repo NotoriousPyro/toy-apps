@@ -20,6 +20,11 @@ RC.flight = (function () {
   'use strict';
 
   var G = 9.81, ROTATE = 27, STALL = 22, TOP = 58, CEILING = 160;
+  /* The flight area, in m from the middle of the map either way. The hills
+     stand at 585 and the ground ends at 1200: past AREA the pilot has GRACE
+     seconds to turn back, then (or past FAR at once) is turned back until
+     inside HOME. Nothing out there hurts. */
+  var AREA = 700, HOME = 640, FAR = 950, GRACE = 10, EASY = 35;
   var list = [], flying = null, ready = false, sky = [], skyTime = 0;
   var ui = null, wrecked = null, view = 'chase', camAt = null, lastPrompt = null;
 
@@ -218,6 +223,8 @@ RC.flight = (function () {
   function release(c) {
     c.mesh.userData.playerPilot = false;
     flying = camAt = null;
+    c.away = 0;
+    c.guided = false;
     c.power = c.speed = c.climb = 0;
     animate(c, 0);
     ui.panel.hidden = true;
@@ -283,10 +290,45 @@ RC.flight = (function () {
     c.driftZ = (c.driftZ + G * c.lean * Math.sin(c.yaw) * dt) * Math.exp(-0.35 * dt);
   }
 
+  /* ---- the edge of the map ---- */
+
+  /* What the pilot holds, as keys, and what the aircraft is given: the same,
+     unless it is being turned back. */
+  function edge(c, k, dt) {
+    var p = c.mesh.position, out = Math.max(Math.abs(p.x), Math.abs(p.z));
+    /* on the ground he is left alone: flown from there a helicopter would
+       never move, and a parked aeroplane would drive off */
+    if (c.grounded || out <= (c.guided ? HOME : AREA)) {
+      c.away = 0;
+      c.guided = false;
+      return k;
+    }
+    c.away = (c.away || 0) + dt;
+    if (c.away >= GRACE || out > FAR) c.guided = true;
+    if (!c.guided) return k;
+    var home = Math.atan2(p.x, p.z) - c.yaw;     /* the nose to the middle */
+    home = Math.atan2(Math.sin(home), Math.cos(home));
+    var low = !c.grounded && p.y - ground(p) < 35;
+    /* an aeroplane slows for a tighter turn, but never towards a stall */
+    var plane = c.kind === 'plane';
+    return {
+      turn: clamp(-home * 2, -1, 1),
+      more: plane ? c.speed < EASY - 2 : Math.abs(home) < 1.2,
+      less: plane ? c.speed > EASY + 2 : false,
+      up: low || k.up, down: !low && k.down
+    };
+  }
+
+  function warning(c) {
+    if (!c.away) return '';
+    return c.guided ? 'Flying you back to town' :
+      'Leaving the flight area \u00b7 turn back: ' + Math.ceil(GRACE - c.away) + ' s';
+  }
+
   /* ---- flight ---- */
 
   function fly(c, dt) {
-    var p = c.mesh.position, k = held(), turn = clamp(k.turn, -1, 1);
+    var p = c.mesh.position, k = edge(c, held(), dt), turn = clamp(k.turn, -1, 1);
     var floor = ground(p), vy = 0;
     if (c.kind === 'plane') {
       c.power = clamp(c.power + ((k.more ? 1 : 0) - (k.less ? 1 : 0)) * 0.7 * dt, 0, 1);
@@ -300,7 +342,7 @@ RC.flight = (function () {
         c.pitch = toward(c.pitch, k.up && c.speed > ROTATE - 3 ? 0.17 : 0, 0.25 * dt);
         if (c.speed > ROTATE && c.pitch > 0.08) c.grounded = false;
       } else {
-        c.roll = toward(c.roll, -turn * 0.6, 1.1 * dt);
+        c.roll = toward(c.roll, -turn * (c.guided ? 0.75 : 0.6), 1.1 * dt);
         c.yaw += G * Math.tan(c.roll) / Math.max(c.speed, 18) * dt;
         var want = k.up ? 0.24 : k.down ? -0.11 : 0;      /* a descent it can land from */
         if (p.y > CEILING) want = Math.min(want, 0);
@@ -547,7 +589,9 @@ RC.flight = (function () {
       (c.climb >= 0 ? '+' : '') + c.climb.toFixed(1) + ' m/s' +
       (c.kind === 'plane' ? ' \u00b7 power ' + Math.round(c.power * 100) + '%' : '');
     if (ui.values.textContent !== text) ui.values.textContent = text;
-    var tip = hint(c);
+    var tip = hint(c), warn = warning(c);
+    if (ui.warn.textContent !== warn) ui.warn.textContent = warn;
+    ui.warn.hidden = !warn;
     if (ui.hint.textContent !== tip) ui.hint.textContent = tip;
     ui.out.hidden = !(c.grounded && Math.abs(c.speed) < 1);
   }
@@ -567,6 +611,8 @@ RC.flight = (function () {
       '#fly-read { left:50%; bottom:10px; transform:translateX(-50%); text-align:center;' +
       ' background:rgba(20,30,44,.78); padding:8px 16px; border-radius:12px; max-width:56vw }' +
       '#fly-read small { display:block; font-weight:normal; margin-top:3px }' +
+      '#fly-edge { left:50%; top:22%; transform:translateX(-50%); width:max-content; max-width:90vw;' +
+      ' text-align:center; font-size:19px; background:rgba(176,32,24,.92); padding:10px 18px; border-radius:12px }' +
       '.fly-pad { position:fixed; bottom:10px; display:grid; grid-template-columns:1fr 1fr; gap:8px }' +
       '@media (hover:hover) and (pointer:fine) { .fly-pad { display:none } }' +
       /* the satnav keeps the bottom right corner */
@@ -574,7 +620,9 @@ RC.flight = (function () {
       /* narrowest phones: slimmer buttons, so Up and Down clear the others */
       '@media (max-width:359px) { .fly-pad button { min-width:48px; padding:0 6px; font-size:14px }' +
       ' .fly-pad + .fly-pad { right:106px !important } }' +
-      '@media (max-width:760px) { #fly-read { bottom:128px; max-width:92vw; width:max-content } }';
+      /* only where the touch pads stand under it */
+      '@media (max-width:760px) { #fly-read { max-width:92vw; width:max-content } }' +
+      '@media (max-width:760px) and (hover:none), (max-width:760px) and (pointer:coarse) { #fly-read { bottom:128px } }';
     document.head.appendChild(style);
     function el(tag, id, parent, text) {
       var e = document.createElement(tag);
@@ -593,6 +641,10 @@ RC.flight = (function () {
     var read = el('div', 'fly-read', panel);
     read.className = 'fly-ui';
     var values = el('div', null, read), tip = el('small', null, read);
+    var alarm = el('div', 'fly-edge', panel);
+    alarm.className = 'fly-ui';
+    alarm.setAttribute('role', 'alert');
+    alarm.hidden = true;
     var out = el('button', 'fly-out', read, byTouch() ? 'Step out' : 'Step out \u00b7 E');
     out.type = 'button';
     out.addEventListener('click', stepOut);
@@ -612,7 +664,7 @@ RC.flight = (function () {
     pad('right', [['up', 'Up'], ['down', 'Down']]);
     boardBtn.hidden = panel.hidden = true;
     ui = { board: { set textContent(t) { button.textContent = t; }, set hidden(h) { boardBtn.hidden = h; } },
-      panel: panel, values: values, hint: tip, out: out };
+      panel: panel, values: values, hint: tip, out: out, warn: alarm };
     list.forEach(function (c) {
       var ring = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.8, 28),
         new THREE.MeshBasicMaterial({ color: 0xffd23c, transparent: true, opacity: 0.9, depthWrite: false }));
@@ -674,7 +726,7 @@ RC.flight = (function () {
 
   return {
     crafts: function () { return list; },
-    pose: pose, still: idle, wreck: wreck, stand: stand, watch: watch, look: look,
+    pose: pose, edge: edge, warning: warning, still: idle, wreck: wreck, stand: stand, watch: watch, look: look,
     kick: kick,
     active: function () { return !!flying; },
     update: update,

@@ -656,9 +656,14 @@ RC.arrest = (function () {
   }
 
   /* Draw the skinned actors and both clipped paint variants in the hidden
-     startup frame. Building the geometry alone leaves shaders cold. */
+     startup frame. Building the geometry alone leaves shaders cold. One
+     kind a call - the officer, then the cruiser, then the cut paint - so
+     that the menu answers between them; true while there is more. */
+  var warmed = 0;
   function warmUp(cam) {
-    if (officer) return;
+    if (officer && !warmed) return false;
+    var stage = warmed++;
+    if (stage > 2) return false;
     prepare();
     var renderer = RC.core.renderer, clipping = renderer.localClippingEnabled;
     var car = RC.car.state, cruiser = RC.models.vehicles.cruiser();
@@ -671,8 +676,8 @@ RC.arrest = (function () {
     sideView.lookAt(car.pos.x, car.pos.y + 0.89, car.pos.z);
     cruiser.position.copy(car.pos);
     cruiser.rotation.y = car.heading;
-    scene.add(cruiser);
-    renderer.localClippingEnabled = true;
+    if (stage) scene.add(cruiser);
+    renderer.localClippingEnabled = stage === 2;
     officer.position.copy(car.pos);
     /* The side view also reveals double-sided mission rings. Draw both
        faces here to warm their transparent front and back passes. */
@@ -684,11 +689,15 @@ RC.arrest = (function () {
       player.position.copy(car.pos);
       player.visible = true;
     }
-    cruiserDoor.place(cruiser, car.pos, car.heading, 0.94, -1);
-    driverDoor.place(RC.car.mesh, car.pos, car.heading, 0.92, -1);
+    if (stage === 2) {
+      cruiserDoor.place(cruiser, car.pos, car.heading, 0.94, -1);
+      driverDoor.place(RC.car.mesh, car.pos, car.heading, 0.92, -1);
+    }
     try {
-      cruiserDoor.open(1);
-      driverDoor.open(1);
+      if (stage === 2) {
+        cruiserDoor.open(1);
+        driverDoor.open(1);
+      }
       renderer.render(scene, sideView);
     } finally {
       driverDoor.open(0);
@@ -707,6 +716,7 @@ RC.arrest = (function () {
         player.visible = visible;
       }
     }
+    return stage < 2;
   }
 
   /* Every car that stands around the scene, as a footprint like a wall. */

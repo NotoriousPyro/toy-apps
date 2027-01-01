@@ -1212,7 +1212,7 @@ body.map-open .health-value { left: 50% !important; top: 14px !important; z-inde
 
 /* the stolen warhead: what to do with it, unmistakably */
 #warhead-line {
-  position: fixed; left: 50%; top: 17%; transform: translateX(-50%); z-index: 30;
+  position: fixed; left: 50%; top: max(17%, 104px); transform: translateX(-50%); z-index: 30;
   width: max-content; max-width: min(520px, calc(100% - 24px)); box-sizing: border-box;
   padding: 8px 14px; border: 2px solid #ffd23a; border-radius: 6px;
   background: rgba(150, 18, 12, 0.9); color: #fff; font: bold 15px/1.35 sans-serif;
@@ -1242,6 +1242,8 @@ body.map-open :is(#launcher-line, #job-line, #garage-toast, .shop-msg,
     transform: translateY(-50%); white-space: pre-line;
   }
   body.touch-ui .combat-choice { bottom: 138px; }
+  /* at the wheel the hint stands over the Handbrake, not on it */
+  body.touch-ui:not(.on-foot) #launcher-line { top: auto; bottom: calc(20vh + 60px); transform: none; }
 }
 @media (orientation: landscape) {
   body.touch-ui .combat-choice { right: 118px; }

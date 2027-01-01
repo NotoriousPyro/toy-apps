@@ -728,6 +728,14 @@ RC.weapons = (function () {
     return true;
   }
 
+  /* What is seen where another player's bullet struck (lan/arms.js). */
+  function impact(point, normal, flesh, car) {
+    if (!scene) discover();
+    if (flesh) spawnBlood(point, null, normal.clone().negate());
+    else if (car && RC.impactSpark) RC.impactSpark.spawn(point, normal);
+    else spawnSpark(point, normal);
+  }
+
   /* What a LAN game does with a gun on this machine (lan/combat.js). */
   function knock(root, dir, at) {
     if (!scene) discover();
@@ -1729,6 +1737,7 @@ RC.weapons = (function () {
     var speed = dir.multiplyScalar(k.speed);
     speed.y += k.up;
     flying.push({ kind: kind, mesh: mesh, v: speed, t: k.fuse, dot: 0, beep: 0 });
+    if (RC.lan && RC.lan.id && RC.lanArms) RC.lanArms.thrown(kind, from, speed);
     if (!(RC.cheats && RC.cheats.infiniteAmmo)) carried[kind]--;
     heavyAt = lastFireAt = t;
     if (kind === 'launcher') noise(0.7, 5000, 250, 0.7);
@@ -1737,6 +1746,46 @@ RC.weapons = (function () {
     if (!carried[kind]) combat.holster();
     syncButton();
     return { fired: true, reason: 'ok', witnesses: report.witnesses, star: report.star };
+  }
+
+  /* How loud something at that place is here, 1 beside him. */
+  function near(at) {
+    var ps = RC.player.state, me = ps.mode === 'foot' ? ps.pos : RC.car.state.pos;
+    return Math.max(0, 1 - Math.hypot(at.x - me.x, at.z - me.z) / 80);
+  }
+
+  /* A friend's rocket, grenade or charge in the air (lan/arms.js): flown as
+     his own is, only to be seen. The explosion comes from his machine. */
+  function ghostThrow(kind, from, speed, seat) {
+    if (!camera || !scene) discover();
+    if (!scene || !RC.models.heavyWeapons || !HEAVY[kind] || kind === 'warhead') return;
+    var mesh = kind === 'launcher' ? rocketMesh() : RC.models.heavyWeapons.make(kind);
+    mesh.position.set(from.x, from.y, from.z);
+    mesh.lookAt(mesh.position.clone().sub(speed));
+    mesh.traverse(function (o) { o.userData.weaponEffect = true; });
+    scene.add(mesh);
+    flying.push({ kind: kind, mesh: mesh, v: new THREE.Vector3(speed.x, speed.y, speed.z),
+      t: HEAVY[kind].fuse, dot: 0, beep: 0, ghost: seat });
+    var loud = near(from);
+    if (loud) noise(kind === 'launcher' ? 0.7 : 0.22, kind === 'launcher' ? 5000 : 900,
+      kind === 'launcher' ? 250 : 2600, (kind === 'launcher' ? 0.7 : 0.25) * loud);
+  }
+
+  /* His explosion has gone off: his oldest of that kind still in the air
+     is it. Wherever ours has got to: a paused or slow screen lags far behind. */
+  function ghostGone(kind, seat) {
+    for (var i = 0; i < flying.length; i++) {
+      var f = flying[i];
+      if (f.ghost !== seat || HEAVY[f.kind].blast !== kind) continue;
+      scene.remove(flying.splice(i, 1)[0].mesh);
+      return;
+    }
+  }
+
+  /* the thrower's own figure does not stop what leaves his hand */
+  function thrower(object, seat) {
+    for (var o = object; o; o = o.parent) if (o.userData.lanSeat === seat) return true;
+    return false;
   }
 
   /* One short step of a thing in the air: what it meets on the way. */
@@ -1753,6 +1802,7 @@ RC.weapons = (function () {
 
   function burst(f, at) {
     scene.remove(f.mesh);
+    if (f.ghost) return;
     if (RC.blast) RC.blast.detonate(at, { kind: HEAVY[f.kind].blast, owner: 'player' });
   }
 
@@ -1764,6 +1814,7 @@ RC.weapons = (function () {
       if (!rocket) f.v.y -= 9.81 * time;
       var step = f.v.clone().multiplyScalar(time);
       var hit = step.lengthSq() > 1e-5 && meets(p, step);
+      if (hit && f.ghost && thrower(hit.object, f.ghost)) hit = null;
       var ground = RC.car.groundHeight(p.x + step.x, p.z + step.z) + (f.kind === 'tnt' ? 0.05 : 0.06);
       if (rocket) {
         if (hit) { p.copy(hit.point).addScaledVector(f.v, -0.2 / HEAVY.launcher.speed); over = true; }
@@ -1792,7 +1843,7 @@ RC.weapons = (function () {
       }
       if (f.kind === 'tnt') {
         f.beep -= dt;
-        if (f.beep <= 0) { beep(); f.beep = Math.max(0.15, f.t / 6); puff(p.clone().setY(p.y + 0.22), 0.22, 0.1, 0xff4a2a); }
+        if (f.beep <= 0) { if (!f.ghost || near(p) > 0.6) beep(); f.beep = Math.max(0.15, f.t / 6); puff(p.clone().setY(p.y + 0.22), 0.22, 0.1, 0xff4a2a); }
       }
       f.t -= dt;
       if (over || f.t <= 0) {
@@ -2332,6 +2383,9 @@ RC.weapons = (function () {
     policeCover: policeCover,
     knock: knock,
     heard: heard,
+    impact: impact,
+    ghostThrow: ghostThrow,
+    ghostGone: ghostGone,
     wounded: wounded,
     exposed: exposed,
     policeShot: policeShot,

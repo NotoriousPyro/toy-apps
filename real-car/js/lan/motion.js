@@ -21,7 +21,7 @@ RC.lanMotion = (function () {
     if (!Array.isArray(d)) return null;
     if (input) {
       if (d.length < 4 || d.length > HISTORY + 3 || !integer(d[0], 1e9) || d[0] < d.length - 3 ||
-          !integer(d[1], 31) || d[1] < 0 || !integer(d[2], 3142)) return null;
+          !integer(d[1], 127) || d[1] < 0 || !integer(d[2], 3142)) return null;
       for (var i = 3; i < d.length; i++) {
         var s = d[i];
         if (!Array.isArray(s) || s.length !== 3 || !integer(s[0], 1200) ||
@@ -32,10 +32,12 @@ RC.lanMotion = (function () {
     return d.length && d.length <= 4 && d.every(function (r) {
       return Array.isArray(r) && r.length === 8 && integer(r[0], 4) && r[0] > 0 &&
         integer(r[1], 1e9) && integer(r[2], 1500000) && integer(r[3], 100000) &&
-        integer(r[4], 1500000) && integer(r[5], 3142) && integer(r[6], 31) && r[6] >= 0 &&
+        integer(r[4], 1500000) && integer(r[5], 3142) && integer(r[6], 127) && r[6] >= 0 &&
         integer(r[7], 1e9) && r[7] >= 0;
     }) ? d : null;
   }
+
+  var stoodAt = 0;
 
   function local() {
     /* a pilot is not seen walking: his aircraft is */
@@ -44,7 +46,12 @@ RC.lanMotion = (function () {
     /* The foot controller already includes the stair height. */
     var pose = foot ? 1 | (ps.crouch ? 2 : 0) | (ps.peek ? 4 : 0) |
       (ps.lean < 0 ? 8 : ps.lean > 0 ? 16 : 0) : 0;
-    return { x: ps.pos.x, z: ps.pos.z, y: body ? body.figure.position.y : 0,
+    /* 32: knocked off his feet, with 64 on his face. His figure's height
+       is then no floor: keep the one he stood on. */
+    var fall = foot && RC.player.fallen;
+    if (fall) pose |= fall.front ? 96 : 32;
+    else if (body) stoodAt = body.figure.position.y;
+    return { x: ps.pos.x, z: ps.pos.z, y: body ? stoodAt : 0,
       h: Math.atan2(Math.sin(ps.heading), Math.cos(ps.heading)), pose: pose, m: pose & 1 };
   }
 
@@ -110,6 +117,8 @@ RC.lanMotion = (function () {
 
   function reconcile(p, ack) {
     if (!last || ack > serial) return;
+    /* in a car, or out of it before the host has heard: he says where he is */
+    if (RC.lanVehicles && RC.lanVehicles.carOf(RC.lan.id) !== null) { correction = null; return; }
     pending.splice(0, Math.max(0, pending.length - (serial - ack)));
     correction = null;
     if (!last.m || !p.m) return;

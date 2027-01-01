@@ -385,6 +385,9 @@ RC.player = (function () {
         lie ? lie.half : size ? size.x / 2 : 0.9, size ? size.z / 2 : 2.25, car);
     }
     function fleet(v) { vehicle(v.mesh, v); }
+    /* A friend's car on the move first: the index below holds it as a
+       plain solid, which would only nudge him aside. */
+    if (RC.lanVehicles && RC.lan && RC.lan.id) RC.lanVehicles.moving(vehicle);
     /* The physics index includes parked cars and the mission ambulance.
        Cruisers on patrol travel with traffic, roadblocks do not. */
     RC.car.solidsNear(pos.x, pos.z, BODY_RADIUS).forEach(function (o) {
@@ -1068,7 +1071,7 @@ RC.player = (function () {
         RC.car.health.state(mesh) === 'burnt');
     }
     function consider(mesh, cand) {
-      if (!mesh || burntCar(mesh)) return;
+      if (!mesh || burntCar(mesh) || cand.prop && cand.prop.away) return;
       var d = dist2(p.x, p.z, mesh.position.x, mesh.position.z);
       if (d <= bestD && d < r2) { bestD = d; best = cand; }
     }
@@ -1178,6 +1181,26 @@ RC.player = (function () {
     }
     prop.laid = true;
     return prop;
+  }
+
+  /* out of the town while a friend has it, and back again; true when done */
+  function stow(ex, ez, gone) {
+    var prop = gone ? hostsParked(ex, ez) :
+      props.filter(function (p) { return p.away; })[0];
+    if (!prop || !scene) return false;
+    prop.away = gone;
+    if (gone) scene.remove(prop.mesh);
+    else scene.add(prop.mesh);
+    if (RC.car && RC.car.refreshObstacles) RC.car.refreshObstacles();
+    return true;
+  }
+
+  /* where the map's parked vehicle from ex, ez stands, if it has been moved */
+  function parkedAt(ex, ez) {
+    var prop = props.filter(function (p) {
+      return p.entry && !p.away && Math.abs(p.entry.x - ex) < 0.1 && Math.abs(p.entry.z - ez) < 0.1;
+    })[0];
+    return prop ? { x: prop.mesh.position.x, z: prop.mesh.position.z, h: prop.mesh.rotation.y } : null;
   }
 
   /* those go back to their places: the host's town is new, or left */
@@ -1738,6 +1761,34 @@ RC.player = (function () {
     if (contactShadow) contactShadow.visible = false;
   }
 
+  /* the same seat for a friend's figure on their bike (lan/bikes.js) */
+  function seatRider(root, r, bike) {
+    bike.updateWorldMatrix(true, false);
+    root.position.set(0, 0, RIDE.z);
+    bike.localToWorld(root.position);
+    bike.getWorldQuaternion(root.quaternion);
+    r.armR.parent.rotation.x = RIDE.lean;
+    r.legL.rotation.x = r.legR.rotation.x = RIDE.hip;
+    r.kneeL.rotation.x = r.kneeR.rotation.x = RIDE.knee;
+    r.armL.rotation.x = r.armR.rotation.x = RIDE.shoulder;
+    r.elbowL.rotation.x = r.elbowR.rotation.x = RIDE.elbow;
+    r.legR.rotation.z = RIDE.splay;
+    r.legL.rotation.z = -RIDE.splay;
+    r.armR.rotation.z = -RIDE.arms;
+    r.armL.rotation.z = RIDE.arms;
+    if (r.grip) r.grip(1, 1);
+  }
+
+  function unseatRider(root, r) {
+    root.rotation.set(0, 0, 0);
+    r.armR.parent.rotation.x = 0;
+    ['legL', 'legR', 'kneeL', 'kneeR', 'armL', 'armR', 'elbowL', 'elbowR'].forEach(function (name) {
+      r[name].rotation.set(0, 0, 0);
+    });
+    if (r.grip) r.grip(0, 0);
+    if (r.gait) r.gait.rest();
+  }
+
   /* The driver on his way out of the seat, pulled by somebody at the door:
      k 0 seated to 1 standing where exit(side) puts him; tug 0..1 is how
      hard he holds himself back. The body stays with the moving car. */
@@ -1860,6 +1911,7 @@ RC.player = (function () {
     from = from || { at: 0, tilt: 0, spine: 0, spread: 0 };
     return {
       t: 0, keys: [from].concat(front ? FALL_FRONT : FALL_BACK), pose: from, hop: 0.24,
+      front: front,
       yaw: yaw, turn: turnTo(yaw, along), back: turnTo(along, heading === undefined ? yaw : heading)
     };
   }
@@ -2126,21 +2178,13 @@ RC.player = (function () {
     if (!dt && age < 20 && up) raise = 1;
     raise = clamp(raise + (up ? 5 : -4) * dt, 0, 1);
     var blend = smoothstep(0, 1, raise);
-    rig.grip(1, blend);
     var kick = blend * smoothstep(0, 32, age) * (1 - smoothstep(32, 190, age));
 
-    rig.armR.rotation.set(0.04 + rig.armR.rotation.x * 0.28, 0, 0.13);
-    /* down low the gun is held up off the ground */
-    rig.elbowR.rotation.set(0.32 + 1.25 * (crouch ? crouch.amount : 0), 0, 0);
-    rig.spine.rotation.y += 0.025 * blend;
-    rig.spine.rotation.x -= 0.05 * blend;
     var gun = rig.pistol;
     gun.userData.sighted = aiming && raise === 1;
-    gun.rotation.set(-Math.PI / 2, 0, 0);
+    var aim = null;
     if (blend > 0) {
-      var world = rig.spine.getWorldQuaternion(new THREE.Quaternion()).invert();
-      var aim = world.multiply(aiming ? RC.camera.aimRotation() :
-        figure.getWorldQuaternion(new THREE.Quaternion()));
+      aim = aiming ? RC.camera.aimRotation() : figure.getWorldQuaternion(new THREE.Quaternion());
       // Let the sights and the shot follow the same recovering wrist.
       var error = RC.models.playerInjury.aim;
       if (error && !otherPose()) {
@@ -2148,6 +2192,23 @@ RC.player = (function () {
         aim.multiply(new THREE.Quaternion().setFromEuler(
           new THREE.Euler(-0.048 * error, 0.034 * error * sway, 0)));
       }
+    }
+    holdPistol(rig, gun, figure, blend, aim, kick, crouch ? crouch.amount : 0);
+  }
+
+  /* The arms and the pistol in them, his own and a friend's (lan/arms.js).
+     aim: where it points in the world; blend: 0 at his side, 1 raised. */
+  function holdPistol(rig, gun, figure, blend, aim, kick, low) {
+    var scale = 1 / figure.scale.x;
+    rig.grip(1, blend);
+    rig.armR.rotation.set(0.04 + rig.armR.rotation.x * 0.28, 0, 0.13);
+    /* down low the gun is held up off the ground */
+    rig.elbowR.rotation.set(0.32 + 1.25 * low, 0, 0);
+    rig.spine.rotation.y += 0.025 * blend;
+    rig.spine.rotation.x -= 0.05 * blend;
+    gun.rotation.set(-Math.PI / 2, 0, 0);
+    if (blend > 0) {
+      aim = rig.spine.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(aim);
       var center = new THREE.Vector3(0, rig.armR.position.y, 0);
       var grip = new THREE.Vector3(0.035, 0.135, -0.445 + kick * 0.045).applyQuaternion(aim).add(center);
       /* Wrap the support fingers around the front of the firing hand. */
@@ -2548,6 +2609,8 @@ RC.player = (function () {
     get handsUp() { return !!surrender && surrender.handsUp; },
     /* true from the blast until he stands again */
     get down() { return !!fall; },
+    /* the fall under way, for friends to see (lan/motion.js) */
+    get fallen() { return fall; },
     state: state,
     clearCrouch: clearCrouch,
     toggleCrouch: toggleCrouch,
@@ -2568,9 +2631,11 @@ RC.player = (function () {
     board: board,
     alight: alight,
     loosen: loosen,
-    lay: lay, burn: burn,
+    lay: lay, burn: burn, stow: stow, parkedAt: parkedAt,
+    seatRider: seatRider, unseatRider: unseatRider,
     standBack: standBack,
     touch: isTouchDevice,
+    holdPistol: holdPistol,
     syncPistolPose: function () {
       if (state.mode === 'foot' && rig && !fall) {
         releaseGrip();
