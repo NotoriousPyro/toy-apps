@@ -2,7 +2,8 @@
  * he is out of sight.
  *
  * RC.policeSearch = { report(car), observe(sighting), known(car), described(),
- *                     next(unit, world), reset(), seat(n), forget(n), clear() }
+ *                     next(unit, world), ahead(nodes, spot), wide(), reset(), seat(n),
+ *                     forget(n), clear() }
  *
  * In a LAN game each player has a file of his own: seat(n) takes out the one
  * of seat n, and everything else is about the file that is out.
@@ -16,6 +17,10 @@ RC.policeSearch = (function () {
 
   var SWAP = 3, STEP = 8;      /* s and m: they watched him get out or in */
   var ARRIVED = 25;            /* m: a cruiser has looked at a place */
+  var GRAND = 5;               /* stars: a search of the whole district */
+  var STALL = 10, GAIN = 8;    /* s and m: getting no nearer, it gives up */
+  var WIDEN = 2.5;             /* m a second the district search grows */
+  var sweep = null;            /* that search, until the file is closed */
   var cars = new Set(), person = false, last = null, heading = null;
   var visits = new WeakMap(), round = 0, rounds = 0;
   var current = 1, shelf = {};   /* the files of the others */
@@ -26,17 +31,18 @@ RC.policeSearch = (function () {
     last = heading = null;
     visits = new WeakMap();
     round = ++rounds;
+    sweep = null;
   }
 
   function seat(n) {
     if (n === current) return;
     shelf[current] = { cars: cars, person: person, last: last, heading: heading,
-      visits: visits, round: round };
+      visits: visits, round: round, sweep: sweep };
     current = n;
     var file = shelf[n];
     if (!file) return reset();
     cars = file.cars; person = file.person; last = file.last; heading = file.heading;
-    visits = file.visits; round = file.round;
+    visits = file.visits; round = file.round; sweep = file.sweep;
   }
 
   function forget(n) {
@@ -76,8 +82,8 @@ RC.policeSearch = (function () {
 
   /* The ways he can have gone: road nodes round the last sighting, those
      ahead of where he was going first. More stars search further out. */
-  function exits(nodes, spot, stars) {
-    var reach = 60 + 40 * stars;
+  function exits(nodes, spot, stars, wider) {
+    var reach = 60 + 40 * stars + (wider || 0);
     function score(id) {
       var dx = nodes[id].x - spot.x, dz = nodes[id].z - spot.z, d = Math.hypot(dx, dz);
       var ahead = heading && d ? (dx * heading.x + dz * heading.z) / d : 0;
@@ -92,6 +98,7 @@ RC.policeSearch = (function () {
   /* Where this unit looks now, {x,z}: first the last sighting itself, then
      one way out after another, each unit taking another. */
   function next(unit, world) {
+    if (world.stars >= GRAND || sweep) return district(unit, world);
     var v = visits.get(unit);
     if (!v || v.round !== round || v.from.x !== world.spot.x || v.from.z !== world.spot.z) {
       v = { round: round, from: { x: world.spot.x, z: world.spot.z }, goal: world.spot,
@@ -105,7 +112,50 @@ RC.policeSearch = (function () {
     return v.goal;
   }
 
+  /* One car looks where he was seen. Every other takes a street of its own,
+     and another when it has looked or cannot get there. */
+  function district(unit, world) {
+    var spot = world.spot;
+    if (!sweep || sweep.from.x !== spot.x || sweep.from.z !== spot.z) {
+      sweep = { from: { x: spot.x, z: spot.z }, began: world.time, held: new Map() };
+    }
+    var v = sweep.held.get(unit);
+    function gap() { return Math.hypot(unit.x - v.goal.x, unit.z - v.goal.z); }
+    function head(goal) { v.goal = goal; v.best = gap(); v.since = world.time; }
+    function onward() {
+      var taken = new Set();
+      sweep.held.forEach(function (o, u) { if (u !== unit && !u.dead) taken.add(o.goal); });
+      var list = exits(world.nodes, spot, GRAND, (world.time - sweep.began) * WIDEN)
+        .map(function (id) { return world.nodes[id]; });
+      function fresh(n) { return n !== v.goal && !taken.has(n) && !v.been.has(n); }
+      var goal = list.find(fresh);
+      if (!goal) {
+        v.been.clear();
+        goal = list.find(fresh);
+      }
+      if (goal) { v.been.add(goal); head(goal); }
+    }
+    if (!v) {
+      v = { been: new Set() };
+      sweep.held.set(unit, v);
+      head(spot);
+      if (world.index) onward();
+    } else {
+      var d = gap();
+      if (d < v.best - GAIN) { v.best = d; v.since = world.time; }
+      if (d <= ARRIVED || world.time - v.since > STALL) onward();
+    }
+    return v.goal;
+  }
+
+  /* the likeliest way he went, for sending more cars */
+  function ahead(nodes, spot) {
+    var id = exits(nodes, spot, GRAND)[0];
+    return id ? nodes[id] : null;
+  }
+
   return {
+    ahead: ahead, wide: function () { return !!sweep; },
     report: report, observe: observe, known: known, next: next, reset: reset,
     seat: seat, forget: forget, clear: clear,
     described: function () { return person || cars.size > 0; }

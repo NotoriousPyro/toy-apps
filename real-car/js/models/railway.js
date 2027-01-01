@@ -3,7 +3,7 @@
  * Needs js/vendor/three.min.js (window.THREE); works standalone — no
  * other RC file is needed to build the meshes.
  *
- * Conventions (projects/real-car/plan.md addenda 2-3, 5): units are
+ * Conventions: units are
  * meters, +Y up, north = -Z. railTrack(length) returns ONE track: two
  * steel rails on wooden sleepers over a ballast bed, running along Z at
  * rotation.y = 0 (length axis Z, same convention as nature.js

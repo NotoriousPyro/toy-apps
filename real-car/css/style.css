@@ -1267,6 +1267,28 @@ body.map-open :is(#launcher-line, #job-line, #garage-toast, .shop-msg,
 body.in-tank #btn-fire, body.in-tank #btn-aim { display: none !important; }
 body.in-tank #btn-handbrake { display: none !important; }
 
+/* Tank sights (tank-sights.js): the fixed centre crosshair — where the
+   camera looks — and the edge cue arrow that points to the impact ring
+   when it is off-screen. Shown only while aboard (body.in-tank, toggled
+   by tank-drive.js). pointer-events none: they never eat a drag or a tap. */
+#tank-centre { display: none; position: fixed; left: 50%; top: 50%; width: 0; height: 0;
+  z-index: 11; pointer-events: none; }
+body.in-tank #tank-centre { display: block; }
+.tank-tick { position: absolute; background: rgba(255, 255, 255, 0.95);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.8), 0 0 4px rgba(0, 0, 0, 0.6); }
+.tank-t { width: 2px; height: 10px; left: -1px; top: -18px; }
+.tank-b { width: 2px; height: 10px; left: -1px; top: 8px; }
+.tank-l { width: 10px; height: 2px; left: -18px; top: -1px; }
+.tank-r { width: 10px; height: 2px; left: 8px; top: -1px; }
+.tank-dot { position: absolute; width: 4px; height: 4px; left: -2px; top: -2px;
+  border-radius: 50%; background: rgba(255, 72, 56, 0.95);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.8), 0 0 4px rgba(0, 0, 0, 0.6); }
+#tank-cue { display: none; position: fixed; left: 50%; top: 50%; width: 0; height: 0;
+  z-index: 11; pointer-events: none; border-left: 16px solid rgba(255, 181, 74, 0.95);
+  border-top: 10px solid transparent; border-bottom: 10px solid transparent;
+  filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.8)); }
+body.in-tank #tank-cue.on { display: block; }
+
 /* a phone held sideways: Paused in two columns, so that no button is cut off */
 @media (max-height: 440px) and (min-width: 500px) {
   #pause-menu .menu-box { display: grid; grid-template-columns: 1fr 1fr; width: 440px; }

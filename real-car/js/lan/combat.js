@@ -147,7 +147,7 @@ RC.lanCombat = (function () {
       } else if (hit.aircraft) {
         RC.airPursuit.damage(g.damage);
       } else if (RC.car.health) {
-        RC.car.health.damage(hit.car, g.damage);
+        RC.car.health.damage(hit.car, g.damage, null, hit.at);
       }
     });
     Object.keys(wounds).forEach(function (key) {
@@ -202,6 +202,21 @@ RC.lanCombat = (function () {
       var far = Math.hypot(p.x - at.x, p.y - at.y, p.z - at.z);
       if (far >= inner && far < outer && RC.blast.clear(at, p)) dent(c.driver, cars * (1 - far / radius));
     });
+  }
+
+  /* A tank shell of the host's town has struck obj. True when that is a
+     friend or the car one drives. */
+  function shelled(obj, amount, dir) {
+    if (!host() || !RC.lan.id) return false;
+    var cars = occupied();
+    for (var o = obj; o; o = o.parent) {
+      var car = cars.filter(function (c) { return c.mesh === o && c.driver !== RC.lan.id; })[0];
+      if (car) dent(car.driver, amount);
+      else if (o.userData.lanSeat) wound(o.userData.lanSeat, 110, dir.x, dir.z);
+      else continue;
+      return true;
+    }
+    return false;
   }
 
   /* ---- what a player does, and sees ---- */
@@ -310,5 +325,5 @@ RC.lanCombat = (function () {
   }
 
   return { init: init, update: update, fired: fired, boom: boom, blasted: blasted,
-    officer: officer, judge: judge };
+    officer: officer, judge: judge, shelled: shelled };
 })();

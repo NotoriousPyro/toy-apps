@@ -5,7 +5,7 @@ RC.aircraftHulls = (function () {
   'use strict';
 
   var meshes = [], cache = new WeakMap();
-  var plane = [], heli = [];
+  var plane = [], heli = [], jet = [];
 
   function box(parts, part, x, halfWidth, bottom, top, front, back) {
     parts.push({ part: part, x: x, y: (bottom + top) / 2, z: (front + back) / 2,
@@ -23,6 +23,21 @@ RC.aircraftHulls = (function () {
   box(plane, 'elevator', 0, 1.8, 1.44, 1.54, 3.13, 4.09);
   box(plane, 'fin', 0, 0.07, 1.49, 2.8, 3.15, 4.2);
   box(plane, 'nose wheel', 0, 0.07, 0, 0.93, -2.02, -1.62);
+
+  box(jet, 'radome', 0, 0.3, 1.45, 2.1, -6.9, -5.3);
+  box(jet, 'nose', 0, 0.62, 1.2, 2.2, -5.3, -3.5);
+  box(jet, 'cockpit', 0, 0.78, 1.12, 3.1, -3.5, -0.7);
+  box(jet, 'body', 0, 1.33, 0.96, 2.5, -0.7, 3.2);
+  box(jet, 'nozzle', 0, 0.66, 1.15, 2.3, 3.2, 5.75);
+  box(jet, 'nose wheel', 0, 0.1, 0, 1.25, -4.16, -3.64);
+  box(jet, 'wing', 0, 4.7, 1.66, 1.8, 0.9, 2.9);
+  box(jet, 'strake', 0, 2.4, 1.66, 1.8, -1.2, 0.9);
+  box(jet, 'tailplane', 0, 2.75, 1.62, 1.72, 3.6, 5.75);
+  [-1, 1].forEach(function (s) {
+    box(jet, 'wheel', s * 1.25, 0.13, 0, 1.25, 0.99, 1.71);
+    box(jet, 'tank', s * 2.4, 0.17, 1.13, 1.66, -0.05, 3.2);
+    box(jet, 'fin', s * 0.95, 0.36, 2.1, 4, 3, 4.95);
+  });
 
   box(heli, 'nose', 0, 0.4, 0.76, 1.56, -2.55, -2.15);
   box(heli, 'nose', 0, 0.72, 0.56, 1.99, -2.15, -1.7);
@@ -60,7 +75,7 @@ RC.aircraftHulls = (function () {
   function volumes(mesh) {
     var data = cache.get(mesh);
     if (!data) {
-      var parts = mesh.name === 'helicopter' ? heli : plane;
+      var parts = mesh.name === 'helicopter' ? heli : mesh.name === 'fighter-jet' ? jet : plane;
       data = { parts: parts, matrix: null, boxes: parts.map(function (p) { return { part: p.part }; }) };
       cache.set(mesh, data);
     }

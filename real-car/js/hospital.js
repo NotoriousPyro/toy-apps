@@ -1,7 +1,7 @@
 /* The lobby stays in the world. Only the two centre leaves move. */
 RC.hospital = (function () {
   'use strict';
-  var building, leaves, travel = 0;
+  var building, leaves, inner, travel = 0, back = 0;
 
   function locate(scene) {
     if (building && building.parent && building.parent.parent === scene) return true;
@@ -9,9 +9,12 @@ RC.hospital = (function () {
     building = world && world.getObjectByName('hospital');
     if (!building) return false;
     leaves = [];
+    inner = [];
     building.traverse(function (o) {
       if (o.userData.slide) leaves.push(o);
+      if (o.userData.stairDoor) inner.push(o);
     });
+    back = 0;
     travel = 0;
     return true;
   }
@@ -32,11 +35,20 @@ RC.hospital = (function () {
     var open = near || (job && (job.phase === 'wheel' || job.phase === 'unload'));
     var next = open ? Math.min(1, travel + dt * 2.5) : Math.max(0, travel - dt * 1.6);
     if (next !== travel) slide(next);
+    /* the pair to the stairs, at the back of reception */
+    var at = Math.abs(p.x - b.x) < 2.6 && Math.abs(p.z - (b.z + building.userData.size.z / 2 - 5.8)) < 2.2 &&
+      player.mode === 'foot';
+    var then = Math.max(0, Math.min(1, back + (at ? dt * 2.5 : -dt * 1.6)));
+    if (then === back) return;
+    back = then;
+    inner.forEach(function (leaf) { leaf.position.x = leaf.userData.stairDoor * (0.69 + back * 1.3); });
   }
 
   function inLobby(p) {
     if (!building || !p) return false;
     var front = building.position.z + building.userData.size.z / 2;
+    /* where it has come down there is no room to be in */
+    if (RC.buildingDamage && RC.buildingDamage.fallenAt(building, p.x, p.z)) return false;
     return Math.abs(p.x - building.position.x) < 8.9 && p.z < front && p.z > front - 5.8;
   }
 

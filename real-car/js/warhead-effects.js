@@ -3,7 +3,8 @@
  * running out, the roar when the sound gets there, a glow and haze that fade.
  *
  * RC.warheadEffects = { start(at, stages), update(dt), reset(),
- *                       frontAt(t), arrival(metres), state }
+ *                       frontAt(t), arrival(metres), rise(t), state }
+ * rise: metres the middle of the cap stands up, slower by far than the wave.
  * frontAt and arrival are the one timing of the wave, for whatever harms by
  * it: stages are blast-effects.js's [wait s, radius m] rings, and beyond the
  * last one the front runs on, slowing. */
@@ -13,7 +14,9 @@ RC.warheadEffects = (function () {
 
   var STAGES = [[0, 22], [0.7, 44], [1.6, 70]];
   var BEYOND = 350, SLOWING = 9;     /* m past the last ring, s */
-  var LASTS = 75, FADE = 55;         /* s */
+  var LASTS = 130, FADE = 100;       /* s */
+  var CLIMB = 23, SPREAD = 14;       /* s: how slowly the cap goes up, and out */
+  var REACHED = 260;                 /* m: warhead-wave.js bursts windows this far */
   var FAR = 480;                     /* m: further off it is drawn nearer, as large */
   var BANG = 340;                    /* m/s */
 
@@ -39,6 +42,8 @@ RC.warheadEffects = (function () {
     var last = stages[stages.length - 1], share = (metres - last[1]) / BEYOND;
     return share < 1 ? last[0] - SLOWING * Math.log(1 - share) : null;
   }
+
+  function rise(t) { return 16 + 175 * (1 - Math.exp(-t / CLIMB)); }
 
   /* lumpy noise, made once: looked up, it costs a fraction of working it out
      in every pixel of a few hundred puffs */
@@ -88,7 +93,7 @@ RC.warheadEffects = (function () {
       transparent: true, depthWrite: false,
       blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
       uniforms: { grain: { value: grain() }, floor: { value: 0 }, eye: { value: new THREE.Vector3() }, near: { value: 1 },
-        sun: { value: new THREE.Vector3(0.4, 0.8, 0.3) }, day: { value: 1 } },
+        sun: { value: new THREE.Vector3(0.4, 0.8, 0.3) }, day: { value: 1 }, time: { value: 0 } },
       vertexShader: 'uniform vec3 eye; uniform float near, floor; varying float vHigh;\n' +
         'attribute vec3 at; attribute vec4 tint; attribute vec3 shape;\n' +
         'varying vec2 vUv; varying vec4 vTint; varying vec2 vShape;\n' +
@@ -100,17 +105,19 @@ RC.warheadEffects = (function () {
         /* how far over the street this corner is, in puff sizes */
         'float camUp = viewMatrix[1][1];\n' +
         'vHigh = (at.y + position.y * shape.x * camUp - floor) / shape.x; }',
-      fragmentShader: 'uniform vec3 sun; uniform float day; uniform sampler2D grain;\n' +
+      fragmentShader: 'uniform vec3 sun; uniform float day, time; uniform sampler2D grain;\n' +
         'varying vec2 vUv; varying vec4 vTint; varying vec2 vShape; varying float vHigh;\n' +
-        'void main() { float n = texture2D(grain, vUv * 0.3 + vShape.x * 0.137).r;\n' +
-        'float r = length(vUv) + (n - 0.5) * 0.55;\n' +
+        /* two sizes of lumps, the small ones boiling up through the large */
+        'void main() { float n = mix(texture2D(grain, vUv * 0.3 + vShape.x * 0.137).r,\n' +
+        '  texture2D(grain, vUv * 0.75 + vec2(vShape.x * 0.31, -time * 0.018)).r, 0.4);\n' +
+        'float r = length(vUv) + (n - 0.5) * 0.7;\n' +
         /* nothing reaches the corners of its square, or ends in a line on the ground */
         'float a = vTint.a * smoothstep(1.0, 0.45, r) * smoothstep(1.0, 0.7, length(vUv))\n' +
         '  * smoothstep(0.0, 0.45, vHigh);\n' +
         'if (a < 0.004) discard;\n' +
         'vec3 up = normalize((viewMatrix * vec4(sun, 0.0)).xyz);\n' +
         'vec3 face = normalize(vec3(vUv + (n - 0.5) * 0.7, sqrt(max(0.0, 1.0 - dot(vUv, vUv)))));\n' +
-        'vec3 colour = vTint.rgb * (0.5 + 0.65 * max(dot(face, up), 0.0) + 0.3 * (n - 0.5)) * day;\n' +
+        'vec3 colour = vTint.rgb * (0.54 + 0.72 * max(dot(face, up), 0.0) + 0.45 * (n - 0.5)) * day;\n' +
         'float heat = vShape.y * smoothstep(0.25, 0.75, n + vShape.y * 0.35);\n' +
         'colour = mix(colour, mix(vec3(1.0, 0.36, 0.06), vec3(1.0, 0.9, 0.55), heat * n), heat);\n' +
         'gl_FragColor = vec4(colour, a); }'
@@ -204,7 +211,8 @@ RC.warheadEffects = (function () {
     live = { at: { x: at.x, y: RC.car.groundHeight(at.x, at.z), z: at.z }, t: 0, heard: false,
       exposure: RC.core.renderer.toneMappingExposure,
       ring: bits(some(130)), core: bits(some(45)), stem: bits(some(80)), skirt: bits(some(34)),
-      front: bits(some(90)), haze: bits(some(18)), lumps: bits(some(120)) };
+      front: bits(some(90)), haze: bits(some(80)), lumps: bits(some(120)),
+      billows: bits(some(36)), ash: bits(some(90)) };
     draw(0);
   }
 
@@ -215,22 +223,34 @@ RC.warheadEffects = (function () {
 
   function draw() {
     var t = live.t, o = live.at, b = built, fade = 1 - ease(FADE, LASTS, t);
-    var top = 16 + 175 * (1 - Math.exp(-t / 10));          /* the cap's middle */
-    var wide = 20 + 52 * (1 - Math.exp(-t / 6));
-    var hot = Math.exp(-t / 4.5), pale = ease(4, 30, t);
-    var r = 0.34 + 0.24 * pale, g = 0.27 + 0.27 * pale, bl = 0.23 + 0.29 * pale;
+    var top = rise(t);                                     /* the cap's middle */
+    var wide = 20 + 74 * (1 - Math.exp(-t / SPREAD));
+    var hot = Math.exp(-t / 8), pale = ease(8, 48, t), inner = Math.exp(-t / 24);
+    var r = 0.34 + 0.38 * pale, g = 0.27 + 0.41 * pale, bl = 0.23 + 0.43 * pale;
     var s = b.smoke, turn = t * 0.04;
     s.begin();
     /* the cap: a ring that rolls, up through the middle and out over the top */
     live.ring.forEach(function (p) {
-      var a = p[0] * 6.283 * 7 + turn, roll = p[1] * 6.283 - t * (0.25 + 0.5 * Math.exp(-t / 12));
-      var tube = wide * (0.3 + 0.14 * p[2]), out = wide * 0.66 + Math.cos(roll) * tube;
-      s.add(o.x + Math.cos(a) * out, o.y + top + Math.sin(roll) * tube * 0.85, o.z + Math.sin(a) * out,
-        wide * (0.24 + 0.13 * p[3]), r, g, bl, 0.9 * fade,
-        hot * (0.5 + 0.8 * p[2]) + 0.25 * Math.exp(-t / 11) * (Math.sin(roll) < -0.4 ? 1 : 0), p[3] * 40);
+      var a = p[0] * 6.283 * 7 + turn, roll = p[1] * 6.283 - t * (0.16 + 0.34 * Math.exp(-t / 26));
+      var tube = wide * (0.3 + 0.14 * p[2]), out = wide * 0.86 + Math.cos(roll) * tube;
+      /* dark underneath and inside, where the fire still shows through */
+      var lit = 0.78 + 0.3 * Math.sin(roll);
+      var under = Math.max(0, -Math.sin(roll) - 0.3) * (0.7 + 0.3 * Math.sin(t * 2.3 + p[3] * 40));
+      s.add(o.x + Math.cos(a) * out, o.y + top + Math.sin(roll) * tube * 0.7, o.z + Math.sin(a) * out,
+        wide * (0.2 + 0.13 * p[3]), r * lit, g * lit, bl * lit, 0.9 * fade,
+        hot * (0.5 + 0.8 * p[2]) + inner * under, p[3] * 40);
+    });
+    /* billows swelling out of the top of the cap, each its own round head */
+    live.billows.forEach(function (p) {
+      var a = p[0] * 6.283 * 5 + turn * 0.6, over = 0.25 + 1.2 * p[1];
+      var swell = 1 + 0.16 * Math.sin(t * (0.25 + 0.3 * p[3]) + p[2] * 6.283);
+      var out = wide * (0.3 + 0.95 * Math.cos(over)) * swell;
+      s.add(o.x + Math.cos(a) * out, o.y + top + wide * 0.42 * Math.sin(over) * swell, o.z + Math.sin(a) * out,
+        wide * (0.17 + 0.09 * p[2]) * swell, r * 1.22, g * 1.2, bl * 1.18, 0.95 * fade * ease(0.4, 2, t),
+        hot * p[3] * 0.7, p[2] * 40);
     });
     live.core.forEach(function (p) {
-      var a = p[1] * 6.283 + turn, out = wide * 0.7 * Math.sqrt(p[2]);
+      var a = p[1] * 6.283 + turn, out = wide * 0.9 * Math.sqrt(p[2]);
       s.add(o.x + Math.cos(a) * out, o.y + top + wide * (0.5 - 0.45 * p[2]) * (0.4 + p[0]),
         o.z + Math.sin(a) * out, wide * (0.3 + 0.12 * p[3]), r * 1.08, g * 1.08, bl * 1.08,
         0.9 * fade, hot * p[3], p[3] * 40);
@@ -247,28 +267,38 @@ RC.warheadEffects = (function () {
         Math.exp(-t / 6) * p[3] * (0.3 + u), p[3] * 40);
     });
     /* a collar of white cloud the rising air leaves round the stem */
-    var collar = 0.4 * ease(3, 7, t) * (1 - ease(20, 34, t));
+    var collar = 0.4 * ease(7, 16, t) * (1 - ease(44, 72, t));
     live.skirt.forEach(function (p) {
       var a = p[0] * 6.283 + turn, out = wide * (0.72 + 0.25 * p[1]);
       s.add(o.x + Math.cos(a) * out, o.y + top * 0.6 + (p[2] - 0.5) * 6 - out * 0.08,
         o.z + Math.sin(a) * out, wide * 0.19, 0.82, 0.83, 0.86, collar * fade, 0, p[3] * 40);
     });
-    var reach = frontAt(t), dust = (1 - ease(5, 14, t)) * ease(0, 0.15, t);
+    var reach = frontAt(t), dust = (1 - ease(9, 20, t)) * ease(0, 0.15, t);
     live.front.forEach(function (p) {
       var a = p[0] * 6.283, out = reach * (1 - 0.1 * p[1]), size = 7 + reach * 0.04 + 4 * p[2];
       var x = o.x + Math.cos(a) * out, z = o.z + Math.sin(a) * out;
       s.add(x, RC.car.groundHeight(x, z) + size * (0.3 + 0.4 * p[1]), z, size,
         0.66, 0.57, 0.45, 0.66 * dust, 0, p[3] * 40);
     });
-    var haze = 0.34 * ease(3, 12, t) * fade;
+    /* the dust it raised hangs over all the streets it reached */
+    var haze = 0.2 * ease(3, 14, t) * fade, covered = Math.min(reach, REACHED);
     live.haze.forEach(function (p) {
-      var a = p[0] * 6.283 + t * 0.02 * (p[3] - 0.5), out = (25 + t * 0.8) * (0.3 + 1.5 * p[1]);
-      s.add(o.x + Math.cos(a) * out, o.y + 5 + 14 * p[2], o.z + Math.sin(a) * out, 16 + 12 * p[3],
-        0.46, 0.39, 0.33, haze, 0, p[3] * 40);
+      var a = p[0] * 6.283 + t * 0.004 * (p[3] - 0.5), out = 15 + (covered - 15) * Math.sqrt(p[1]);
+      var x = o.x + Math.cos(a) * out, z = o.z + Math.sin(a) * out, size = 24 + 20 * p[3];
+      s.add(x, RC.car.groundHeight(x, z) + size * (0.04 + 0.08 * p[2]), z, size, 0.74, 0.64, 0.5, haze, 0, p[3] * 40);
+    });
+    /* ash coming down out of the cap, drifting off on the wind */
+    var ash = ease(10, 22, t) * fade;
+    live.ash.forEach(function (p) {
+      var a = p[0] * 6.283, out = 110 * Math.sqrt(p[1]);
+      var high = 45 - (p[2] * 45 + t * (0.9 + p[3])) % 45;
+      var x = o.x + Math.cos(a) * out + t * 0.35 + Math.sin(t * 0.7 + p[3] * 30) * 1.5;
+      var z = o.z + Math.sin(a) * out + Math.cos(t * 0.5 + p[2] * 30) * 1.5;
+      s.add(x, o.y + high, z, 0.22 + 0.25 * p[3], 0.2, 0.18, 0.17, 0.85 * ash, 0, p[3] * 40);
     });
     s.end();
     b.glow.begin();
-    b.glow.add(o.x, o.y + top * 0.75, o.z, wide * 3, 1, 0.55, 0.2, 0.55 * Math.exp(-t / 12) * fade, 0, 3);
+    b.glow.add(o.x, o.y + top * 0.75, o.z, wide * 3, 1, 0.55, 0.2, 0.55 * inner * fade, 0, 3);
     b.glow.add(o.x, o.y + top, o.z, wide * 1.3, 1, 0.8, 0.45, 0.8 * Math.exp(-t / 2.5), 0, 11);
     b.glow.end();
   }
@@ -319,6 +349,7 @@ RC.warheadEffects = (function () {
     }
     var night = RC.daycycle && RC.daycycle.isNight && RC.daycycle.isNight();
     built.smoke.material.uniforms.day.value = night ? 0.4 : 1;
+    built.smoke.material.uniforms.time.value = live.t;
     built.smoke.material.uniforms.floor.value = built.glow.material.uniforms.floor.value = live.at.y;
     if (RC.core.sun) {
       built.smoke.material.uniforms.sun.value.copy(RC.core.sun.position).sub(RC.core.sun.target.position).normalize();
@@ -340,6 +371,6 @@ RC.warheadEffects = (function () {
     built.debris.visible = false;
   }
 
-  return { start: start, update: update, reset: reset, frontAt: frontAt, arrival: arrival,
+  return { start: start, update: update, reset: reset, frontAt: frontAt, arrival: arrival, rise: rise,
     get state() { return live && { t: live.t, at: live.at }; } };
 })();

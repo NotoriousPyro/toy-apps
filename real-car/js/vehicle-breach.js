@@ -14,7 +14,7 @@
  *                                  the share of speed kept
  * .floorAt(x, z)                   floor height in a breached home, or null
  * .gaps(home)                      holes [{ x0, x1, z0, z1 }], home's frame
- * .clear() */
+ * .clear(shell)                    every hole, or that one house's, closed */
 window.RC = window.RC || {};
 RC.vehicleBreach = (function () {
   'use strict';
@@ -244,6 +244,11 @@ RC.vehicleBreach = (function () {
 
   var api = { open: open, solids: solids, strike: strike, drive: drive, floorAt: floorAt, room: room, gaps: gaps,
     breached: function (shell) { return holes.has(shell); },
-    clear: function () { holes.clear(); changes++; } };
+    /* one house, or all of them */
+    clear: function (only) {
+      if (only) holes.delete(only);
+      else holes.clear();
+      changes++;
+    } };
   return api;
 })();

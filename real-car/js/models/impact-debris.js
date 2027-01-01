@@ -240,9 +240,23 @@ RC.impactDebris = (function () {
     });
   }
 
+  /* pieces lying where near(position) says so shrink to nothing */
+  function sweep(near) {
+    batches.forEach(function (g) {
+      for (var i = 0; i < g.mesh.count; i++) {
+        var p = g.pieces[i];
+        if (!near(p.pos)) continue;
+        p.scale.set(0, 0, 0);
+        p.sleep = false;
+        write(g, p);
+        p.sleep = true;
+      }
+    });
+  }
+
   function clear() {
     batches.forEach(function (g) { g.mesh.count = g.shade.count = g.next = 0; });
   }
 
-  return { init: init, emit: emit, update: update, clear: clear };
+  return { init: init, emit: emit, update: update, clear: clear, sweep: sweep };
 })();

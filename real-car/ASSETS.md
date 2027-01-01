@@ -124,7 +124,7 @@ carried into the packed emissive fields (the cars' taillights).
 | `character-kid-b` (Mint `realistic-kid`: standing child in a t-shirt, trousers and sneakers; gltfpack edge-collapse to ~5000 tris, 512px JPEG colormap, baked to 1.41 m) | https://mint.gg/free-3d-models/realistic-kid | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
 | `character-kid-c` (Mint `kid-basketball-player`: standing child in play clothes holding a basketball in front; gltfpack edge-collapse to ~5000 tris, 512px JPEG colormap, baked to 1.50 m) | https://mint.gg/free-3d-models/kid-basketball-player | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
 
-Note: Mint generates these models with AI (per reviewer note). The
+Note: Mint generates these models with AI. The
 CC0 dedication applies to the generated output.
 
 Mint download mechanics: `GET

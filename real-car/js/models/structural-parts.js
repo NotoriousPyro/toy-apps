@@ -275,15 +275,16 @@ RC.structuralParts = (function () {
     }
   }
 
-  function clear() {
-    homes.forEach(function (s) {
+  function clear(only) {
+    homes.forEach(function (s, home) {
+      if (only && home !== only) return;
+      homes.delete(home);
       (s.scraps || []).forEach(function (o) {
         if (o.parent) o.parent.remove(o);
         o.traverse(function (m) { if (m.geometry) m.geometry.dispose(); });
       });
     });
-    homes.clear();
-    loose = [];
+    loose = loose.filter(function (p) { return p.obj.parent; });
   }
 
   return {

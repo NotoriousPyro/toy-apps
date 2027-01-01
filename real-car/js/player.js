@@ -58,7 +58,7 @@
  * limbs, so without it he looks pasted onto the road.
  *
  * Input: movement reads RC.core.input.state() (WASD/arrows and the HUD
- * touch pedals together); Shift walks instead of running; enter/exit
+ * touch pedals together); he walks, Shift runs; enter/exit
  * come from a keydown listener on the inputMap enterExit key (guarded
  * to the play state) and from the module's own touch button placed on
  * the inputMap enterExitButton rect, shown on phone/coarse pointers
@@ -73,12 +73,13 @@ window.RC = window.RC || {};
 RC.player = (function () {
   'use strict';
 
-  var WALK_SPEED = 1.6;        /* m/s with Shift held */
-  var RUN_SPEED = 4.2;         /* m/s default gait */
+  var WALK_SPEED = 2.0;        /* m/s default gait, a brisk walk */
+  var RUN_SPEED = 6.5;         /* m/s with Shift held, a sprint */
   var FREE_TURN = 10;          /* rad/s he turns to the way pressed */
   var CAMERA_TRAIL = 0.6;       /* rad/s the camera swings after him at most */
   var BACK_SPEED = 1.2;        /* m/s walking backwards */
   var FOOT_ACCEL = 9;          /* m/s^2 toward the target gait */
+  var FOOT_BRAKE = 20;         /* m/s^2 slowing down: he stops where he is told */
   var AIM_TURN = 10;          /* rad/s he turns onto the aim line while aiming */
   var ENTER_RADIUS = 3;        /* m, nearest car enter range */
   var BODY_RADIUS = 0.3;       /* m he keeps from a wall */
@@ -106,6 +107,7 @@ RC.player = (function () {
   var footY = 0;               /* eased ground height under his feet */
   var faceYaw = null;           /* the line he faces while aiming or guarding */
   var faced = false;            /* he is on it: his body follows it exactly */
+  var steered = null;           /* the direction held, and the view it was pressed in */
   var fleers = [];
   var props = [];               /* static enterable cars he left standing */
   var consumed = {};            /* parked entry key -> { mesh, entry } */
@@ -195,6 +197,8 @@ RC.player = (function () {
   /* Ground height under a point, reusing the car's kerb query
      (RC.car.groundHeight) instead of duplicating the raycast. */
   function groundAt(x, z) {
+    var ward = RC.hospitalFloors ? RC.hospitalFloors.floorAt(x, z) : null;
+    if (ward !== null) return ward;
     /* floors, porches and doorsteps of the homes */
     var floor = RC.homes ? RC.homes.floorAt(x, z) : null;
     if (floor !== null) return floor;
@@ -339,7 +343,7 @@ RC.player = (function () {
   /* Work in the vehicle's frame. Remove just the overlap with the
      nearest face or corner, leaving the step along the door intact. */
   function slidePastCars(from, pos) {
-    if (RC.homes && RC.homes.active) return;
+    if (RC.homes && RC.homes.active || RC.hospitalFloors && RC.hospitalFloors.active) return;
     var hit = false;
     function slide(x, z, c, s, hx, hz, car) {
       if (fall) return;
@@ -406,6 +410,8 @@ RC.player = (function () {
   /* One step from `from` to `pos` that ends at walls and slides along
      them; changes pos. The four homes keep their own walls and doors. */
   function stopAtWalls(from, pos) {
+    /* the hospital's stairs and upper floors, for him alone */
+    if (pos === state.pos && RC.hospitalFloors && RC.hospitalFloors.move(from, pos)) return;
     if (RC.homes) RC.homes.move(from, pos);
     if (RC.homes && RC.homes.active) return;
     var length = Math.hypot(pos.x - from.x, pos.z - from.z);
@@ -433,6 +439,18 @@ RC.player = (function () {
   }
 
   var peekDelay = 0;
+
+  /* The way "ahead" points for a direction held. Where the camera stands
+     aside from a post or a cupboard, it is the view on screen when the
+     direction was pressed, and it stays that way until another one is: a
+     camera moving by itself bends no walk. Turning the view by hand does. */
+  function walkBasis(off, camLook, heading) {
+    if (!camLook || typeof camLook.moveYaw !== 'number') return heading;
+    if (!steered || Math.abs(Math.atan2(Math.sin(off - steered.off), Math.cos(off - steered.off))) > 0.35) {
+      steered = { off: off, swing: camLook.swing || 0 };
+    }
+    return camLook.moveYaw + steered.swing;
+  }
 
   function clearCrouch() {
     state.crouch = state.peek = false;
@@ -850,6 +868,8 @@ RC.player = (function () {
     if (state.mode === 'bail') return null;
     if (state.mode === 'tank') return { text: 'Exit', run: RC.tankDrive.leave };
     if (fall || !state.pos || (RC.flight && RC.flight.active())) return null;
+    /* upstairs the ambulance below is out of reach */
+    if (RC.hospitalFloors && RC.hospitalFloors.upstairs) return null;
     var bunker = RC.armyBunker.action(state.pos);
     if (bunker) return bunker;
     if (RC.homes) {
@@ -2035,6 +2055,7 @@ RC.player = (function () {
   }
 
   function reset() {
+    if (RC.hospitalFloors) RC.hospitalFloors.reset();
     clearCrouch();
     surrender = null;
     releaseGrip();
@@ -2201,9 +2222,12 @@ RC.player = (function () {
   function holdPistol(rig, gun, figure, blend, aim, kick, low) {
     var scale = 1 / figure.scale.x;
     rig.grip(1, blend);
-    rig.armR.rotation.set(0.04 + rig.armR.rotation.x * 0.28, 0, 0.13);
+    /* at his side the gun arm swings and bends with the walk, a little less
+       than the free one; raised it is held still */
+    rig.armR.rotation.set(0.04 + rig.armR.rotation.x * (0.75 - 0.47 * blend), 0, 0.13);
+    var bent = 0.12 + 0.7 * rig.elbowR.rotation.x;
     /* down low the gun is held up off the ground */
-    rig.elbowR.rotation.set(0.32 + 1.25 * low, 0, 0);
+    rig.elbowR.rotation.set(bent + (0.32 - bent) * blend + 1.25 * low, 0, 0);
     rig.spine.rotation.y += 0.025 * blend;
     rig.spine.rotation.x -= 0.05 * blend;
     gun.rotation.set(-Math.PI / 2, 0, 0);
@@ -2244,6 +2268,11 @@ RC.player = (function () {
     if (!active && surrender.weight === 0) surrender = null;
   }
 
+  /* He walks; Shift, or the phone stick pushed right out, makes him run. */
+  function footSpeed(keys, stick) {
+    return keys.ShiftLeft || keys.ShiftRight || stick && stick.len >= 0.6 ? RUN_SPEED : WALK_SPEED;
+  }
+
   function update(dt) {
     if (surrender) surrender.restore();
     if (fall || state.mode !== 'foot') surrender = null;
@@ -2255,6 +2284,7 @@ RC.player = (function () {
     var injuryYaw = state.heading;
     var injury = RC.models.playerInjury.update(dt, injuryYaw);
     if (RC.hospital) RC.hospital.update(scene, state, dt);
+    if (RC.hospitalFloors) RC.hospitalFloors.update(scene, state, dt);
     restock(dt);
 
     if (bail) {
@@ -2362,7 +2392,6 @@ RC.player = (function () {
     var inp = (RC.core && RC.core.input && RC.core.input.state) ?
       RC.core.input.state() : { steer: 0, throttle: 0, brake: 0 };
     var keys = (RC.core && RC.core.input && RC.core.input.keys) || {};
-    var walking = !!(keys.ShiftLeft || keys.ShiftRight);
     var guarding = RC.combatInput.unarmed && RC.combatInput.guarding;
     var aiming = !RC.combatInput.unarmed && RC.weapons.state.aiming;
     var defensive = aiming || guarding;
@@ -2370,6 +2399,7 @@ RC.player = (function () {
     var target = 0;
     var stick = RC.core && RC.core.input && RC.core.input.touch &&
       RC.core.input.touch.stick;
+    var gait = footSpeed(keys, stick);
     var camLook = RC.camera && typeof RC.camera.look === 'function' ?
       RC.camera.look() : null;
     var attackers = guarding && RC.melee ? RC.melee.opponents.filter(function (o) {
@@ -2381,16 +2411,17 @@ RC.player = (function () {
       /* Aimed: he faces the reticle line (the camera's aim yaw) and
          moves relative to it — W/S along the aim, A/D strafes, the
          stick walks where it points seen from the aim camera. */
-      if (inp.throttle) target = walking ? WALK_SPEED : RUN_SPEED;
+      if (inp.throttle) target = gait;
       else if (inp.brake) target = -BACK_SPEED;
-      state.running = !!inp.throttle && !walking;
+      state.running = !!inp.throttle && gait === RUN_SPEED;
       if (camLook && typeof camLook.worldYaw === 'number') aimYaw = camLook.worldYaw;
       if (guarding && camLook && camLook.moveYaw !== null) aimYaw = camLook.moveYaw;
+      steered = null;
       if (faceYaw === null) faced = false;
       if (faced) aimYaw += assist;
       faceYaw = aimYaw;
       if (stick) {
-        target = walking || stick.len < 0.6 ? WALK_SPEED : RUN_SPEED;
+        target = gait;
         state.running = target === RUN_SPEED;
       }
     } else {
@@ -2405,19 +2436,21 @@ RC.player = (function () {
       state.running = false;
       if (ahead || right) {
         var off = Math.atan2(-right, ahead);
-        var basis = camLook && typeof camLook.moveYaw === 'number' ?
-          camLook.moveYaw : state.heading;
-        var want = basis + off;
+        var want = walkBasis(off, camLook, state.heading) + off;
         var turn = Math.atan2(Math.sin(want - state.heading), Math.cos(want - state.heading));
         state.heading += clamp(turn, -FREE_TURN * dt, FREE_TURN * dt);
-        target = walking || (stick && stick.len < 0.6) ? WALK_SPEED : RUN_SPEED;
+        target = gait;
         state.running = target === RUN_SPEED;
         /* turning right round he pivots first and then sets off */
         target *= Math.max(0.2, Math.cos(turn));
-        if (RC.camera && typeof RC.camera.trail === 'function') {
+        /* indoors the view does not come round by itself: holding a side
+           would walk him in circles among the furniture */
+        var indoors = RC.homes && RC.homes.active || RC.hospitalFloors && RC.hospitalFloors.active ||
+          RC.hospital && RC.hospital.inLobby(state.pos) || RC.armyBunker && RC.armyBunker.inside(state.pos);
+        if (!indoors && RC.camera && typeof RC.camera.trail === 'function') {
           RC.camera.trail(Math.sin(off) * CAMERA_TRAIL * dt);
         }
-      }
+      } else steered = null;
     }
     var stair = RC.homes && RC.homes.stairAt(fromX, fromZ);
     /* One tread per weight transfer. Limit the approach too, including
@@ -2426,6 +2459,12 @@ RC.player = (function () {
     var stairSpeed = stair && RC.models.bedStep.stairSpeed(stair, quickStair);
     if (stair) {
       target = clamp(target, -stairSpeed, stairSpeed);
+      state.running = false;
+    }
+    /* and no running on the hospital's stairs */
+    if (RC.hospitalFloors && RC.hospitalFloors.stairs) {
+      target = clamp(target, -BACK_SPEED, WALK_SPEED);
+      state.speed = clamp(state.speed, -BACK_SPEED, WALK_SPEED);
       state.running = false;
     }
     /* he takes it slowly getting on and off a bed, and walking on one */
@@ -2448,7 +2487,7 @@ RC.player = (function () {
     }
     var accel = FOOT_ACCEL * dt;
     if (state.speed < target) state.speed = Math.min(target, state.speed + accel);
-    else if (state.speed > target) state.speed = Math.max(target, state.speed - accel);
+    else if (state.speed > target) state.speed = Math.max(target, state.speed - FOOT_BRAKE * dt);
 
     if (state.crouch) {
       state.running = false;
@@ -2461,9 +2500,8 @@ RC.player = (function () {
          steer strafes, the stick overrides with its own direction */
       var afx = -Math.sin(aimYaw), afz = -Math.cos(aimYaw);
       var arx = Math.cos(aimYaw), arz = -Math.sin(aimYaw);
-      var strafe = walking ? WALK_SPEED : RUN_SPEED;
-      var mvX = afx * state.speed + arx * inp.steer * strafe;
-      var mvZ = afz * state.speed + arz * inp.steer * strafe;
+      var mvX = afx * state.speed + arx * inp.steer * gait;
+      var mvZ = afz * state.speed + arz * inp.steer * gait;
       if (stick) {
         var offA = Math.atan2(-stick.x, stick.y);
         var sa = aimYaw + offA;
@@ -2507,7 +2545,8 @@ RC.player = (function () {
       }
     }
     stopAtWalls({ x: fromX, z: fromZ }, state.pos);
-    if (RC.pedestrians && !(RC.homes && RC.homes.active)) {
+    if (RC.pedestrians && !(RC.homes && RC.homes.active) &&
+        !(RC.hospitalFloors && RC.hospitalFloors.active)) {
       RC.pedestrians.meetPlayer({ x: fromX, z: fromZ }, state.pos, dt);
     }
     slidePastCars({ x: fromX, z: fromZ }, state.pos);
@@ -2567,7 +2606,7 @@ RC.player = (function () {
     if (rig && injury && !(climb && climb.active)) injury.pose(rig);
     if (rig) poseSurrender(dt);
     if (RC.camera && typeof RC.camera.update === 'function') {
-      var up = RC.homes ? RC.homes.height() : 0;
+      var up = RC.hospitalFloors && RC.hospitalFloors.height || (RC.homes ? RC.homes.height() : 0);
       RC.camera.update(dt, {
         pos: up ? new THREE.Vector3(state.pos.x, state.pos.y + up, state.pos.z) : state.pos,
         heading: faceYaw !== null ? faceYaw : state.heading,

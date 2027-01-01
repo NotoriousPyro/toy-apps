@@ -10,19 +10,21 @@
  *   opts.boards '#..' the paint of a wall clad in boards: the break then shows
  *               board ends and splintered wood, no brick
  *   opts.base   the height of the ground floor
- *   opts.real   true where the ground floor is the house's own furnished one */
+ *   opts.real   true where the ground floor is the house's own furnished one
+ *   opts.storey the height from floor to floor, 2.7 unless given
+ *   opts.bare   floors and torn edges only: no paint, no furniture */
 (function () {
   'use strict';
   window.RC = window.RC || {};
   RC.models = RC.models || {};
 
-  var STOREY = 2.7;
   var PAINT = ['#d9cdb2', '#bcc6b8', '#d3b9aa', '#c3ccd1', '#e2dccb'];
   var CLOTH = ['#8a5560', '#6d7f72', '#4b5c66', '#b08a4a'];
   var SIDES = [['x0', -1, 0], ['x1', 1, 0], ['z0', 0, -1], ['z1', 0, 1]];
   var material = null;
 
   function create(opts) {
+    var STOREY = opts.storey || 2.7;
     var at = [], colour = [], up = [], paint = new THREE.Color(), seed = 1;
     function random() { seed = seed * 16807 % 2147483647; return seed / 2147483647; }
     var unit = new THREE.BoxGeometry(1, 1, 1).toNonIndexed(), v = new THREE.Vector3();
@@ -71,7 +73,7 @@
           /* no paper left standing where the wall itself has gone */
           var lined = function (k) {
             var wall = !level && bay.walls && bay.walls[k];
-            return !is[k] && !(wall && wall.broken);
+            return !opts.bare && !is[k] && !(wall && wall.broken);
           };
           if (lined('x0')) box(x0 + 0.03, y + high / 2, cz, 0.06, high, d, css, 0.86);
           if (lined('x1')) box(x1 - 0.03, y + high / 2, cz, 0.06, high, d, css, 0.86);
@@ -79,7 +81,7 @@
           if (lined('z1')) box(cx, y + high / 2, z1 - 0.03, w, high, 0.06, css, 0.72);
         }
         open.forEach(function (side) { torn(side, y, high, own); });
-        if (!own) furnish(open[0], y, level);
+        if (!own && !opts.bare) furnish(open[0], y, level);
       }
 
       /* the break: the wall's own thickness, ragged, and what carried it */

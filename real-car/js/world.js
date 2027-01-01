@@ -12,7 +12,7 @@
  *   markings.js   road textures, lines, stop lines
  *   street.js     guardrails, gantries, barriers, streetlights
  *
- * Interface (plan.md): RC.world = {
+ * Interface: RC.world = {
  *   init(scene), startPose(), nearestRoad(pos), pointAt(t),
  *   lightState(id, dir?, atMs?), stopLineDist(nodeId, fromNodeId),
  *   graph, points, halfWidth, laneOffset,

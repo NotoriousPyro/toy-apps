@@ -697,12 +697,17 @@ RC.models.fracturedWall = (function () {
     return made;
   }
 
+  function restoreBody(body) {
+    var wall = walls.get(body);
+    if (wall && (wall.faces || wall.batch)) restore(wall);
+  }
+
   function clear() {
     nearby.forEach(function (wall) { if (wall.faces || wall.batch) restore(wall); });
     active.length = 0;
   }
 
-  return { register: register, strike: strike, punch: punch, update: update, clear: clear, collapse: collapse,
+  return { restore: restoreBody, register: register, strike: strike, punch: punch, update: update, clear: clear, collapse: collapse,
     shatter: shatter,
     pieces: function (body) { var wall = walls.get(body); return wall && wall.pieces; } };
 })();

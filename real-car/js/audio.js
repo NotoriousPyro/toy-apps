@@ -1,4 +1,4 @@
-/* Real Car — audio: the RC.audio interface (plan.md) backed by the
+/* Real Car — audio: the RC.audio interface backed by the
  * synthesized WebAudio module RC.synth (js/sounds/synth.js). No external
  * audio files; everything is oscillators and generated noise.
  *
@@ -96,7 +96,7 @@
  * synth's canon horn (392/494 Hz triangles, low-pass 2200 Hz, gain
  * 0.12, attack 0.010 s, release 0.080 s, minimum 0.12 s, maximum 1.5 s
  * per press); the merged input map has no horn control yet, so nothing
- * calls it in game — a documented seam for the input task.
+ * calls it in game — a documented seam for an input binding.
  *
  * Button clicks follow one rule: one click per button
  * activation, every button except Fire, sounded on PRESS (pointerdown)

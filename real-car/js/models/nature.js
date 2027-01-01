@@ -142,16 +142,6 @@
     return mesh;
   }
 
-  function triangle(parent, points, material, name) {
-    var geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
-    geometry.computeVertexNormals();
-    var mesh = new THREE.Mesh(geometry, material);
-    mesh.name = name;
-    parent.add(mesh);
-    return mesh;
-  }
-
   /* Merge transformed geometries that share one material into a single
      BufferGeometry. Each item is {geo, matrix}; the matrix is baked into
      the vertices (normals through the normal matrix), the inputs are
@@ -226,73 +216,10 @@
     return Math.abs(Math.floor(Number(variant) || 0)) % 3;
   }
 
-  /* barn(): 20x12 m red barn, gable roof, loft door on -z (doorSide). */
-  function barn() {
-    var group = new THREE.Group();
-    var red = standard({ color: 0x8f3f2c, roughness: 0.85 });
-    var gable = standard({ color: 0x8f3f2c, roughness: 0.85, side: THREE.DoubleSide });
-    var roof = standard({ color: 0x4b4642, roughness: 0.9 });
-    var white = standard({ color: 0xf1eee4, roughness: 0.75 });
-    var dark = standard({ color: 0x3b2723, roughness: 0.9 });
-
-    box(group, 20, 5.5, 12, red, 0, 2.75, 0, 'barn_walls');
-    triangle(group, [-10, 5.5, -6, 10, 5.5, -6, 0, 8, -6], gable, 'gable_front');
-    triangle(group, [-10, 5.5, 6, 0, 8, 6, 10, 5.5, 6], gable, 'gable_rear');
-
-    var angle = Math.atan2(2.5, 10.5);
-    var slope = Math.sqrt(10.5 * 10.5 + 2.5 * 2.5);
-    var leftRoof = box(group, slope, 0.18, 13, roof, -5.25, 6.75, 0, 'roof_left');
-    leftRoof.rotation.z = angle;
-    var rightRoof = box(group, slope, 0.18, 13, roof, 5.25, 6.75, 0, 'roof_right');
-    rightRoof.rotation.z = -angle;
-    box(group, 0.24, 0.16, 13.1, roof, 0, 8.0, 0, 'roof_ridge');
-
-    [-1, 1].forEach(function (side) {
-      box(group, 0.25, 5.5, 0.25, white, side * 9.85, 2.75, -5.85, 'trim_front_' + side);
-      box(group, 0.25, 5.5, 0.25, white, side * 9.85, 2.75, 5.85, 'trim_rear_' + side);
-    });
-    box(group, 4.0, 4.0, 0.12, dark, 0, 2.0, -6.06, 'barn_door');
-    box(group, 0.18, 4.2, 0.10, white, -2.1, 2.1, -6.14, 'door_frame_left');
-    box(group, 0.18, 4.2, 0.10, white, 2.1, 2.1, -6.14, 'door_frame_right');
-    box(group, 4.4, 0.18, 0.10, white, 0, 4.15, -6.14, 'door_frame_top');
-    beam(group, [-1.9, 0.15, -6.16], [1.9, 3.85, -6.16], 0.12, white, 'door_brace_a');
-    beam(group, [1.9, 0.15, -6.16], [-1.9, 3.85, -6.16], 0.12, white, 'door_brace_b');
-    box(group, 1.4, 1.0, 0.10, dark, 0, 6.35, -6.08, 'loft_window');
-    box(group, 0.10, 1.2, 0.08, white, -0.75, 6.35, -6.15, 'loft_frame_left');
-    box(group, 0.10, 1.2, 0.08, white, 0.75, 6.35, -6.15, 'loft_frame_right');
-    box(group, 1.6, 0.10, 0.08, white, 0, 5.80, -6.15, 'loft_frame_bottom');
-    box(group, 1.6, 0.10, 0.08, white, 0, 6.90, -6.15, 'loft_frame_top');
-    box(group, 0.08, 1.0, 0.08, white, 0, 6.35, -6.15, 'loft_frame_vertical');
-    box(group, 1.4, 0.08, 0.08, white, 0, 6.35, -6.15, 'loft_frame_horizontal');
-
-    group.userData.doorSide = '-z';
-    group.userData.overhang = { x: 0.5, z: 0.5 };
-    return finish(group, 'barn', { length: 12, width: 20, height: 8 });
-  }
-
-  /* silo(): 10 m diameter, 18 m concrete body with dome and bands, hatch on -z. */
-  function silo() {
-    var group = new THREE.Group();
-    var concrete = standard({ color: 0x7f878c, roughness: 0.9, metalness: 0.08, flatShading: true });
-    var domeMaterial = standard({ color: 0x9aa3a8, roughness: 0.65, metalness: 0.25, flatShading: true });
-    var dark = standard({ color: 0x555d61, roughness: 0.7, metalness: 0.35 });
-
-    cylinder(group, 5, 5, 18, concrete, 0, 9, 0, 20, 'silo_body');
-    var dome = new THREE.Mesh(
-      new THREE.SphereGeometry(5, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2),
-      domeMaterial
-    );
-    dome.name = 'silo_dome';
-    dome.position.y = 18;
-    group.add(dome);
-    [3, 9, 15].forEach(function (y, index) {
-      cylinder(group, 5.06, 5.06, 0.12, dark, 0, y, 0, 20, 'silo_band_' + index);
-    });
-    box(group, 1.4, 2.0, 0.12, dark, 0, 1.4, -5.03, 'silo_hatch');
-
-    group.userData.doorSide = '-z';
-    return finish(group, 'silo', { length: 10, width: 10, height: 23 });
-  }
+  /* barn() and silo(): models/residential-detail.js builds them. The barn is
+     20x12 m with its doors on -z, the silo 10 m across with its hatch there. */
+  function barn() { return window.RC.models.residentialDetail.barn(); }
+  function silo() { return window.RC.models.residentialDetail.silo(); }
 
   /* fence(length): post-and-rail run along Z, variant doubles as length.
      The posts and both rails share one wood material, so the whole run

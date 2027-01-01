@@ -28,6 +28,7 @@ RC.ambulanceJobs = (function () {
      'unload', 'wheel' */
   var state = { phase: 'none', call: null, fare: 0, comfort: 1 };
   var wait = FIRST, t = 0, standing = 0, empty = 0, last = null, health = 0, warned = 0;
+  var heading = null;
   var amb = null, cot = null, crew = null, way = [], metres = 0, lastId = '', api;
 
   function car() { return RC.player.state.car && RC.player.state.car.mesh; }
@@ -41,11 +42,14 @@ RC.ambulanceJobs = (function () {
   }
 
   function hospital() {
+    var tent = RC.triageTent && RC.triageTent.door;
+    if (tent) return tent;
     return RC.minimap3d.destinations().filter(function (d) { return d.id === 'hospital'; })[0];
   }
 
   /* which way the entrance faces: away from the middle of the building */
   function outward(door) {
+    if (door.half) return { x: 0, z: 1 };    /* the tent opens to the street */
     var b = RC.data.pois.hospital.building;
     var x = door.x - b.x, z = door.z - b.z, far = Math.hypot(x, z) || 1;
     return { x: x / far, z: z / far };
@@ -65,7 +69,7 @@ RC.ambulanceJobs = (function () {
   function roomBehind() {
     var door = hospital(), n = outward(door), rear = amb.userData.size.z / 2;
     var half = RC.data.pois.hospital.building;
-    var wide = Math.abs((door.x - half.x) * n.x + (door.z - half.z) * n.z) + 6;
+    var wide = door.half ? door.half + 1 : Math.abs((door.x - half.x) * n.x + (door.z - half.z) * n.z) + 6;
     return [-1.1, 1.1].every(function (x) {
       return [rear, rear + ROOM].every(function (z) {
         var p = around(x, z), dx = p.x - door.x, dz = p.z - door.z;
@@ -236,7 +240,8 @@ RC.ambulanceJobs = (function () {
         var p = state.phase;
         return p === 'going' ? 'Patient down on ' + state.call.place + ': pull up just past them' :
           p === 'lift' || p === 'toDoors' || p === 'load' ? 'Brake held until the paramedics have loaded the patient' :
-          p === 'carrying' ? 'Drive the patient to the hospital, gently \u00b7 $' + state.fare :
+          p === 'carrying' ? 'Drive the patient to the ' +
+            (hospital().half ? 'tent outside the ruined hospital' : 'hospital') + ', gently \u00b7 $' + state.fare :
           p === 'unload' ? 'Brake held until the patient is unloaded' :
           'Wait while the patient is taken in';
       },
@@ -326,6 +331,7 @@ RC.ambulanceJobs = (function () {
           state.phase = 'carrying';
           health = RC.car.health.of(amb);
           last = null;
+          heading = hospital();
           guide(bay(), 'Hospital');
         }
       } else {
@@ -334,6 +340,11 @@ RC.ambulanceJobs = (function () {
         if (t >= 1.1) wheelIn();
       }
     } else if (p === 'carrying') {
+      /* the hospital came down on the way: lead him to the tent */
+      if (hospital().x !== heading.x || hospital().z !== heading.z) {
+        heading = hospital();
+        guide(bay(), 'Hospital');
+      }
       if (!driving()) { last = null; return; }
       feel(dt);
       if (standing > 0.6 && atDoor() && roomBehind()) {

@@ -1,7 +1,7 @@
 /* Real Car — car: the player sedan (RC.models.sedan) and its driving
  * physics, tuned by RC.data.tuning.car and RC.data.physicsTuning.
  *
- * Interface (plan.md): RC.car = { init(scene), reset(pos, heading),
+ * Interface: RC.car = { init(scene), reset(pos, heading),
  * update(dt, input), state, mesh, maxSpeed } plus setCockpitView(bool)
  * used by the camera module. state = { pos: THREE.Vector3, heading,
  * speed (m/s, negative = reversing), rpm, gear (1..5) } plus steer and
@@ -794,6 +794,11 @@ RC.car = (function () {
   function ruinSolids(o) {
     var damage = RC.buildingDamage, level = !!(o.obj && o.obj.parent && o.obj.parent.isLOD);
     var body = level ? o.obj.parent : o.obj;
+    /* the garage is stopped by its walls: one goes with the bay it stands in */
+    if (o.obj && o.obj.name === 'garage-wall') {
+      var garage = o.obj.parent.parent;
+      return damage && damage.fallen(garage) && damage.fallenAt(garage, o.x, o.z) ? [] : null;
+    }
     var stamp = body && body.userData.damageStamp;
     if (!damage || !stamp || !damage.fallen(body)) return null;
     if (level) return [];      /* the drawn levels share the building's own box */
@@ -2597,6 +2602,15 @@ RC.car = (function () {
     RC.models.wheelDamage.repair(car);
   }
 
+  /* wall marks where near(position) says so (building-restoration.js) */
+  function sweepMarks(near) {
+    wallMarks = wallMarks.filter(function (mark) {
+      if (!near(mark.position)) return true;
+      if (mark.parent) mark.parent.remove(mark);
+      return false;
+    });
+  }
+
   function clearDamageVisuals() {
     var i;
     for (i = 0; i < dents.length; i++) if (dents[i].parent) dents[i].parent.remove(dents[i]);
@@ -2983,10 +2997,13 @@ RC.car = (function () {
     e.fire = fireEffect(e, { size: 2, spread: 0 });
   }
 
-  function damageHealth(root, amount, chain) {
+  /* at: where it struck; blast: an explosion at `at`, set off from `from` */
+  function damageHealth(root, amount, chain, at, blast, from) {
     /* another player's car: its own machine says when it breaks */
     if (!(amount > 0) || !root || root.userData.lanGhost) return;
-    amount *= root.userData.armour || 1;
+    /* armour takes its own share, and shows where it was struck */
+    if (root.userData.plate) amount = root.userData.plate(amount, at, blast, from);
+    if (!(amount > 0)) return;
     var e = healthEntry(root, true);
     if (!e || e.state !== 'ok') return;   /* burning and burnt cars take no more */
     e.health = Math.max(0, e.health - amount);
@@ -3027,9 +3044,12 @@ RC.car = (function () {
       if (!p) continue;
       var m = middle(p);
       if (!sees(m)) continue;
-      var distance = Math.hypot(m.x - x, m.y - at.y, m.z - z);
+      /* a long tank is struck at its side, not at its middle */
+      var spot = target.userData.near ? target.userData.near(at) : m;
+      var distance = Math.hypot(spot.x - x, spot.y - at.y, spot.z - z);
       if (distance < radius) {
-        damageHealth(target, damage * (1 - distance / radius), chain);
+        damageHealth(target, damage * (1 - distance / radius), chain, at, true,
+          source && source.position);
       }
     }
     function thrown(px, pz) {
@@ -3153,7 +3173,7 @@ RC.car = (function () {
   function warnOfFire(dt) {
     var ps = RC.player && RC.player.state;
     var playing = ps && RC.app && RC.app.getState && RC.app.getState() === 'play';
-    var inCar = playing && (ps.mode === 'driving' || ps.mode === 'passenger');
+    var inCar = playing && (ps.mode === 'driving' || ps.mode === 'passenger' || ps.mode === 'tank');
     var own = inCar ? healthEntry(drivenRoot(), false) : null;
     var text = '', urgent = false, nearest = null, far = Infinity;
     healthEntries.forEach(function (e) {
@@ -3163,7 +3183,8 @@ RC.car = (function () {
     });
     if (own && own.state === 'burning') {
       var touch = document.body && document.body.classList.contains('touch-ui');
-      text = (own.fire && own.fire.spread ? 'CAR ON FIRE' : 'SMOKE — THE CAR IS CATCHING FIRE') +
+      var name = ps.mode === 'tank' ? 'TANK' : 'CAR';
+      text = (own.fire && own.fire.spread ? name + ' ON FIRE' : 'SMOKE — THE ' + name + ' IS CATCHING FIRE') +
         ' · GET OUT (' + (touch ? 'Exit' : 'F') + ')';
       urgent = true;
     } else if (playing && !inCar && far < NEAR_FIRE) {
@@ -3658,6 +3679,7 @@ RC.car = (function () {
     solidsNear: solidsNear,
     refreshSolids: function () { if (obstacles) buildObstacles(); },
     shoveStanding: shoveStanding,
+    sweepMarks: sweepMarks,
     blast: blast,
     addDynamicStatic: addDynamicStatic,
     removeDynamicStatic: removeDynamicStatic,

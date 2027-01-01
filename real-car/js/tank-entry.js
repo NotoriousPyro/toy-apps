@@ -37,7 +37,7 @@ RC.tankEntry = (function () {
     var units = (RC.armyResponse && RC.armyResponse.units) || [];
     for (var i = 0; i < units.length; i++) {
       var tank = units[i].tank, s = tank.state;
-      if (Math.abs(s.speed) > STILL) continue;
+      if (Math.abs(s.speed) > STILL || RC.car.health.state(tank.group) !== 'ok') continue;
       var dx = pos.x - s.pos.x, dz = pos.z - s.pos.z;
       var x = dx * Math.cos(s.heading) - dz * Math.sin(s.heading);
       var z = dx * Math.sin(s.heading) + dz * Math.cos(s.heading);

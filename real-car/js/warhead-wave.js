@@ -175,6 +175,23 @@ RC.warheadWave = (function () {
     fires = [];
   }
 
-  return { start: start, update: update, reset: reset,
+  /* its rubble and fires where near(position) says so */
+  function sweep(near) {
+    var m = new THREE.Matrix4(), at = new THREE.Vector3(), none = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (var i = 0; rubble && i < rubble.count; i++) {
+      rubble.getMatrixAt(i, m);
+      if (!near(at.setFromMatrixPosition(m))) continue;
+      rubble.setMatrixAt(i, none);
+      rubble.instanceMatrix.needsUpdate = true;
+    }
+    fires = fires.filter(function (fire) {
+      if (!near(fire.group.position)) return true;
+      RC.core.scene.remove(fire.group);
+      RC.carFirefx.remove(fire);
+      return false;
+    });
+  }
+
+  return { start: start, update: update, reset: reset, sweep: sweep,
     get state() { return live && { t: live.t, left: live.queue.length, struck: live.struck, over: live.over }; } };
 })();

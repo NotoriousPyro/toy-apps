@@ -538,6 +538,7 @@ RC.hud = (function () {
     phoneSection.appendChild(el('h2', '', 'Phone'));
     phoneSection.appendChild(controlRow('Navigation', 'Tap the map to enlarge it, then Plan a trip'));
     phoneSection.appendChild(controlRow('Steer', 'Left and Right buttons'));
+    phoneSection.appendChild(controlRow('On foot', 'Move the stick. Push it right out, or hold Run, to run'));
     phoneSection.appendChild(controlRow('Drive', 'Gas pedal'));
     phoneSection.appendChild(controlRow('Brake / reverse', 'Brake pedal'));
     phoneSection.appendChild(controlRow('Handbrake', 'Hold the Handbrake button'));
@@ -561,6 +562,7 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Navigation', 'N, or click the map to enlarge it'));
     computerSection.appendChild(controlRow('Drive', 'W or Up arrow'));
     computerSection.appendChild(controlRow('Steer', 'A / D or Left / Right arrow'));
+    computerSection.appendChild(controlRow('On foot', 'W A S D or arrows to walk. Hold Shift to run'));
     computerSection.appendChild(controlRow('Brake / reverse', 'S or Down arrow'));
     computerSection.appendChild(controlRow('Handbrake', 'Hold Space (or Shift)'));
     computerSection.appendChild(controlRow('Horn', 'H'));
@@ -1420,7 +1422,7 @@ RC.hud = (function () {
     updateActionButtons(carState);
     /* On foot the driving instruments step aside (style.css body.on-foot):
        no speedo, speed or gear to read, and the phone Handbrake button
-       becomes the Walk modifier it actually is (player.js: Shift walks);
+       becomes the Run modifier it actually is (player.js: Shift runs);
        the Horn button hides there (style.css) — it drives nothing on foot.
        The four car pedals hide on foot too (style.css): one movement
        stick bottom-left drives walking through the same touch flags. */
@@ -1451,7 +1453,7 @@ RC.hud = (function () {
          only outside cockpit view, where the 3D dash owns the bottom */
       document.body.classList.toggle('cockpit-view', cockpit);
       if (handbrakeLabelEl) {
-        handbrakeLabelEl.textContent = onFoot ? 'Walk' : 'Handbrake';
+        handbrakeLabelEl.textContent = onFoot ? 'Run' : 'Handbrake';
       }
       applyDriveRects(onFoot, cockpit);
       /* a drag held across the mode switch must not keep walking or

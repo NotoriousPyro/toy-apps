@@ -793,7 +793,7 @@ RC.homes = (function () {
       var shut = home.front, angle = door(home).angle;
       for (var t = 0.1; t < best; t += 0.08) {
         if (Math.abs(a.z + uz / len * t - shut.z) < 1.1 &&
-            leafDistance(home, angle, a.x + ux / len * t, a.z + uz / len * t) < 0.07) best = t;
+            leafDistance(home, angle, a.x + ux / len * t, a.z + uz / len * t) < 0.25) best = t;
       }
     }
     return Math.max(0, best);

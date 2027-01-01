@@ -8,7 +8,7 @@
  * The primitive box builders below are the far view of the same vehicles on
  * weak machines (car-lod.js), and stand in when road-cars.js is missing.
  *
- * Conventions (projects/real-car/plan.md addenda 2-3, 5): units are
+ * Conventions: units are
  * meters, +Y up, north = -Z; every vehicle faces -Z at rotation.y = 0
  * with its origin at the ground center (finish() centers the built
  * bounds and puts their bottom at Y=0).

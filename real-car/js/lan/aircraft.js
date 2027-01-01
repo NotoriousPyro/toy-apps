@@ -5,8 +5,9 @@
  * shares the end of it.
  *
  * A row is [craft, x, y, z, heading, pitch, roll, speed, flags], lengths in
- * centimetres and headings in milliradians. The craft are numbered in the
- * order flight.js finds them, the same on every machine.
+ * centimetres and headings in milliradians; the flags carry the throttle in
+ * tenths above their three bits. The craft are numbered in the order
+ * flight.js finds them, the same on every machine.
  *
  * RC.lanAircraft = { init(), update(dt), rideable(craft), ride(craft),
  *                    leave(), riding, dials(own) } */
@@ -14,8 +15,10 @@ window.RC = window.RC || {};
 RC.lanAircraft = (function () {
   'use strict';
 
-  var PERIOD = 0.1, FASTEST = 90, SLACK = 8, DOOR = 8, SEATS = 4;
-  var PILOTED = 1, GROUNDED = 2, BURNT = 4;
+  /* SLACK covers rows that arrive bunched: a jet covers 10 m from one to the
+     next, and a pilot refused is put out in mid-air */
+  var PERIOD = 0.1, FASTEST = 90, SLACK = 24, DOOR = 8, SEATS = 4;
+  var PILOTED = 1, GROUNDED = 2, BURNT = 4, THROTTLE = 8;
 
   var said = {};            /* by craft: the last row heard or accepted, when, and whose */
   var crew = [];            /* [passenger, craft] as the host has them */
@@ -34,7 +37,8 @@ RC.lanAircraft = (function () {
   function row(i, piloted) {
     var c = crafts()[i], p = c.mesh.position, r = c.mesh.rotation;
     return [i, cm(p.x), cm(p.y), cm(p.z), mrad(c.yaw), mrad(r.x), mrad(r.z), cm(c.speed),
-      (piloted ? PILOTED : 0) | (c.grounded ? GROUNDED : 0) | (c.burnt ? BURNT : 0)];
+      (piloted ? PILOTED : 0) | (c.grounded ? GROUNDED : 0) | (c.burnt ? BURNT : 0) |
+      THROTTLE * Math.round((c.power || 0) * 10)];
   }
 
   function still(i) {
@@ -59,7 +63,8 @@ RC.lanAircraft = (function () {
     said[i] = { row: r, by: by, at: performance.now() };
     c.remote = piloted ? by : null;
     var to = { x: r[1] / 100, y: r[2] / 100, z: r[3] / 100, yaw: r[4] / 1000, pitch: r[5] / 1000,
-      roll: r[6] / 1000, speed: r[7] / 100, grounded: !!(flags & GROUNDED) };
+      roll: r[6] / 1000, speed: r[7] / 100, grounded: !!(flags & GROUNDED),
+      power: Math.floor(flags / THROTTLE) / 10 };
     if (burnt) {
       if (c.burnt) return;
       RC.flight.pose(c, to, 0);
@@ -86,11 +91,18 @@ RC.lanAircraft = (function () {
   function glide(c, dt) {
     var m = c.mesh, t = c.to, k = Math.min(1, dt * 12), p = m.position;
     if (!t) return;
+    /* what was said is a moment old and moving: carried on until the next */
+    var on = t.speed * dt, level = Math.cos(t.pitch) * on;
+    if (performance.now() - said[crafts().indexOf(c)].at < 3000 * PERIOD) {
+      t.x -= Math.sin(t.yaw) * level;
+      t.z -= Math.cos(t.yaw) * level;
+      if (!t.grounded) t.y += Math.sin(t.pitch) * on;
+    }
     if (Math.hypot(t.x - p.x, t.y - p.y, t.z - p.z) > 12) k = 1;
     function turn(from, to) { return from + Math.atan2(Math.sin(to - from), Math.cos(to - from)) * k; }
     RC.flight.pose(c, { x: p.x + (t.x - p.x) * k, y: p.y + (t.y - p.y) * k, z: p.z + (t.z - p.z) * k,
       yaw: turn(c.yaw, t.yaw), pitch: turn(m.rotation.x, t.pitch), roll: turn(m.rotation.z, t.roll),
-      speed: t.speed, grounded: t.grounded }, dt);
+      speed: t.speed, grounded: t.grounded, power: t.power }, dt);
   }
 
   function showRotor(d) {
@@ -190,7 +202,7 @@ RC.lanAircraft = (function () {
     }
     var c = crafts()[i], old = said[i];
     var w = id === 1 ? RC.player.state.pos : RC.lanMotion.player(id);
-    if (!c || !old || !(old.row[8] & PILOTED) || old.by === id || !w || had || !still(i) || flownBy(id)) return;
+    if (!c || c.mesh.userData.jet || !old || !(old.row[8] & PILOTED) || old.by === id || !w || had || !still(i) || flownBy(id)) return;
     var door = doorOf(old.row);
     if (Math.hypot(w.x - door.x, w.z - door.z) > DOOR) return;
     seats.register(i, c.mesh, SEATS);
@@ -239,7 +251,7 @@ RC.lanAircraft = (function () {
   /* may I get in beside the pilot? (flight.js offers it at the door) */
   function rideable(c) {
     var i = crafts().indexOf(c);
-    return riding === null && !!c.remote && still(i) &&
+    return riding === null && !!c.remote && !c.mesh.userData.jet && still(i) &&   /* one seat */
       crew.filter(function (s) { return s[1] === i; }).length < SEATS - 1;
   }
 
@@ -357,7 +369,7 @@ RC.lanAircraft = (function () {
   }
   function craftNo(v) { return v >= 0 && v < 8; }
   function player(v) { return v === 1 || v === 2 || v === 3 || v === 4; }
-  function validRow(r) { return whole(r, 9, 9) && craftNo(r[0]) && r[8] >= 0 && r[8] < 8 ? r : null; }
+  function validRow(r) { return whole(r, 9, 9) && craftNo(r[0]) && r[8] >= 0 && r[8] < THROTTLE * 11 ? r : null; }
   function validRotor(d) { return whole(d, 6, 16) && craftNo(d[0]) ? d : null; }
 
   function init() {

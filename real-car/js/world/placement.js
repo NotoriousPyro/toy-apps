@@ -573,6 +573,11 @@ RC.worldParts.placement = function (W) {
       }
     }
 
+    if (M.fighterJet) {
+      M.fighterJet.place(W.root);
+      RC.aircraftHulls.register(M.fighterJet.jet);
+    }
+
     if (M.railway && M.railway.railTrackPair) {
       /* two visual-only tracks, z=-560..-340 (sec.7), placed as one
          paired batch (plain parts merged across the pair, each track
