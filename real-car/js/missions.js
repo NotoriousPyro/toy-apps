@@ -12,10 +12,10 @@
  * feeds the objective line. All three are polled, so this module never
  * pushes into the HUD and script order never matters.
  *
- * Canon: player texts and flow rules from mission-texts.md (data in
- * RC.data.missions), spots and radii from map-layout.md sec.9 (data in
- * RC.data.pois), the ambulance route from map-layout.md sec.10 (node
- * ids resolved against RC.world.graph at runtime).
+ * Player texts and flow rules: data in
+ * RC.data.missions; spots and radii: data in
+ * RC.data.pois; the ambulance route: node
+ * ids resolved against RC.world.graph at runtime.
  *
  * Intro run: while the intro has not been seen and the player drives
  * (app state 'play'), the hospital marker shows and the objective line
@@ -34,13 +34,13 @@
  * destination marker, Not now closes the card and keeps it closed
  * until the car has left the marker. One quest active at a time,
  * replayable, no fail state. Passing shows RC.app.showPassed with the
- * canon success text and saves completion (RC.save.markQuestCompleted);
+ * success text and saves completion (RC.save.markQuestCompleted);
  * Continue returns to free roam. restartActive() re-arms the active
  * quest for the pause menu Restart wiring. Card keys are ignored while
  * the game is paused.
  *
  * Ambulance Escort: on start, an ambulance (RC.models.vehicles.
- * ambulance) drives the sec.10 node route hospital -> clinic one way
+ * ambulance) drives the fixed node route hospital -> clinic one way
  * (node ids from RC.data.routes.ambulanceRoute), kept in the right
  * lane with the same offset convention as traffic. If the player falls
  * more than 60 m behind, it waits at the next turn. Success is a
@@ -65,8 +65,8 @@ window.RC = window.RC || {};
 RC.missions = (function () {
   'use strict';
 
-  var STOP_KMH = 5;        /* quest markers trigger on stop, canon */
-  var FOLLOW_M = 60;      /* ambulance escort follow distance, canon */
+  var STOP_KMH = 5;        /* quest markers trigger on stop */
+  var FOLLOW_M = 60;      /* ambulance escort follow distance */
   var AMB_SPEED = 11;     /* m/s, about 40 km/h */
   var AMB_TURN = 1.2;     /* rad/s, back to its route after a crash */
   var MARKER_Y = 0.06;    /* above road paint (0.03) and ribbons (0.02) */
@@ -74,7 +74,7 @@ RC.missions = (function () {
   var COLOR_GIVER = 0xffb84d;
   var COLOR_DEST = 0x7ddf7d;
 
-  /* Ambulance Escort route, map-layout.md sec.10: hospital marker,
+  /* Ambulance Escort route: hospital marker,
      then these graph nodes in order, then the clinic marker. Fallback
      for when RC.data.routes.ambulanceRoute is absent. */
   var ESCORT_NODES = ['C33', 'C32', 'C31', 'C41', 'C51', 'C52', 'C53',

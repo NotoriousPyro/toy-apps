@@ -3,9 +3,8 @@
  * RC.data.arrestDialogue = { beats, lines }
  *
  * The spoken lines of a police bust, beat by beat, as plain text ready to
- * wire into the arrest sequence. Text only - no voice acting. Canon:
- * arrest-dialogue.md (the beat-by-beat design with stable ids); every line
- * id there is an entry in `lines` below, verbatim.
+ * wire into the arrest sequence. Text only - no voice acting. Every line
+ * id is stable and is an entry in `lines` below.
  *
  * Pure data, classic script, self-registers on window.RC. No THREE, no DOM.
  *
@@ -14,7 +13,7 @@
  * player character's spoken answers.
  *
  * Beats run in order; `beats` lists the line ids of each beat in play
- * order. Wiring rules from the canon doc:
+ * order. Wiring rules :
  * - A compliant player hears approach, orderOut and busted only.
  * - Staying seated is not resistance: the officer opens the door and pulls
  *   the player out (pullOut), and never shoots.
@@ -24,10 +23,10 @@
  * - The on-foot variant reuses the resist and shot beats unchanged; the
  *   busted line ends the sequence either way.
  * - The wiring chooses which optional lines play.
- * - The Busted screen that ends the sequence keeps its own canon text (see
- *   ui-texts.md) - it is not repeated here.
+ * - The Busted screen that ends the sequence keeps its own text - it is
+ *   not repeated here.
  *
- * The parenthetical cue on a canon line (complies, refuses, fights, pulling
+ * The parenthetical cue on a line (complies, refuses, fights, pulling
  * him out, shouting as he fires, hit-yields) says when the wiring plays
  * that line; each cue is kept as a comment on its entry below.
  */
@@ -48,7 +47,7 @@ RC.data.arrestDialogue = {
     grabFoot: ['arrest.foot.3', 'arrest.foot.4']
   },
 
-  /* Every line id from the canon doc, verbatim. speaker is OFFICER or
+  /* Every line id, verbatim. speaker is OFFICER or
      PLAYER (the player character's spoken answers). */
   lines: {
     /* approach - the cruiser stops, the officer gets out and walks up */
@@ -81,7 +80,7 @@ RC.data.arrestDialogue = {
     'arrest.shot.2': { speaker: 'PLAYER', text: "Okay! Okay, I give up!" }, // hit, yields
 
     /* busted - the arrest is complete; then the Busted screen takes over
-       (canon text in ui-texts.md, not repeated here) */
+       (its text is not repeated here) */
     'arrest.busted.1': { speaker: 'OFFICER', text: "You are under arrest. Stay right there." },
 
     /* approachFoot - the officer reaches the player (on-foot bust) */

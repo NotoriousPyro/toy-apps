@@ -86,7 +86,7 @@ RC.gait = (function () {
 
     var ready = false, active = false, phase = 0;
     var px = 0, pz = 0, pyaw = 0, vx = 0, vz = 0, spin = 0, push = 0, hipYaw = 0;
-    var drop = 0, run = 0, sprint = 0, go = 0, ahead = 1;
+    var drop = 0, run = 0, sprint = 0, go = 0, ahead = 1, lead = 0, loose = [0.1, 0.1];
     var walk = { feet: legs, landed: 0 };
 
     function home(leg, x, z, yaw, narrow, out) {
@@ -106,7 +106,8 @@ RC.gait = (function () {
         leg.pitch = leg.lift = 0;
       });
       px = x; pz = z; pyaw = yaw;
-      vx = vz = spin = push = hipYaw = drop = run = sprint = go = 0;
+      vx = vz = spin = push = hipYaw = drop = run = sprint = go = lead = 0;
+      loose[0] = loose[1] = 0.1;
       ready = true;
       active = false;
     }
@@ -241,6 +242,9 @@ RC.gait = (function () {
          At a run the high point moves to the flight between steps. */
       var bob = Math.cos(2 * beat - 0.4);
       var want = -0.008 + go * (mix(-0.024, -0.04, run) + bob * mix(0.022, -0.032, run));
+      /* pulling up, the knees take his weight */
+      var brake = clamp(-push, 0, 6);
+      want -= 0.008 * brake;
       if (injury) {
         sway += injury.shift;
         want -= injury.drop;
@@ -300,19 +304,23 @@ RC.gait = (function () {
         bend(leg, turn + clamp(wrap(leg.yaw - yaw - turn), -HIP_TWIST, HIP_TWIST), wrap(leg.yaw - yaw));
       });
       spine.position.set(sway, hipY + drop, 0);
-      var lean = 0.018 * vf + 0.012 * clamp(push, -6, 6) + 0.13 * sprint * Math.max(0, ahead);
-      spine.rotation.set(-lean, -twist * 0.82, clamp(vf * spin * 0.02, -0.12, 0.12) -
+      var lean = 0.018 * vf + 0.012 * clamp(push, -6, 6) - 0.012 * brake + 0.13 * sprint * Math.max(0, ahead);
+      /* head and shoulders go into a turn ahead of the hips */
+      lead += (clamp(spin * 0.07, -0.4, 0.4) - lead) * (1 - Math.exp(-10 * dt));
+      spine.rotation.set(-lean, lead - twist * 0.82, clamp(vf * spin * 0.02, -0.12, 0.12) -
         clamp(vr * 0.018, -0.07, 0.07) + support * mix(0.019, 0.009, run));
 
       /* arms against the legs, from the shoulder, bent when he runs */
       var swing = Math.sin(beat - 0.18) * (mix(0.4, 0.58, run) + 0.32 * sprint) * go * (ahead < 0 ? ahead * 0.6 : ahead);
-      legs.forEach(function (leg) {
+      legs.forEach(function (leg, i) {
         var s = swing * leg.side * -1;
         var reach = -leg.side * Math.sin(beat - 0.48) * go * ahead;
         leg.arm.rotation.set(s + lean * 0.8 - 0.14 * go, 0,
           leg.side * go * (0.06 + 0.04 * run - 0.025 * reach));
-        leg.elbow.rotation.set(mix(0.1 + 0.19 * go, 1.15, run) + 0.3 * sprint +
-          reach * (mix(0.15, 0.21, run) + 0.14 * sprint), 0, 0);
+        /* the forearm trails the upper arm, and swings on as he stops */
+        loose[i] += (mix(0.1 + 0.19 * go, 1.15, run) + 0.3 * sprint +
+          reach * (mix(0.19, 0.27, run) + 0.17 * sprint) - loose[i]) * (1 - Math.exp(-16 * dt));
+        leg.elbow.rotation.set(loose[i], 0, 0);
       });
     };
 

@@ -31,7 +31,7 @@ RC.minimapFriends = (function () {
         x = p.x;
         y = p.y;
         /* beside the spot, in rings, until it covers nobody */
-        for (i = 0; !free(x, y) && i < 16; i++) {
+        for (i = 0; !free(x, y) && i < 64; i++) {
           a = (i % 8) * Math.PI / 4;
           step = (2 * r + 1) * (1 + Math.floor(i / 8));
           x = p.x + Math.cos(a) * step;
@@ -40,12 +40,16 @@ RC.minimapFriends = (function () {
       } else if (map.round) {
         /* by the bearing on the ground: behind the camera has no picture */
         var bearing = Math.atan2(f.pos.z - map.center.z, f.pos.x - map.center.x) + map.heading;
-        for (i = 0; i < 16; i++) {
-          /* along the rim: 0, one to the right, one to the left, two... */
-          angle = bearing + Math.ceil(i / 2) * (i % 2 ? 1 : -1) * (2 * r + 1) / rim;
-          x = cx + Math.cos(angle) * rim;
-          y = cy + Math.sin(angle) * rim;
-          if (free(x, y)) break;
+        /* along the rim, and when that is full, a circle further in */
+        for (var ring = rim, found = false; !found && ring > r; ring -= 2 * r + 1) {
+          var places = Math.max(1, Math.floor(2 * Math.PI * ring / (2 * r + 1)));
+          for (i = 0; !found && i < places; i++) {
+            /* 0, one to the right, one to the left, two... */
+            angle = bearing + Math.ceil(i / 2) * (i % 2 ? 1 : -1) * (2 * r + 1) / ring;
+            x = cx + Math.cos(angle) * ring;
+            y = cy + Math.sin(angle) * ring;
+            found = free(x, y);
+          }
         }
       } else {
         var dx = p ? p.x - cx : 0, dy = p ? p.y - cy : 1;

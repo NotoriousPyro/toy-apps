@@ -5,9 +5,8 @@
  * One long low rolling ridge segment built as 2-3 nested layers: a low
  * green front ridge, a mid ridge and a taller blue-grey back ridge, so the
  * horizon reads as layered hills with atmospheric perspective instead of
- * one flat fill ("hills are plain shapes in flat
- * colours"). Simple low-poly, for the ring of backdrop the world places
- * beyond +/-550 (map-layout.md sec.1; the station west-edge exception is
+ * one flat fill. Simple low-poly, for the ring of backdrop the world places
+ * beyond +/-550 (the station west-edge exception is
  * the world's placement job, not the model's).
  *
  * Axes: meters, +Y up, north = -Z. The ridge RUNS ALONG X at rotation.y = 0
@@ -46,7 +45,7 @@
  * Classic script, self-registers on window.RC, touches THREE only inside
  * function bodies (script order never matters).
  *
- * Distance LOD (bands pinned across the LOD tasks):
+ * Distance LOD (the same bands in every model):
  * hillRidge() returns a THREE.LOD — full detail under 60 m, mid 60-150 m,
  * far beyond 150 m — which the renderer switches automatically by camera
  * distance, so world placement (position/rotation on the returned object)
@@ -55,13 +54,12 @@
  * differ only in batching and, in the far band, material. Full keeps the
  * three layer meshes; mid batches them into one mesh (same shared material
  * and vertex colours, so the batch is pixel-identical); far batches and
- * takes the cheaper Lambert material (simplified materials
- * in the far band). Measured with fixed-camera auto-vs-forced-level
+ * takes the cheaper Lambert material. Measured with fixed-camera auto-vs-forced-level
  * readPixels diffs at 1280x720, game fog/fov/tonemapping: the batching
  * switch is 0 changed pixels; the far material switch is a uniform
  * brightness step of max ~8 of 255 (mean ~2.3) on the ridge, inside
  * distance plus ~18% fog, outline unchanged. Crest coarsening was measured
- * and rejected: any coarser
+ * and rejected : any coarser
  * sampling
  * re-shades the flat-shaded, position-coloured facets — max channel diff
  * ~118 of 255 at 60 m in clear air and ~106 at 150 m — so no band coarsens
@@ -78,7 +76,7 @@ RC.models.backdrop = (function () {
 
   var DEFAULT_LENGTH = 120;
   var DEFAULT_HEIGHT = 10;
-  /* Distance LOD bands, pinned across the LOD tasks: full detail under
+  /* Distance LOD bands, shared by the models: full detail under
      60 m, mid 60-150 m, far beyond 150 m. */
   var LOD_MID = 60;
   var LOD_FAR = 150;
@@ -257,8 +255,7 @@ RC.models.backdrop = (function () {
       flatShading: true,
       side: THREE.DoubleSide
     });
-    /* far band material (simplified materials beyond
-       150 m): Lambert keeps vertex colours and flat shading, drops the
+    /* far band material: Lambert keeps vertex colours and flat shading, drops the
        PBR specular term. Measured step vs Standard: max ~8 of 255
        (mean ~2.3) at 150 m inside ~18% fog — see the file header. */
     var materialFar = new THREE.MeshLambertMaterial({

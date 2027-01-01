@@ -2,15 +2,15 @@
  *
  * RC.data.missions = { intro: { cards, target }, quests: [...] }
  *
- * All player texts are transcribed exactly from the canonical
- * mission-texts.md (intro cards, starter quest cards, triggers).
- * Every ref names the canonical doc, section, card and field it
+ * All player texts live here (intro cards,
+ * starter quest cards, triggers).
+ * Every ref names the source section, card and field it
  * transcribes, so each text can be traced back to its source.
  * POI ids (target, giver, destination, trigger pois) match
  * RC.data.pois. Pure data, classic script, self-registers on
  * window.RC. No THREE, no DOM.
  *
- * Flow metadata transcribes the prose rules of mission-texts.md:
+ * Flow metadata encodes the flow rules:
  * intro flow (cards 1-3 advance on input, card 4 stays in the HUD,
  * card 5 dismiss saves and unlocks the starter quests, Continue
  * skips the intro), starter quest flow (stop below 5 km/h, one

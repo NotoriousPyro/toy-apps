@@ -546,6 +546,7 @@ RC.blast = (function () {
     }
     if (!e.remote && RC.buildingDamage && RC.buildingDamage.blast) {
       RC.buildingDamage.blast(at, kind.radius, kind.joules, function (body, near) {
+        if (body === e.spared) return false;
         var d = apart(near, at);
         return d >= inner && d < outer && clear(at, near, body);
       });
@@ -571,7 +572,9 @@ RC.blast = (function () {
     if (kind.stages && RC.warheadEffects) RC.warheadEffects.start(at, kind.stages);
     if (kind.stages && RC.warheadWave) RC.warheadWave.start(at);
     sensed(at, kind, own);
-    if (!opts.ghost) stages(at, kind, { chain: chain, source: opts.source, remote: opts.remote });
+    if (!opts.ghost) {
+      stages(at, kind, { chain: chain, source: opts.source, remote: opts.remote, spared: opts.spared });
+    }
     return chain;
   }
 
@@ -594,7 +597,7 @@ RC.blast = (function () {
     var inner = 0;
     (kind.stages || [[0, kind.radius]]).forEach(function (stage) {
       pending.push({ at: at, kind: kind, chain: e.chain, source: e.source || null, own: e.own,
-        remote: e.remote || 0,
+        remote: e.remote || 0, spared: e.spared || null,
         inner: inner, outer: stage[1], wait: stage[0] });
       inner = stage[1];
     });

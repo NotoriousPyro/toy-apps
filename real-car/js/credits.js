@@ -12,7 +12,7 @@
  *
  * Licence source: ASSETS.md (packed assets), plus the vendored three.js.
  * Only what the game really ships is listed; Quaternius packs were looked
- * at (tools/asset-sources.md) but none is in the game.
+ * at but none is in the game.
  */
 (function () {
   'use strict';

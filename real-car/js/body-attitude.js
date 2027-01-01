@@ -9,7 +9,11 @@ RC.bodyAttitude = (function () {
 
   function limit(x, max) { return Math.max(-max, Math.min(max, x)); }
 
-  function update(dt, snap, state, latVel, body, wheels, roadPitch, roadRoll, rollDegrees, hitF, hitR) {
+  /* susp (optional): { spring, damping, roll } as factors of stock */
+  function update(dt, snap, state, latVel, body, wheels, roadPitch, roadRoll, rollDegrees, hitF, hitR,
+    susp) {
+    var spring = susp ? susp.spring : 1;
+    var damping = (susp ? susp.damping : 1) * Math.sqrt(spring);
     if (snap) {
       pitch = pitchVel = roll = rollVel = 0;
     } else if (dt > 0) {
@@ -19,8 +23,8 @@ RC.bodyAttitude = (function () {
       var c = Math.cos(yaw), s = Math.sin(yaw);
       var longitudinal = (state.speed - (forward * c - lateral * s) - hitF) / dt;
       var sideways = (latVel - (lateral * c + forward * s) - hitR) / dt;
-      var targetPitch = limit(longitudinal * 0.0065, 0.055);
-      var targetRoll = limit(sideways / 10, 1) * rollDegrees * Math.PI / 180;
+      var targetPitch = limit(longitudinal * 0.0065, 0.055) / spring;
+      var targetRoll = limit(sideways / 10, 1) * rollDegrees * Math.PI / 180 * (susp ? susp.roll : 1);
 
       /* A contact changes the angular velocity once, independently of
          frame duration. Damped springs settle against the new load. */
@@ -28,8 +32,8 @@ RC.bodyAttitude = (function () {
       rollVel += limit(hitR * 0.14, 1.8);
       var steps = Math.ceil(dt * 120), h = dt / steps;
       for (var j = 0; j < steps; j++) {
-        pitchVel += ((targetPitch - pitch) * 85 - pitchVel * 8) * h;
-        rollVel += ((targetRoll - roll) * 110 - rollVel * 10) * h;
+        pitchVel += ((targetPitch - pitch) * 85 * spring - pitchVel * 8 * damping) * h;
+        rollVel += ((targetRoll - roll) * 110 * spring - rollVel * 10 * damping) * h;
         pitch += pitchVel * h;
         roll += rollVel * h;
         /* Shared bump stops: a loaded front corner has less roll travel. */

@@ -33,12 +33,12 @@ RC.models.bedStep = (function () {
   function wrap(a) { return Math.atan2(Math.sin(a), Math.cos(a)); }
 
   function stairSpeed(flight, quick) {
-    return quick ? Math.min(1.16, flight.run / 0.245) : Math.min(0.76, flight.run / 0.34);
+    return quick ? Math.min(2, flight.run / 0.14) : Math.min(1.3, flight.run / 0.2);
   }
 
   function stairSwing(flight, speed) {
     var walk = stairSpeed(flight, false), run = stairSpeed(flight, true);
-    return mix(0.30, 0.215, smooth(walk, run, speed));
+    return mix(0.19, 0.135, smooth(walk, run, speed));
   }
 
   function make(rig, root) {

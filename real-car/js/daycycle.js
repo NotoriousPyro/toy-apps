@@ -23,12 +23,9 @@
  * gradient regenerated when the blended colors change). Transitions
  * lerp every channel, so evening warms and darkens smoothly into night.
  *
- * Weather composition: when the weather module is present its state
- * (RC.weather.state) is read and composed in — fog near/far and the sun
- * are lerped toward the weather states by the weather's foggy weight,
- * while the fog color follows the time of day (the weather fog color is
- * the daylight horizon and would clash after dark). Load this script
- * after the weather script so this module applies last each frame.
+ * Weather: RC.weather.update(clock) gives the spell at this moment, and it
+ * is laid over the light of the hour: less sun, a greyer sky, and fog only as
+ * the weather has it. Load this script after the weather script.
  *
  * Sun height: the world module repositions the sun from its own fixed
  * direction every frame, so this module writes the blended position too
@@ -179,16 +176,11 @@ RC.daycycle = (function () {
     };
   }
 
-  /* Weight of the foggy weather state in the weather module's mix. */
-  function weatherMix() {
-    var w = RC.weather && RC.weather.state;
-    var wx = data() && data().weather;
-    if (!w || !wx || !wx.states) return 0;
-    var from = w.from || w.name, to = w.to || w.name, blend = w.blend || 0;
-    if (from === to) return from === 'foggy' ? 1 : 0;
-    if (to === 'foggy') return blend;
-    if (from === 'foggy') return 1 - blend;
-    return 0;
+  /* the colour an overcast sky takes from the one that is there */
+  function grey(hex, k) {
+    var c = hexToRgb(hex);
+    var l = (c[0] * 0.3 + c[1] * 0.55 + c[2] * 0.15) * 0.9;
+    return rgbToHex([lerp(c[0], l, k), lerp(c[1], l, k), lerp(c[2], l, k)]);
   }
 
   function discover() {
@@ -238,18 +230,16 @@ RC.daycycle = (function () {
 
   function apply(s) {
     if (!discover()) return false;
-    var mix = weatherMix();
-    var wx = data() && data().weather;
-    var fogNear = s.fog.near, fogFar = s.fog.far;
-    var sunIntensity = s.sun.intensity, sunColor = s.sun.color;
-    if (mix > 0 && wx && wx.states && wx.states.foggy) {
-      var foggy = wx.states.foggy;
-      fogNear = lerp(fogNear, foggy.fog.near, mix);
-      fogFar = lerp(fogFar, foggy.fog.far, mix);
-      var clearSun = (wx.states.clear && wx.states.clear.sun) || { intensity: 2.2, color: '#fff1de' };
-      sunIntensity = sunIntensity * lerp(1, foggy.sun.intensity / clearSun.intensity, mix);
-      sunColor = lerpColor(sunColor, foggy.sun.color, mix);
-    }
+    var weather = RC.weather && RC.weather.update(clock);
+    var overcast = weather ? Math.round(weather.overcast * 32) / 32 : 0;
+    var gloom = RC.stormEffects ? RC.stormEffects.gloom() : 0;
+    var flash = RC.stormEffects ? RC.stormEffects.glow() : 0;
+    var sunIntensity = s.sun.intensity * (weather ? weather.sun : 1);
+    var sunColor = grey(s.sun.color, overcast);
+    /* thunder cloud is darker than rain cloud */
+    var dark = Math.round(gloom * 32) / 32;
+    var top = lerpColor(grey(s.sky.topColor, overcast), '#000000', 0.4 * dark);
+    var horizon = lerpColor(grey(s.sky.horizonColor, overcast), '#000000', 0.3 * dark);
     if (sun) {
       sun.color.setStyle(sunColor);
       sun.intensity = sunIntensity;
@@ -269,18 +259,21 @@ RC.daycycle = (function () {
     }
     if (scene) {
       if (scene.fog) {
-        scene.fog.color.setStyle(s.fog.color);
-        scene.fog.near = fogNear;
-        scene.fog.far = fogFar;
+        /* the fog takes the horizon's colour, so that the two join */
+        scene.fog.color.setStyle(horizon);
+        scene.fog.near = weather ? weather.fog.near : s.fog.near;
+        scene.fog.far = weather ? weather.fog.far : s.fog.far;
       }
       if (scene.background && scene.background.setStyle) {
-        scene.background.setStyle(s.sky.horizonColor);
+        scene.background.setStyle(horizon);
       }
-      applySky(s.sky.topColor, s.sky.horizonColor);
+      applySky(top, horizon);
       if (RC.clouds && s.sky.clouds && skyDome && skyDome.material) {
         RC.clouds.attach(skyDome.material);
-        s.sky.clouds.amount *= 1 - 0.8 * mix;   /* haze hides most of them */
-        RC.clouds.set(s.sky.clouds, s.sun, clock);
+        var clouds = s.sky.clouds;
+        RC.clouds.set({ light: lerpColor(grey(clouds.light, overcast), '#000000', 0.45 * dark),
+          shade: lerpColor(grey(clouds.shade, overcast), '#000000', 0.45 * dark),
+          amount: lerp(clouds.amount, 1, overcast) }, s.sun, clock);
       }
     }
     if (hemi) {
@@ -288,7 +281,7 @@ RC.daycycle = (function () {
       if (s.ambient.groundColor && hemi.groundColor) {
         hemi.groundColor.setStyle(s.ambient.groundColor);
       }
-      hemi.intensity = s.ambient.intensity;
+      hemi.intensity = s.ambient.intensity + flash;
     }
     /* Building walls take the same night weight through a shared shader
        uniform (models/buildings.js setNight). Vertical walls receive

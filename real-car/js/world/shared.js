@@ -22,14 +22,15 @@ RC.worldParts.shared = function () {
     walkTotal: 0
   };
 
-  var LANE_OFFSET = 1.75; /* lane center offset (sec.1) */
+  var LANE_OFFSET = 1.75; /* lane center offset */
   var segs = [];          /* nearestRoad segments */
   var walkCum = [0];      /* cumulative length per walk point */
   var patchCache = {};
   var incident = {};
   var nodeWidth = {};
   var startHeading = 0;
-  /* Distance-culling registry (occlusion culling): small props register {obj, x, z} at build time; the tick
+  /* Distance-culling registry (occlusion
+     culling): small props register {obj, x, z} at build time; the tick
      hides them beyond the current fog far — fully fogged means
      invisible, so drawing them is pure waste. */
   var cullables = [];
@@ -111,7 +112,7 @@ RC.worldParts.shared = function () {
     return needsPatch(id) ? (nodeWidth[id] || 12) / 2 : 0;
   }
 
-  /* ---------------- start pose (sec.9) ---------------- */
+  /* ---------------- start pose ---------------- */
 
   function computeStart() {
     var p = RC.data && RC.data.pois && RC.data.pois.start;

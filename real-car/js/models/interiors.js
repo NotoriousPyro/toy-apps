@@ -2467,7 +2467,8 @@
     }
     if (background && plan.stairs && models.upperRooms) {
       for (var piece of models.upperRooms.items) {
-        furnishing(piece);
+        if (models.upperFurnishings) models.upperFurnishings.warm(piece);
+        else furnishing(piece);
         yield;
       }
     }
@@ -2506,6 +2507,8 @@
     home: home,
     prepare: function (kind) { return prepare(kind, true); },
     kinds: Object.keys(HOMES),
+    themes: THEMES,
+    TILE: TILE,
     streetPlan: streetPlan,
     Shop: Shop,
     sketch: sketch,

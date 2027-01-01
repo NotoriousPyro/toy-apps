@@ -2,23 +2,23 @@
  *
  * RC.data.introScenes = [ { card, textRef, camera, props, durationMs } ... ]
  *
- * One entry per intro card of mission-texts.md ("Intro cards", cards 1-5,
+ * One entry per intro card (cards 1-5,
  * in order). Each entry composes the card's "Scene" line as a small 3D
  * vignette: props are model instances on the ground plane (y = 0) at world
  * map coordinates, camera is a world-space position/target pair.
  *
  * Conventions (same as the other js/data files): classic
  * script, self-registers via window.RC, pure data, no THREE, no DOM.
- * Units meters; +Y up; north = -Z; east = +X (map-layout.md sec.1).
- * Model names are dotted paths under RC.models and every one exists in the
- * shared interface list. Models keep their authored orientation:
- * POI buildings at rotationY 0 (final ruling v3 — never rotated), props
+ * Units meters; +Y up; north = -Z; east = +X.
+ * Model names are dotted paths under RC.models and every one exists in the model
+ * interface. Models keep their authored orientation:
+ * POI buildings at rotationY 0 (never rotated), props
  * face -Z at rotationY 0.
  *
  * Fields:
- * - card: 1..5, the mission-texts.md intro card number, in order.
+ * - card: 1..5, the intro card number, in order.
  * - textRef: path from window.RC to the card's text object in
- *   RC.data.missions.intro.cards (texts verbatim from mission-texts.md).
+ *   RC.data.missions.intro.cards.
  * - camera: { pos: {x,y,z}, target: {x,y,z} } world-space vignette camera.
  *   Framing pass: cards 1-2 use a low eye-level camera (y 1.7) so the
  *   figures read against the horizon instead of from above; card 3 uses
@@ -69,18 +69,18 @@
  * - road: optional { x, z, width, length } — the street strip js/intro.js
  *   buildRoad lays over the grass base (asphalt, solid white edge lines at
  *   +/-width/2, dashed centerline, 3 m raised sidewalks); card 3 uses it
- *   for 1st Ave (centerline x = -500, class "street", map-layout sec.4/9).
+ *   for 1st Ave (centerline x = -500, class "street").
  * - durationMs: 0 on every card — no card auto-advances on a timer.
  *   Cards 1-3 advance on input (click, tap, Space, Enter), card 4 stays
  *   in the HUD until the hospital is reached, card 5 waits for
- *   dismissal — per the mission-texts.md intro flow and the advance
+ *   dismissal — per the intro flow and the advance
  *   metadata of RC.data.missions.intro.cards, which pin no timers.
  *
- * Scene composition per card (mission-texts.md "Scene" lines):
+ * Scene composition per card:
  * - Card 1 "Yard, ball, friends.": the yard next to the player start
- *   (map sec.9 START (-497,-150) "next to the park"; park block sec.7
+ *   (START (-497,-150), next to the park; park block
  *   x -500..-400, z -200..-100). Yard center (-470,-150) on the park
- *   grass, 30 m clear of the 1st Ave centerline (sec.1 clearance).
+ *   grass, 30 m clear of the 1st Ave centerline.
  *   One yardBall at the center, three friends around it, each rotated
  *   to face the ball — characters.kid variants 0, 1, 2 (real packed
  *   child models, 1.30/1.41/1.50 m; the primitive nature.friend kid
@@ -90,12 +90,12 @@
  *   door stays visible) and the house with its door facing the yard.
  * - Card 2 "Same yard; source hidden.": identical yard, camera and
  *   props as card 1. No shooter, weapon, wound or gore model exists or
- *   is referenced (mission-texts.md content rule).
+ *   is referenced.
  * - Card 3 "Car interior; Dad seated. No wound detail.": the cockpit
  *   interior at the player start (-497,-150), the car facing north (-Z)
  *   as at spawn, parked on 1st Ave — the road data lays the street
  *   (edge lines, dashed centerline, sidewalks) over a grass base, and
- *   the props add the street context the review asked for: a whole
+ *   the props add street context: a whole
  *   parked sedan in the west parking lane, a fence, trees and a house
  *   across the road. Per the cockpit.js header all part groups share one
  *   interior origin (their geometry is pre-offset inside each group,
@@ -110,14 +110,14 @@
  *   pre-offset into the passenger seat; the seat fit lives in the model
  *   itself, characters.js SEATED_SCALE). No wound detail is modeled.
  * - Card 4 "Road and hospital marker.": the Main St view of the
- *   hospital driveway: the markerRing at the HOSPITAL marker (-250,-308,
- *   map sec.9) with the hospital building (-250,-355, sec.7) behind it,
+ *   hospital driveway: the markerRing at the HOSPITAL marker (-250,-308)
+ *   with the hospital building (-250,-355) behind it,
  *   both at rotationY 0. During play this card stays in the HUD while
- *   the world itself provides the road (mission-texts.md intro flow).
+ *   the world itself provides the road.
  * - Card 5 "Hospital entrance.": the hospital building at (-250,-355)
  *   at rotationY 0, camera south of the driveway mouth (pulled back so
  *   the sign and entrance keep frame margin on phone and desktop),
- *   looking at the Main St (south) face entrance and canopy (sec.7).
+ *   looking at the Main St (south) face entrance and canopy.
  */
 window.RC = window.RC || {};
 RC.data = RC.data || {};
@@ -183,7 +183,7 @@ RC.data.introScenes = [
       pos: { x: -497.0, y: 1.3, z: -151.3 },
       target: { x: -497.0, y: 1.05, z: -150.0 }
     },
-    /* the street itself: 1st Ave centerline x = -500 (map-layout sec.9),
+    /* the street itself: 1st Ave centerline x = -500,
        class "street" — 12 m wide, edge lines at +/-6, 3 m raised
        sidewalks; built by js/intro.js buildRoad over the grass base */
     road: { x: -500, z: -150, width: 12, length: 800 },

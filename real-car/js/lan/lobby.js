@@ -3,7 +3,10 @@ RC.lanLobby = (function () {
   'use strict';
   var lan = RC.lan, panel, box, status, menuButton, pause, clock;
   var code = '', joining = false, busy = '', message = '', stopQR, revision = 0;
-  var codes = false;           /* the host program is there, but codes are wanted */
+  var mode = null;             /* 'lan' or 'qr'; null: he has not chosen yet */
+  var playing = false;         /* a guest who is in somebody's game */
+  var ended = '';              /* why that game ended, until the next one */
+  var NOTICE = 8000;           /* ms it stands on the screen: he is driving */
 
   function element(tagName, className, text) {
     var e = document.createElement(tagName);
@@ -64,12 +67,40 @@ RC.lanLobby = (function () {
     if (menuButton) menuButton.focus({ preventScroll: true });
   }
 
-  function open(want) {
+  /* the game listed on the host program, or asked of it */
+  function listing() { return !!(RC.lanLocal && RC.lanLocal.busy); }
+
+  function open() {
     if (document.pointerLockElement) document.exitPointerLock();
-    if (!lan.role && !busy) joining = want === 'guest';
+    /* a game already begun is where he left it; else he chooses again */
+    if (lan.role || busy) mode = mode || (lan.dedicated ? 'lan' : 'qr');
+    else {
+      mode = listing() ? 'lan' : null;
+      joining = false;
+      message = ended;
+    }
     if (pause) pause.style.visibility = 'hidden';
     panel.style.display = 'flex';
+    if (RC.lanLocal) RC.lanLocal.retry();
     draw();
+  }
+
+  function choose(which) {
+    /* never two games at once: the other way's beginnings are given up */
+    if (which === 'qr' && listing()) RC.lanLocal.stop();
+    if (which === 'lan') {
+      revision++;
+      code = busy = '';
+      receiving = false;
+    }
+    mode = which;
+    joining = false;
+    message = '';
+    draw();
+  }
+
+  function back(parent) {
+    parent.append(button('btn-lan-back', 'Back', 'secondary', function () { choose(null); }));
   }
 
   function say(text) {
@@ -80,6 +111,7 @@ RC.lanLobby = (function () {
 
   function exchange(action, input) {
     var turn = ++revision;
+    ended = '';
     busy = action === 'invite' ? 'Making invite…' :
       action === 'join' ? 'Making reply…' : 'Connecting…';
     if (action === 'invite') code = '';
@@ -143,32 +175,38 @@ RC.lanLobby = (function () {
 
   function playerName(id) { return RC.lanNames.of(id); }
 
-  /* the list of the host program, in place of the swapping of codes */
-  function local() { return !!RC.lanLocal && RC.lanLocal.served && !codes; }
-
   function draw() {
     stop();
     clearInterval(clock);
     var host = lan.role === 'host', peers = lan.peers;
     if (menuButton) menuButton.textContent = peers.length ?
-      'Friends (' + (peers.length + 1) + ' playing)' : 'Play with friends';
+      'Friends (' + (peers.length + 1) + ' playing)' : 'Multiplayer';
     if (panel.style.display === 'none') return;
-    var title = host ? 'Host game' : joining ? 'Join game' : 'Play with friends';
+    var title = !mode ? 'Multiplayer' : host ? 'Host game' :
+      mode === 'lan' ? 'LAN' : joining ? 'Join game' : 'QR code';
     var head = element('div', 'lan-row');
     head.append(element('h1', 'title', title), button('btn-lan-close', 'Close', 'secondary', close));
     box.replaceChildren(head, status);
     box.scrollTop = 0;
     say(message);
-    if (local()) head.firstChild.textContent = lan.role === 'host' ? 'Host game' : 'Play with friends';
-    if (peers.length) {
-      var roster = [lan.id].concat(peers).sort().map(function (id) {
+    if (!mode) {
+      box.append(
+        button('btn-lan-local', 'LAN', '', function () { choose('lan'); }),
+        element('p', 'help', 'Same network, no codes: pick a game from a list.'),
+        button('btn-lan-qr', 'QR code', '', function () { choose('qr'); }),
+        element('p', 'help', 'Swap an invite and a reply by camera or by copying them.'));
+      head.lastChild.focus({ preventScroll: true });
+      return;
+    }
+    if (peers.length || lan.dedicated && lan.id) {
+      var roster = [lan.id].concat(peers).sort(function (a, b) { return a - b; }).map(function (id) {
         return playerName(id) + (id === lan.id ? ' (you)' : '');
       });
       box.append(element('p', 'subtitle', roster.join(' · ')));
-    } else if (!code && !local()) {
+    } else if (!code && mode === 'qr') {
       box.append(element('p', 'help', 'Up to 4 players on the same Wi-Fi. Invites last 5 minutes.'));
     }
-    if (local()) {
+    if (mode === 'lan') {
       drawLocal(peers);
       return;
     }
@@ -210,14 +248,8 @@ RC.lanLobby = (function () {
       else if (!lan.role) {
         nameBox();
         incoming(false);
-        if (RC.lanLocal && !RC.lanLocal.served) hostHelp();
       }
     } else {
-      if (RC.lanLocal && !RC.lanLocal.served) hostHelp();
-      else if (RC.lanLocal) box.append(button('btn-lan-list', 'Back to the list', 'secondary', function () {
-        codes = false;
-        draw();
-      }));
       nameBox();
       box.append(button('btn-lan-host', 'Host a game', '', makeInvite),
         button('btn-lan-guest', 'Join a game', 'secondary', function () {
@@ -225,6 +257,7 @@ RC.lanLobby = (function () {
           message = '';
           draw();
         }));
+      back(box);
     }
     if (busy === 'Connecting…') {
       box.append(button('btn-lan-more', 'Retry with new invite', 'secondary', makeInvite));
@@ -241,16 +274,6 @@ RC.lanLobby = (function () {
     head.lastChild.focus({ preventScroll: true });
   }
 
-  /* for a page that no host program serves: how to get one */
-  function hostHelp() {
-    var get = element('a', 'lan-other', 'Get the host program and instructions');
-    get.href = HOST_PAGE;
-    get.target = '_blank';        /* the game stays open */
-    get.rel = 'noopener';
-    box.append(element('p', 'help',
-      'No codes needed if one computer runs the Real Car host program and everybody opens the address it shows.'), get);
-  }
-
   /* for the codes; the host program's list has its own */
   function nameBox() {
     var label = element('label', 'lan-row lan-name', 'Your name'), own = element('input');
@@ -263,29 +286,45 @@ RC.lanLobby = (function () {
   }
 
   function drawLocal(peers) {
-    RC.lanLocal.view(box, button);
-    if (lan.role && peers.length) {
-      box.append(element('p', 'help', 'Close and resume to play together.'),
-        button('btn-lan-leave', lan.role === 'host' ? 'End game for everyone' : 'Leave game', 'secondary',
-          function () { RC.lanLocal.stop(); lan.leave(); }));
-    } else if (!lan.role) {
-      box.append(button('btn-lan-codes', 'Use codes instead', 'secondary', function () {
-        RC.lanLocal.stop();
-        codes = true;
-        draw();
-      }));
+    var local = RC.lanLocal, state = local ? local.state : 'absent';
+    var none = state === 'absent' || state === 'none';
+    if (none) {
+      box.append(element('p', 'help', 'For LAN, one computer runs the Real Car server. ' +
+        'Open the address it shows on every device, then choose Multiplayer and LAN there.'));
+      if (state === 'absent') box.append(button('btn-lan-retry', 'Try again', '', function () { local.retry(); }));
+    } else local.view(box, button);
+    if (!local || !local.served) {
+      var get = element('a', 'lan-other', 'Get the server and read the guide');
+      get.href = HOST_PAGE;
+      get.target = '_blank';        /* the game stays open */
+      get.rel = 'noopener';
+      box.append(get);
     }
+    if (lan.role) {
+      if (peers.length) box.append(element('p', 'help', 'Close and resume to play together.'));
+      box.append(button('btn-lan-leave', lan.role === 'host' ? 'End game for everyone' : 'Leave game', 'secondary',
+        function () { if (local) local.stop(); lan.leave(); draw(); }));
+    } else back(box);
     box.firstChild.lastChild.focus({ preventScroll: true });
   }
 
-  function reset(text) {
+  function reset(text, ms) {
     revision++;
     code = busy = '';
     receiving = false;
     joining = lan.role === 'guest';
     message = text;
     draw();
-    if (text && panel.style.display === 'none') RC.hud.flash(text);
+    if (text && panel.style.display === 'none') tell(text, ms);
+  }
+
+  /* A notice (ms) waits for play: paused, nothing of it is seen and its
+     time would run out behind the menu. */
+  function tell(text, ms) {
+    if (ms && RC.app.getState() !== 'play') {
+      return setTimeout(function () { if (ended === text) tell(text, ms); }, 500);
+    }
+    RC.hud.flash(text, ms);
   }
 
   function init() {
@@ -293,7 +332,7 @@ RC.lanLobby = (function () {
     panel.id = 'lan-panel';
     panel.style.display = 'none';
     panel.setAttribute('role', 'dialog');
-    panel.setAttribute('aria-label', 'Play with friends');
+    panel.setAttribute('aria-label', 'Multiplayer');
     box = element('div', 'menu-box');
     status = element('p', 'lan-status');
     status.id = 'lan-status';
@@ -313,13 +352,18 @@ RC.lanLobby = (function () {
       }
     });
     if (RC.lanLocal) RC.lanLocal.start(function () {
-      if (panel.style.display !== 'none') RC.lanLocal.held(draw);
+      /* the codes do not depend on the list: a camera is left running */
+      if (panel.style.display !== 'none' && mode !== 'qr') RC.lanLocal.held(draw);
     }, function (text) { if (panel.style.display === 'none') RC.hud.flash(text); });
     lan.on('inviteFailed', function (reason) {
       if (reason !== 'replaced') reset(reason);
     });
     lan.on('join', function (id) { reset(playerName(id) + ' joined.'); });
-    lan.on('welcome', function () { reset('Connected as ' + playerName(lan.id) + '.'); });
+    lan.on('welcome', function () {
+      playing = true;
+      ended = '';
+      reset('Connected as ' + playerName(lan.id) + '.');
+    });
     /* a name arrives just after its seat does: say it again with the name */
     RC.lanNames.on(function (ids) {
       var told = message;
@@ -334,24 +378,32 @@ RC.lanLobby = (function () {
       message = playerName(id) + ' left.';
       draw();
     });
-    lan.on('end', function (reason) { reset(reason === 'You left the game' ? '' : reason); });
+    lan.on('end', function (reason) {
+      var was = playing;
+      playing = false;
+      if (reason === 'You left the game') return reset('');
+      if (!was) return reset(reason);   /* a try to get in that came to nothing */
+      ended = reason + (/[.?!]$/.test(reason) ? ' ' : '. ') + 'To join again: Pause, then Multiplayer' +
+        (mode === 'qr' ? ', with a new invite.' : '.');
+      reset(ended, NOTICE);
+    });
 
     /* in the pause menu */
     pause = document.getElementById('pause-menu');
     var paused = pause && pause.querySelector('.menu-box');
     if (paused) {
-      menuButton = button('btn-lan', 'Play with friends', 'secondary', open);
+      menuButton = button('btn-lan', 'Multiplayer', 'secondary', open);
       paused.insertBefore(menuButton, paused.children[2]);
       document.getElementById('btn-resume').addEventListener('click', close);
     }
     /* and on the main menu: a friend joins without playing alone first */
     var menu = document.querySelector('#menu .menu-box');
     if (menu) {
-      menu.appendChild(button('btn-lan-menu', 'Join a friend', 'secondary', function (b) {
+      menu.appendChild(button('btn-lan-menu', 'Multiplayer', 'secondary', function (b) {
         RC.app.whenBuilt(b, function () {
           RC.app.startRound();
           RC.hud.togglePause();
-          open('guest');
+          open();
         });
       }));
     }

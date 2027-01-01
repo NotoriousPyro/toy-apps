@@ -139,7 +139,7 @@ RC.camera = (function () {
       VIEW_FOV,
       window.innerWidth / window.innerHeight,
       0.1,
-      700
+      1600   /* clear air: the hills show from across the map */
     );
     RC.core.onResize(function () {
       camera.aspect = window.innerWidth / window.innerHeight;
@@ -283,9 +283,10 @@ RC.camera = (function () {
     })();
   }
 
-  function setMode(m) {
+  /* borrowed: a view from another's car, which has nothing to do with his own */
+  function setMode(m, borrowed) {
     mode = m === 'cockpit' ? 'cockpit' : 'chase';
-    if (RC.car && RC.car.setCockpitView) RC.car.setCockpitView(mode === 'cockpit');
+    if (!borrowed && RC.car && RC.car.setCockpitView) RC.car.setCockpitView(mode === 'cockpit');
   }
 
   function getMode() { return mode; }
@@ -459,13 +460,14 @@ RC.camera = (function () {
     return 0;
   }
 
+  var doorBase = null;   /* camAngle a frame ago, while in a doorway */
   function besideDoor(pos, dt) {
     var want = 0;
     if (indoors() && inDoorway() === 0) want = aiming ? 0 : besideFurniture(pos);
-    else if (inDoorway() === 0 || (!indoors() && atRanch(pos))) want = besideWall(pos);
+    else if (inDoorway() === 0 || (inDoorway() < 1 && !indoors() && atRanch(pos))) want = besideWall(pos);
     else {
       var side = doorSwing < 0 ? -1 : 1, best = 0;
-      for (var i = 0; i <= 24; i++) {
+      for (var i = 0; i <= 28; i++) {     /* a little past a right angle, both ways */
         var off = (i % 2 ? side : -side) * Math.ceil(i / 2) * 0.13;
         var room = RC.homes.cameraRoom(pos, Math.sin(camAngle + off), Math.cos(camAngle + off), DOOR_ROOM + 0.4);
         var away = RC.homes.fromFront(pos.x + Math.sin(camAngle + off) * DOOR_ROOM,
@@ -478,8 +480,13 @@ RC.camera = (function () {
     if (!want && !indoors() && !aiming) want = besideAircraft(pos);
     /* Ease back to the chase view without whipping round when the
        last post clears. Inside the jambs there is no room to lag. */
-    var turn = (want - doorSwing) * (1 - Math.exp(-dt * 7));
-    var most = indoors() && inDoorway() > 0 ? Infinity : 2.2 * dt;
+    var jambs = inDoorway() > 0;
+    /* between the jambs the view holds to the opening while he turns: kept
+       as an offset it would lag behind and swing into the frame */
+    if (jambs && want && doorBase !== null) doorSwing -= angleDiff(camAngle, doorBase);
+    doorBase = jambs ? camAngle : null;
+    var turn = angleDiff(want, doorSwing) * (1 - Math.exp(-dt * (jambs ? 14 : 7)));
+    var most = jambs ? Infinity : 2.2 * dt;
     doorSwing += clamp(turn, -most, most);
   }
 
@@ -891,11 +898,11 @@ RC.camera = (function () {
   }
 
   function cockpitTarget(carState, outPos, outLook) {
-    var eye = tuning.cockpitEye;
+    var eye = carState.eye || tuning.cockpitEye;      /* a passenger has his own */
     var cabin = new THREE.Euler(carState.bodyPitch || 0, carState.heading, carState.bodyRoll || 0, 'YXZ');
     outPos.set(eye.x, eye.y, eye.z).applyEuler(cabin).add(carState.pos);
     /* a vehicle that tips turns about its outer tyres, the cabin with it */
-    var tip = RC.vehicleRoll && RC.vehicleRoll.state;
+    var tip = !carState.eye && RC.vehicleRoll && RC.vehicleRoll.state;
     if (tip && tip.angle) {
       outPos.x += Math.cos(carState.heading) * tip.offX;
       outPos.y += tip.offY;
@@ -1425,7 +1432,8 @@ RC.camera = (function () {
       }
     }
     if (mode !== 'cockpit' && !aiming && aimBlend === 0) underFloor(carState, dt);
-    if (onFoot() && RC.hospitalFloors && RC.hospitalFloors.active) wardView(carState);
+    if (onFoot() && RC.hospitalFloors && RC.hospitalFloors.active) wardView(carState, dt);
+    else wardBearing = null;
     fitView();
     camera.lookAt(look);
     if (jolt > 0.01) {
@@ -1470,15 +1478,50 @@ RC.camera = (function () {
 
   /* Behind the hospital's reception the eye stays close, on his side of
      walls, treads and ceilings. */
-  function wardView(carState) {
+  var WARD_ROOM = 1.3;     /* m clear behind him before the view stands aside */
+  var WARD_HEAD = 0.95;    /* m it keeps from his head, going up if it must */
+  var WARD_TURN = 8;       /* rad/s it moves from one side of a jamb to the other */
+  var wardBearing = null;  /* of the view itself; he walks by camAngle */
+  function wardView(carState, dt) {
     var head = carState.pos.clone();
     head.y += 1.55;
     if (!aiming && aimBlend === 0) {
       var back = camera.position.clone().sub(look).normalize();
+      var up = new THREE.Vector3(0, 1, 0);
+      var room = function (off) {
+        var eye = back.clone().applyAxisAngle(up, off).multiplyScalar(3).add(head);
+        RC.hospitalFloors.view(head, eye);
+        return eye.distanceTo(head);
+      };
+      /* the nearest clear bearing, on the side it is on unless the other is
+         much nearer; he walks on the way the view was left */
+      var want = 0;
+      if (room(0) < WARD_ROOM) {
+        var side = wardBearing !== null && angleDiff(wardBearing, Math.atan2(back.x, back.z)) < 0 ? -1 : 1, here = Infinity, there = Infinity;
+        for (var off = 0.1; off <= Math.PI && here === Infinity; off += 0.1) {
+          if (room(side * off) >= WARD_ROOM) here = off;
+          else if (there === Infinity && room(-side * off) >= WARD_ROOM) there = off;
+        }
+        if (there < here - 0.4) want = -side * there;
+        else if (here < Infinity) want = side * here;
+      }
+      /* in world bearings, so that at the edge of a jamb it stays put while
+         he goes on turning */
+      var base = Math.atan2(back.x, back.z);
+      if (wardBearing === null) wardBearing = base;
+      wardBearing += clamp(angleDiff(base + want, wardBearing), -WARD_TURN * dt, WARD_TURN * dt);
+      back.applyAxisAngle(up, angleDiff(wardBearing, base));
       camera.position.copy(head).addScaledVector(back, 3);
       look.copy(head).addScaledVector(back, -1.5);
-    }
+    } else wardBearing = null;
     RC.hospitalFloors.view(head, camera.position);
+    if (aiming || aimBlend > 0) return;
+    /* crossing a jamb: over his head rather than into it */
+    var flat = Math.hypot(camera.position.x - head.x, camera.position.z - head.z);
+    if (flat < WARD_HEAD) {
+      camera.position.y = Math.max(camera.position.y,
+        head.y + Math.min(0.7, Math.sqrt(WARD_HEAD * WARD_HEAD - flat * flat)));
+    }
   }
 
   /* never through a floor: in the stair well on a flight, and under the

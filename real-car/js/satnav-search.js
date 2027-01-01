@@ -29,6 +29,8 @@ RC.satnavSearch = (function () {
       'gap:6px;padding:7px 10px;min-height:46px;box-sizing:border-box;',
       'border-radius:8px;cursor:pointer;overflow-wrap:anywhere}',
       '.satnav-search [role=option]:hover{background:#24374a}',
+      '.satnav-search [role=option] canvas{width:20px;height:20px;flex:none}',
+      '.satnav-search [role=option] b{flex:1;font-weight:400}',
       '.satnav-search [aria-selected=true]{background:#175256;box-shadow:inset 3px 0 #75e7dc}',
       '.satnav-search span{color:#a8f4e8;font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}',
       '</style>',
@@ -80,7 +82,15 @@ RC.satnavSearch = (function () {
         row.id = id + '-' + i;
         row.setAttribute('role', 'option');
         row.setAttribute('aria-selected', 'false');
-        row.textContent = p.name;
+        var name = document.createElement('b');
+        name.textContent = p.name;
+        /* the sign the place wears on the map */
+        var sign = document.createElement('canvas');
+        sign.width = sign.height = 40;
+        sign.setAttribute('aria-hidden', 'true');
+        if (RC.minimap3d.badge) sign.getContext('2d').drawImage(RC.minimap3d.badge(p.kind), 0, 0, 40, 40);
+        row.appendChild(sign);
+        row.appendChild(name);
         distance.textContent = !isFinite(p.metres) ? 'No route' : p.metres >= 1000 ?
           (p.metres / 1000).toFixed(1) + ' km' : Math.round(p.metres) + ' m';
         row.appendChild(distance);
@@ -92,12 +102,11 @@ RC.satnavSearch = (function () {
     }
 
     function refresh() {
-      var player = RC.player && RC.player.state;
-      var me = player && player.pos ? player : RC.car.state;
+      var me = RC.satnavPosition.state();
       var from = { x: me.pos.x, z: me.pos.z, heading: me.mode === 'foot' ? undefined : me.heading };
       places = RC.minimap3d.destinations().map(function (p) {
         var route = RC.satnav.route(from, p.id);
-        return { id: p.id, name: p.name, metres: route.ok ? route.length + route.join : Infinity };
+        return { id: p.id, name: p.name, kind: p.kind, metres: route.ok ? route.length + route.join : Infinity };
       });
       places.sort(function (a, b) { return a.metres - b.metres || a.name.localeCompare(b.name); });
       filter();

@@ -209,7 +209,7 @@ RC.core = (function () {
 
     scene = new THREE.Scene();
     scene.background = new THREE.Color(0x9ec4e4);
-    scene.fog = new THREE.Fog(0x9ec4e4, 90, 420);
+    scene.fog = new THREE.Fog(0x9ec4e4, 1e7, 2e7);   /* none until the weather brings it */
 
     sun = new THREE.DirectionalLight(0xfff1de, 2.2);
     sun.position.set(70, 110, 45);

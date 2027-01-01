@@ -2,16 +2,16 @@
  *
  * RC.data.graph = { nodes: { id: {x, z, class} }, edges: [{a, b, class, oneWay}] }
  *
- * Transcribed exactly from projects/real-car/map-layout.md v2, section 3
- * (authoritative node/edge JSON; 58 nodes / 82 edges, machine-verified
- * connected). Conventions from map-layout.md section 1: units meters,
+ * The authoritative node/edge list (62 nodes / 87 edges, connected).
+ * Conventions: units meters,
  * +Y up, north = -Z, east = +X, drive on the right.
  *
  * node.class is the node area/kind exactly as section 3 states it
  * (city, country, highway, ramp). edge.class is the road class
  * (street, arterial, country, highway, ramp). oneWay: 1 = only a->b
  * allowed, 0 = two-way. Dead ends H1, H5 (beyond the road-closed
- * barriers) and N24 (airport turnaround) are intentional.
+ * barriers), N24 (airport turnaround) and M3 (the end of Mill Lane) are
+ * intentional.
  *
  * Classic script, self-registers on window.RC; pure data, no THREE,
  * no DOM. Read by the world, traffic and missions modules.
@@ -75,6 +75,10 @@ RC.data.graph = {
     "H3": { x: 400, z: 0, class: "highway" },
     "H4": { x: 400, z: 300, class: "highway" },
     "H5": { x: 400, z: 600, class: "highway" },
+    "M1": { x: 100, z: 170, class: "country" },
+    "M2": { x: 23, z: 170, class: "country" },
+    "M3": { x: -38, z: 170, class: "country" },
+    "M4": { x: 23, z: 100, class: "country" },
     "RN1": { x: 350, z: -350, class: "ramp" },
     "RN2": { x: 350, z: -250, class: "ramp" },
     "RS1": { x: 350, z: 250, class: "ramp" },
@@ -129,7 +133,7 @@ RC.data.graph = {
     { a: "N5", b: "N2", class: "country", oneWay: 0 },
     { a: "N2", b: "N6", class: "country", oneWay: 0 },
     { a: "N6", b: "N7", class: "country", oneWay: 0 },
-    { a: "N7", b: "N8", class: "country", oneWay: 0 },
+    { a: "N7", b: "M1", class: "country", oneWay: 0 },
     { a: "C55", b: "N6", class: "country", oneWay: 0 },
     { a: "C53", b: "N9", class: "country", oneWay: 0 },
     { a: "N9", b: "N10", class: "country", oneWay: 0 },
@@ -138,7 +142,7 @@ RC.data.graph = {
     { a: "N10", b: "N20", class: "country", oneWay: 0 },
     { a: "N20", b: "N21", class: "country", oneWay: 0 },
     { a: "N21", b: "N22", class: "country", oneWay: 0 },
-    { a: "N22", b: "N7", class: "country", oneWay: 0 },
+    { a: "N22", b: "M4", class: "country", oneWay: 0 },
     { a: "N7", b: "N18", class: "country", oneWay: 0 },
     { a: "N18", b: "N19", class: "country", oneWay: 0 },
     { a: "N12", b: "N13", class: "country", oneWay: 0 },
@@ -162,6 +166,12 @@ RC.data.graph = {
     { a: "H4", b: "RS1", class: "ramp", oneWay: 1 },
     { a: "RS1", b: "N17", class: "ramp", oneWay: 1 },
     { a: "N17", b: "RS2", class: "ramp", oneWay: 1 },
-    { a: "RS2", b: "H4", class: "ramp", oneWay: 1 }
+    { a: "RS2", b: "H4", class: "ramp", oneWay: 1 },
+    /* Mill Lane (world/outer-suburb.js) and the two roads split to meet it */
+    { a: "M1", b: "N8", class: "country", oneWay: 0 },
+    { a: "M4", b: "N7", class: "country", oneWay: 0 },
+    { a: "M1", b: "M2", class: "lane", oneWay: 0 },
+    { a: "M2", b: "M3", class: "lane", oneWay: 0 },
+    { a: "M4", b: "M2", class: "lane", oneWay: 0 }
   ]
 };

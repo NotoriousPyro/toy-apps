@@ -13,10 +13,10 @@ RC.warheadEffects = (function () {
   'use strict';
 
   var STAGES = [[0, 22], [0.7, 44], [1.6, 70]];
-  var BEYOND = 350, SLOWING = 9;     /* m past the last ring, s */
+  var BEYOND = 500, SLOWING = 9;     /* m past the last ring, s */
   var LASTS = 130, FADE = 100;       /* s */
   var CLIMB = 23, SPREAD = 14;       /* s: how slowly the cap goes up, and out */
-  var REACHED = 260;                 /* m: warhead-wave.js bursts windows this far */
+  var REACHED = 520;                 /* m: warhead-wave.js bursts windows this far */
   var FAR = 480;                     /* m: further off it is drawn nearer, as large */
   var BANG = 340;                    /* m/s */
 
@@ -211,7 +211,7 @@ RC.warheadEffects = (function () {
     live = { at: { x: at.x, y: RC.car.groundHeight(at.x, at.z), z: at.z }, t: 0, heard: false,
       exposure: RC.core.renderer.toneMappingExposure,
       ring: bits(some(130)), core: bits(some(45)), stem: bits(some(80)), skirt: bits(some(34)),
-      front: bits(some(90)), haze: bits(some(80)), lumps: bits(some(120)),
+      front: bits(some(180)), haze: bits(some(80)), lumps: bits(some(120)),
       billows: bits(some(36)), ash: bits(some(90)) };
     draw(0);
   }
@@ -273,9 +273,9 @@ RC.warheadEffects = (function () {
       s.add(o.x + Math.cos(a) * out, o.y + top * 0.6 + (p[2] - 0.5) * 6 - out * 0.08,
         o.z + Math.sin(a) * out, wide * 0.19, 0.82, 0.83, 0.86, collar * fade, 0, p[3] * 40);
     });
-    var reach = frontAt(t), dust = (1 - ease(9, 20, t)) * ease(0, 0.15, t);
+    var reach = frontAt(t), dust = (1 - ease(9, 22, t)) * ease(0, 0.15, t);
     live.front.forEach(function (p) {
-      var a = p[0] * 6.283, out = reach * (1 - 0.1 * p[1]), size = 7 + reach * 0.04 + 4 * p[2];
+      var a = p[0] * 6.283, out = reach * (1 - 0.1 * p[1]), size = 7 + reach * 0.055 + 4 * p[2];
       var x = o.x + Math.cos(a) * out, z = o.z + Math.sin(a) * out;
       s.add(x, RC.car.groundHeight(x, z) + size * (0.3 + 0.4 * p[1]), z, size,
         0.66, 0.57, 0.45, 0.66 * dust, 0, p[3] * 40);

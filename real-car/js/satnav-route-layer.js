@@ -16,8 +16,8 @@
  *   progress    m already driven along it, 0
  *   player      { x, z }: signs keep clear of his marker, and a dashed line
  *               joins him to the route when he stands beside the road.
- *               false = he is not on this map. Else RC.player.state.pos,
- *               or the car's while he drives
+ *               false = he is not on this map. Else where
+ *               he is, on foot or in what carries him
  *   width       px of the blue line; chosen from the map's size without it
  *
  * Blue in white is the way still to go, with arrows along it, a dot on each
@@ -201,9 +201,7 @@ RC.satnavRoute = (function () {
   }
 
   function playerPos() {
-    var ps = RC.player && RC.player.state;
-    if (ps && ps.mode === 'foot') return ps.pos;
-    return RC.car && RC.car.state && RC.car.state.pos;
+    return RC.satnavPosition.here();
   }
 
   function draw(ctx, map, options) {
@@ -236,7 +234,7 @@ RC.satnavRoute = (function () {
       rest[0] = pos;
     }
     if (beside > 10 && !(route.blocked && done < 1)) walks.push([pos, here]);
-    if (target && route.gap > 1) walks.push([last, target]);
+    if (target && route.gap > 1) walks.push(route.leg || [last, target]);
     walks.forEach(function (ends) {
       var runs = lines(map, ends);
       stroke(ctx, runs, RIM, width * 0.6 + 2, [0.1, width * 1.5]);

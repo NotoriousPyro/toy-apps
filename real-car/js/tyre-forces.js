@@ -7,6 +7,7 @@
  * wheelbaseM, cgHeightM, frontShare, radiusM, brakeScale and yawInertia
  * override the family sedan. frontMu/rearMu allow a split surface, and
  * frontBias, drag (a factor) and recovery (of a rear slide) the car's kind.
+ * stiffness (a factor) is how soon the fitted tyres build cornering force.
  *
  * Returned speed, lateral and yawRate are ready for the next step. Move
  * heading by yaw radians. ax, ay are body accelerations from forces, not
@@ -97,7 +98,7 @@ RC.tyreForces = (function () {
         // At combined slip, braking or wheelspin consumes cornering grip.
         // Rear tyres carry less weight per wheel and build lateral
         // force sooner, giving the sedan mild understeer.
-        var corner = normal * (arm > 0 ? 11 : 17);
+        var corner = normal * (arm > 0 ? 11 : 17) * (input.stiffness || 1);
         var lateralMassInv = 1 / mass + arm * arm / inertia;
         var demand = -corner * w.slipAngle / (1 + h * corner * lateralMassInv / reference);
         var available = Math.sqrt(Math.max(0, limit * limit - x * x));

@@ -20,8 +20,8 @@
  * scene along the road graph, and clears when the service time ends:
  * siren off, fire out, vehicle released back to roaming with a leaving
  * time counted on this module's own clock (traffic.js keeps a private,
- * diverging clock, so an absolute ambientUntil cannot be set from here
- *), handing the unit to traffic's own sweep when the
+ * diverging clock, so an absolute ambientUntil cannot be set from here)
+ * handing the unit to traffic's own sweep when the
  * time expires, out of view when possible. Arrival is
  * reaching the scene point itself (a shot or a person down can sit
  * mid-edge) or its road node (a building set back from the road). The
@@ -357,7 +357,7 @@ RC.emergency = (function () {
 
   function raiseShot(x, z) {
     /* Repeated hits close to an open shot join it instead of stacking
-       new emergencies — one ambulance per scene (review ruling). */
+       new emergencies — one ambulance per scene. */
     for (var i = 0; i < emergencies.length; i++) {
       var o = emergencies[i];
       if (o.kind !== 'shot' || o.phase === 'done') continue;
@@ -396,7 +396,7 @@ RC.emergency = (function () {
     if (!best && RC.traffic && typeof RC.traffic.spawnEmergency === 'function') {
       /* No free unit: the emergency brings its own (request spawn).
          A call that has waited FORCE_WAIT seconds falls back to the
-         farthest starting point, even in view (review ruling). */
+         farthest starting point, even in view. */
       var force = e.waitFrom !== undefined && time - e.waitFrom >= FORCE_WAIT;
       best = RC.traffic.spawnEmergency(need, force);
     }
@@ -586,8 +586,8 @@ RC.emergency = (function () {
    * (this module resets its time, traffic does not) and over menu time
    * (traffic updates in the menu, this module does not). An absolute
    * ambientUntil set from this module's clock can therefore land in
-   * traffic's past and despawn the unit the moment it is released
-   *. So the leaving time runs on this module's dt and
+   * traffic's past and despawn the unit the moment it is released.
+   * So the leaving time runs on this module's dt and
    * hands the unit to traffic's own sweep (v.dead) when it expires —
    * once it is far away and out of sight (behind the camera or deep
    * in the haze, 300 m or more), or 30 s past it as soon as it is

@@ -81,7 +81,7 @@ RC.data.tuning = {
       pickupRadius: 4,       /* m — collect by driving/walking within this */
       pickupRespawnSec: 60,  /* s before a collected spot offers ammo again */
       /* Fixed pickup spots: road edge, mid-block, never inside an
-         intersection box (map-layout sec.9 marker conventions). */
+         intersection box. */
       pickups: [
         { x: -492, z: -180, notes: '1st Ave east edge next to the park, mid-block between South St and Main St' },
         { x: -408, z: -250, notes: '2nd Ave west sidewalk verge, mid-block between Main St and the z=-200 cross street' },

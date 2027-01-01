@@ -18,7 +18,7 @@ RC.lanState = (function () {
   var MOST = 4000;                   /* blows kept: more than a town takes */
   var CLOCK = 2;                     /* s between times of day */
   /* numbers in each kind of blow */
-  var SIZE = { warhead: 4, blast: 5, hit: 7, porch: 6, post: 5, rotor: 8, furniture: 5, breach: 11, parked: 6, burnt: 2, restore: 1 };
+  var SIZE = { warhead: 4, blast: 5, hit: 7, porch: 6, post: 5, rotor: 9, furniture: 5, breach: 11, parked: 6, burnt: 2, retired: 2, restore: 1, skip: 0 };
 
   var own = {};                      /* the functions as they were */
   var log = [], epoch = 1, sent = {};
@@ -43,6 +43,12 @@ RC.lanState = (function () {
     return bodies;
   }
 
+  /* one number for a building, however many solids it is made of; the town
+     garage is only the walls of it in the list */
+  function indexOfBody(body) {
+    return all().findIndex(function (o) { return RC.buildingDamage.bodyOf(o) === body; });
+  }
+
   function note(kind, data, only) {
     if (log.length >= MOST) return;
     log.push(only === undefined ? [kind, data] : [kind, data, only]);
@@ -52,6 +58,10 @@ RC.lanState = (function () {
   function apply(kind, d, only) {
     if (kind === 'warhead') {
       RC.blast.witness({ x: d[0], y: d[1], z: d[2] }, d[3]);
+      return;
+    }
+    if (kind === 'retired') {
+      RC.player.standBack(d[0], d[1]);
       return;
     }
     if (kind === 'restore') {
@@ -68,7 +78,7 @@ RC.lanState = (function () {
       return;
     }
     if (kind === 'blast') {
-      var list = only && only.map(function (i) { return all()[i]; });
+      var list = only && only.map(function (i) { return all()[i] && RC.buildingDamage.bodyOf(all()[i]); });
       own.blast({ x: d[0], y: d[1], z: d[2] }, d[3], d[4],
         list ? function (body) { return list.indexOf(body) >= 0; } : undefined);
       return;
@@ -87,7 +97,7 @@ RC.lanState = (function () {
     else if (kind === 'porch') own.porch(body, { x: d[1], z: d[2], nx: d[3], nz: d[4] }, d[5]);
     else if (kind === 'post') own.post(body, d[1], d[2], { nx: d[3], nz: d[4] });
     else if (kind === 'rotor') {
-      own.rotor(body, new THREE.Vector3(d[1], d[2], d[3]), new THREE.Vector3(d[4], d[5], d[6]), d[7]);
+      own.rotor(body, new THREE.Vector3(d[1], d[2], d[3]), new THREE.Vector3(d[4], d[5], d[6]), d[7], d[8]);
     }
   }
 
@@ -104,10 +114,16 @@ RC.lanState = (function () {
     damage.blast = function (p, radius, joules, sees) {
       var d = [p.x, p.y, p.z, radius, joules];
       if (forward('blast', d)) return 0;
-      var reached = sees ? [] : null;
-      var count = own.blast(p, radius, joules, sees && function (body, near) {
-        var yes = sees(body, near), i = yes ? all().indexOf(body) : -1;
-        if (i >= 0 && reached.indexOf(i) < 0 && reached.length < 100) reached.push(i);
+      /* which buildings it reached, to forget one that is mended again */
+      var reached = [];
+      var count = own.blast(p, radius, joules, function (body, near) {
+        var yes = !sees || sees(body, near), i = yes ? indexOfBody(body) : -1;
+        if (i >= 0 && reached && reached.indexOf(i) < 0) {
+          reached.push(i);
+          /* too many to name: everything in reach, then */
+          if (reached.length > 100 && !sees) reached = null;
+          else if (reached.length > 100) reached.pop();
+        }
         return yes;
       });
       note('blast', d, reached);
@@ -135,10 +151,10 @@ RC.lanState = (function () {
       if (cost && d[0] >= 0) note('post', d);
       return cost;
     };
-    damage.rotor = function (obj, p, n, energy) {
-      var d = [all().indexOf(obj), p.x, p.y, p.z, n.x, n.y, n.z, energy];
+    damage.rotor = function (obj, p, n, energy, torn) {
+      var d = [all().indexOf(obj), p.x, p.y, p.z, n.x, n.y, n.z, energy, torn || 0];
       if (d[0] >= 0 && forward('rotor', d)) return;
-      own.rotor(obj, p, n, energy);
+      own.rotor(obj, p, n, energy, torn);
       if (d[0] >= 0) note('rotor', d);
     };
     /* a new town, so a new list */
@@ -164,8 +180,13 @@ RC.lanState = (function () {
       own.restore = mending.restore;
       mending.restore = function (body) {
         if (!own.restore(body)) return false;
-        var i = all().findIndex(function (o) { return RC.buildingDamage.bodyOf(o) === body; });
-        if (i >= 0 && !guest()) note('restore', [i]);
+        var i = indexOfBody(body);
+        if (i >= 0 && !guest()) {
+          if (RC.lanStructural) RC.lanStructural.forget(log, i, body, function (n) {
+            return !!all()[n] && RC.buildingDamage.bodyOf(all()[n]) === body;
+          });
+          note('restore', [i]);
+        }
         return true;
       };
     }
@@ -239,6 +260,11 @@ RC.lanState = (function () {
     if (moved.indexOf(mesh) < 0) moved.push(mesh);
   }
 
+  /* one the host left lying is back on its spot (vehicle-respawn.js) */
+  function retired(e) {
+    if (!guest()) note('retired', [e.x, e.z]);
+  }
+
   /* told once it lies still */
   function parked() {
     moved = moved.filter(function (mesh) {
@@ -292,7 +318,9 @@ RC.lanState = (function () {
   function blow(kind, d) {
     return Object.prototype.hasOwnProperty.call(SIZE, kind) && numbers(d, SIZE[kind]) &&
       /* no bigger than the biggest bomb */
-      !((kind === 'blast' || kind === 'furniture') && (d[3] > 260 || d[4] > 2200000)) &&
+      !((kind === 'blast' || kind === 'furniture') && (d[3] > 520 || d[4] > 2200000)) &&
+      /* no wider than an aeroplane's body tears */
+      !(kind === 'rotor' && !(d[8] >= 0 && d[8] <= 4.5)) &&
       /* no wider than a long car sideways */
       !(kind === 'breach' && !(d[3] - d[2] > 0 && d[3] - d[2] < 8));
   }
@@ -408,7 +436,7 @@ RC.lanState = (function () {
     lan.on('blow', function (m) {
       /* only the host sets one off */
       if (lan.role !== 'host' || m[0] === 'warhead' || m[0] === 'parked' || m[0] === 'burnt' ||
-          m[0] === 'restore') return;
+          m[0] === 'restore' || m[0] === 'retired' || m[0] === 'skip') return;
       var d = m[1];
       if (m[0] === 'blast') {
         var at = { x: d[0], y: d[1], z: d[2] };
@@ -451,5 +479,5 @@ RC.lanState = (function () {
     });
   }
 
-  return { init: init, update: update };
+  return { init: init, retired: retired, update: update };
 })();

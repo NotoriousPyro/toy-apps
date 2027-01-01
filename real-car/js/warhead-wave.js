@@ -11,12 +11,18 @@ window.RC = window.RC || {};
 RC.warheadWave = (function () {
   'use strict';
 
-  var REACH = 260;              /* m: windows burst this far */
-  var JOULES = 420000;          /* on a wall at the centre, fading to REACH */
-  var WALLS = 130;              /* m: further off only the glass goes */
-  var NEAR = 70;                /* m: inside, blast-effects.js has done the walls */
-  var CARS = [25, 170], MOST_OVER = 14;
-  var PEOPLE = 150, FIRES = 6, RUBBLE = 700, SCORCH = 68;    /* SCORCH: across, m */
+  var REACH = 520;              /* m: windows burst this far */
+  var JOULES = 800000;          /* on a wall, fading to REACH */
+  var WALLS = 260;              /* m: further off only the glass goes */
+  var CORE = 0.5;               /* so much more on a wall at the centre, none at WALLS */
+  var NEAR = 70;                /* m: inside, blast-effects.js throws people down */
+  var CARS = [25, 170], MOST_OVER = 24;        /* where they go over */
+  var DENTS = 340, DENT = 85, PUSH = 6;   /* m; health a car loses, fading to DENTS */
+  var PEOPLE = 150, FIRES = 8, RUBBLE = 1600, SCORCH = 68;   /* SCORCH: across, m */
+
+  /* s: the scorch stays at least as long as building-restoration.js waits,
+     and then takes this long to grow over */
+  var HEALS = 300, FADES = 30;
 
   var live = null, rubble = null, scorch = null, fires = [];
 
@@ -34,7 +40,7 @@ RC.warheadWave = (function () {
         Math.max(-size.z / 2, Math.min(size.z / 2, p.z)));
       o.localToWorld(p);
       var d = Math.hypot(p.x - at.x, p.z - at.z);
-      if (d >= NEAR && d < REACH) found.push({ o: o, x: p.x, z: p.z, d: d });
+      if (d < REACH) found.push({ o: o, x: p.x, z: p.z, d: d });
     });
     return found.sort(function (a, b) { return a.d - b.d; });
   }
@@ -83,18 +89,20 @@ RC.warheadWave = (function () {
   }
 
   /* The wave at one building: its walls take the blow, and what it sheds
-     lies in the street between it and the blast. */
+     lies in the street between it and the blast. Those in the rings of
+     blast-effects.js get this on top of it, so the middle is flattened. */
   function strike(b) {
     var at = live.at;
     if (!live.looks) {
-      RC.buildingDamage.blast(at, REACH, b.d < WALLS ? JOULES : 0, function (body) { return body === b.o; });
+      var joules = b.d < WALLS ? JOULES * (1 + CORE * (1 - b.d / WALLS)) : 0;
+      RC.buildingDamage.blast(at, REACH, joules, function (body) { return body === b.o; });
     }
-    var ux = (at.x - b.x) / b.d, uz = (at.z - b.z) / b.d;
+    var ux = (at.x - b.x) / (b.d || 1), uz = (at.z - b.z) / (b.d || 1);
     for (var i = Math.round(16 * (1 - b.d / REACH)) + 5; i > 0; i--) {
       var out = 0.4 + random() * random() * 8, along = (random() - 0.5) * 9;
       litter(b.x + ux * out - uz * along, b.z + uz * out + ux * along, 0.15 + random() * random() * 0.8);
     }
-    if (live.struck++ % 4 === 1) burn(b.x + ux * 1.2, b.z + uz * 1.2);
+    if (live.struck++ % 6 === 1) burn(b.x + ux * 1.2, b.z + uz * 1.2);
   }
 
   /* Cars the front has passed between from and to: those it takes side-on go
@@ -117,12 +125,56 @@ RC.warheadWave = (function () {
     });
   }
 
+  /* Cars the front passes beyond the rings are hurt and shoved, the nearer
+     ones enough to smoke. A LAN guest's machine does this to its own car
+     only; the others are the host's. */
+  function dent(from, to) {
+    var at = live.at;
+    function reached(p) {
+      var d = Math.hypot(p.x - at.x, p.z - at.z);
+      return d >= from && d < to;
+    }
+    if (!live.looks) {
+      if (RC.car.blast) RC.car.blast(at, DENTS, to, DENT, PUSH, null, null, reached);
+      return;
+    }
+    var mesh = RC.car.mesh;
+    if (!RC.car.health || !mesh || !mesh.visible || !reached(mesh.position)) return;
+    var d = Math.hypot(mesh.position.x - at.x, mesh.position.z - at.z);
+    RC.car.health.damage(mesh, DENT * (1 - d / DENTS));
+  }
+
+  /* The scorch goes once no wall the wave took down is still down. */
+  function heal(dt) {
+    if (!scorch || live.t < HEALS || live.queue.length) return;
+    if (live.healing === undefined) {
+      live.wait = (live.wait || 0) - dt;
+      if (live.wait > 0) return;
+      live.wait = 2;
+      var damage = RC.buildingDamage;
+      if (live.hit.some(function (o) { return damage.footprint(damage.bodyOf(o)); })) return;
+      live.healing = 0;
+    }
+    live.healing += dt;
+    scorch.material.opacity = Math.max(0, 1 - live.healing / FADES);
+    if (live.healing >= FADES) unscorch();
+  }
+
+  function unscorch() {
+    if (!scorch) return;
+    RC.core.scene.remove(scorch);
+    scorch.geometry.dispose();
+    scorch.material.dispose();
+    scorch = null;
+  }
+
   function start(at, looks, age) {
     reset();
     build();
-    live = { at: { x: at.x, y: at.y, z: at.z }, looks: !!looks, t: age || 0, front: 0, seed: 11, struck: 0, over: 0,
+    live = { at: { x: at.x, y: at.y, z: at.z }, looks: !!looks, t: age || 0, late: age >= 1, front: 0, seed: 11, struck: 0, over: 0,
       most: RC.effectsQuality ? Math.max(RUBBLE / 2, RC.effectsQuality.count(RUBBLE)) : RUBBLE,
       queue: streets(at) };
+    live.hit = live.queue.filter(function (b) { return b.d < WALLS; }).map(function (b) { return b.o; });
     if (RC.scorchMark) {
       scorch = new THREE.Mesh(new THREE.PlaneGeometry(SCORCH, SCORCH), new THREE.MeshBasicMaterial({
         map: RC.scorchMark.texture(), transparent: true, depthWrite: false,
@@ -145,8 +197,10 @@ RC.warheadWave = (function () {
     var effects = RC.warheadEffects;
     live.t += dt;
     var front = effects.frontAt(live.t), from = live.front;
-    if (!live.looks && from < REACH && front - from >= 6) {
+    if (!live.late && from < DENTS && front - from >= 6) {
       live.front = front;
+      if (front > NEAR) dent(Math.max(from, NEAR), Math.min(front, DENTS));
+      if (live.looks) from = DENTS;       /* the rest is the host's */
       if (from < CARS[1]) cars(Math.max(from, CARS[0]), Math.min(front, CARS[1]));
       /* blast-effects.js throws down those inside its rings */
       if (front > NEAR && from < PEOPLE && RC.pedestrians && RC.pedestrians.blast) {
@@ -157,17 +211,13 @@ RC.warheadWave = (function () {
     }
     var next = live.queue[0];
     if (next && effects.arrival(next.d) <= live.t) strike(live.queue.shift());
+    heal(dt);
   }
 
   function reset() {
     live = null;
     if (rubble) rubble.count = 0;
-    if (scorch) {
-      RC.core.scene.remove(scorch);
-      scorch.geometry.dispose();
-      scorch.material.dispose();
-      scorch = null;
-    }
+    unscorch();
     fires.forEach(function (fire) {
       RC.core.scene.remove(fire.group);
       RC.carFirefx.remove(fire);

@@ -43,8 +43,8 @@ RC.data.atmosphere = {
   },
   fog: {
     color: '#9ec4e4',
-    near: 90,
-    far: 420
+    near: 1e7,
+    far: 2e7
   },
   ambient: {
     color: '#cfe4ff',
@@ -84,8 +84,8 @@ RC.data.atmosphere.dusk = {
   },
   fog: {
     color: '#7d6a86',
-    near: 60,
-    far: 300
+    near: 1e7,
+    far: 2e7
   },
   ambient: {
     color: '#a894b8',
@@ -110,24 +110,23 @@ RC.data.atmosphere.headlights = {
   emissiveColor: '#fff6dd'
 };
 
-/* Weather states for the weather module (js/weather.js). Each state carries
- * its own fog and light, and the module blends between them over the cycle
- * below. clear repeats the daylight base keys above, so the merged base look
- * is untouched. foggy is dense haze under a dimmer, flatter sun; its fog
- * color is the horizon color again, so distant geometry dissolves into the
- * sky band with no seam (horizon and fog share a color, as above). Times in
- * seconds, colors CSS hex, distances meters. */
+/* The weather (js/weather.js). Clear air has no fog at any time of day: the
+ * fog in the presets above and below only carries the colour the weather
+ * uses. Every other spell says how often it comes (weight), how far one sees
+ * in it at its heaviest (fog, m), what it leaves of the sunlight, how grey
+ * the sky turns and how hard the wind blows (m/s). Spells are in seconds: a
+ * clear one between any two others, `first` at the start of a game. soak,
+ * dry, settle and thaw are the seconds the ground takes to fill with water,
+ * dry again, whiten and clear. */
 RC.data.atmosphere.weather = {
-  cycle: { clear: 45, transition: 10, foggy: 45 },
-  states: {
-    clear: {
-      fog: { color: '#9ec4e4', near: 90, far: 420 },
-      sun: { intensity: 2.2, color: '#fff1de' }
-    },
-    foggy: {
-      fog: { color: '#9ec4e4', near: 20, far: 130 },
-      sun: { intensity: 1.1, color: '#e6e6e6' }
-    }
+  spells: { first: 200, clear: [200, 420], other: [50, 110], gathering: 25, clearing: 40 },
+  ground: { soak: 40, dry: 150, settle: 60, thaw: 150 },
+  kinds: {
+    clear: { sun: 1, overcast: 0, wind: 2 },
+    rain: { weight: 55, fog: { near: 80, far: 550 }, sun: 0.55, overcast: 0.75, wind: 6 },
+    storm: { weight: 17, fog: { near: 60, far: 380 }, sun: 0.3, overcast: 1, wind: 14 },
+    fog: { weight: 20, fog: { near: 20, far: 130 }, sun: 0.5, overcast: 0.5, wind: 1 },
+    snow: { weight: 8, fog: { near: 40, far: 300 }, sun: 0.7, overcast: 0.7, wind: 3 }
   }
 };
 
@@ -158,8 +157,8 @@ RC.data.atmosphere.night = {
   },
   fog: {
     color: '#0e1626',
-    near: 40,
-    far: 170
+    near: 1e7,
+    far: 2e7
   },
   ambient: {
     color: '#5d6f96',

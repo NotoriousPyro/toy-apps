@@ -1,11 +1,11 @@
 /* Real Car — js/intro.js: the intro sequence player (cards 1-4).
  *
  * RC.intro = { start(), stop(), update(dt) } — exact signature the app
- * state machine hooks at the join (app.js New-game -> start() when the
+ * state machine hooks (app.js New-game -> start() when the
  * intro has not been seen; app update loop -> update(dt) while in the
  * intro state; stop() if the intro is aborted).
  *
- * Card flow (mission-texts.md "Intro cards", data in
+ * Card flow (data in
  * RC.data.introScenes + RC.data.missions.intro.cards):
  *   card 1  yard vignette, birds + ball bounces, advance on input
  *   card 2  same yard, distant off-screen pops only, advance on input
@@ -67,7 +67,7 @@
  *
  * Conventions: classic script, self-registers on window.RC, THREE and
  * DOM touched only inside function bodies, file:// safe, no external
- * assets. The join adds its <script> tag and the app.js hook.
+ * assets. index.html loads it and app.js drives it.
  */
 (function () {
   'use strict';
@@ -249,12 +249,12 @@
   }
 
   /* The street itself, from the card's `road` data (cockpit card): the
-   * car is parked on 1st Ave (centerline x = -500, map-layout sec.9,
-   * class "street" — 12 m wide, solid white edge lines at +/-6, dashed
+   * car is parked on 1st Ave (centerline x = -500, class
+   * "street" — 12 m wide, solid white edge lines at +/-6, dashed
    * centerline, 3 m sidewalks raised 0.15). Asphalt with the markings
    * baked into one canvas texture on one plane, plus the two sidewalk
-   * strips, laid over the grass base — the review found the bare paved
-   * plane read as an endless grey plain. polygonOffset keeps the strip
+   * strips, laid over the grass base — a bare paved
+   * plane reads as an endless grey plain. polygonOffset keeps the strip
    * from z-fighting the ground at distance; the far end stays inside
    * the scene fog. */
   function buildRoad(r) {
@@ -473,8 +473,8 @@
     vigCamera.lookAt(view.target.x, view.target.y, view.target.z);
     /* Landscape dolly, yard cards only: portrait keeps the data camera
        (the NDC pin is measured there); wider screens slide along the view
-       ray toward the target so the figures read larger — the review
-       measured them at ~95 of 720 px on a computer. Moving exactly along
+       ray toward the target so the figures read larger — they would
+       otherwise be ~95 of 720 px on a computer. Moving exactly along
        the ray keeps the aim, so no second lookAt is needed. */
     if ((i === 0 || i === 1) && vigCamera.aspect > 1) {
       var f = Math.max(0.5, Math.min(1, 0.9 / vigCamera.aspect));

@@ -51,7 +51,7 @@ RC.jobs = (function () {
     var shop = RC.data.pois.shop, ps = RC.player.state;
     var at = driving() ? RC.car.state.pos : ps.pos;
     return !at || Math.hypot(shop.x - at.x, shop.z - at.z) <= (shop.radius || 10) ||
-      [RC.dealership, RC.garage, RC.fenceShop, RC.burglary, RC.bankRobbery].some(function (m) {
+      [RC.dealership, RC.garage, RC.fenceShop, RC.burglary, RC.bankRobbery, RC.gardenBoundaries].some(function (m) {
         return m && m.hint && m.hint();
       });
   }

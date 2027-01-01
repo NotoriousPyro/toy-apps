@@ -565,10 +565,8 @@
     var full = roadCar(body, 'traffic-sedan', paint);
     if (!full) return makeSedan(paint, false, body);
     var own = RC.models.streetVariants && RC.models.streetVariants[body];
-    if (own) {
-      Object.assign(full.userData, own, { variant: body,
-        colour: PAINTS.length * BODIES.indexOf(body) + Math.max(0, PAINTS.indexOf(paint)) });
-    }
+    if (own) Object.assign(full.userData, own, { variant: body });
+    full.userData.colour = PAINTS.length * BODIES.indexOf(body) + Math.max(0, PAINTS.indexOf(paint));
     if (RC.carLod) {
       RC.carLod.attach(full, function (c) { return makeSedan(c || paint, false, body); });
     }

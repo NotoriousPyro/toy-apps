@@ -86,7 +86,7 @@
  *   an ambulance or engine slows to a crawl and goes on once nothing
  *   comes) and same-lane traffic ahead of it yields (stops and pulls
  *   toward the edge) — both dormant until
- *   dispatch sets the flag. The yield is kept simple per the ruling: on a
+ *   dispatch sets the flag. The yield is kept simple : on a
  *   narrow country road (8 m) the car ahead stops and pulls over about a
  *   meter toward the edge and the siren vehicle squeezes past close —
  *   the road leaves no more room (maker choice, stands in the goal).
@@ -100,7 +100,7 @@
  *   render call are batched parts hidden and the batches shown, so
  *   shots and scene walks are unchanged. Taillights and burnt-out
  *   vehicles keep their own draws. Weak mode never enters this path.
- * - Speeds per road class (map sec.4, calmed): city ~12 m/s, country
+ * - Speeds per road class (calmed): city ~12 m/s, country
  *   ~18, highway ~24, ramps ~11, slower through intersections.
  *
  * Conventions: classic script, self-registers on window.RC, THREE
@@ -111,8 +111,8 @@ window.RC = window.RC || {};
 RC.traffic = (function () {
   'use strict';
 
-  var LANE = 1.75;             /* lane center offset (map sec.1) */
-  var SPEEDS = { street: 12, arterial: 12, country: 18, highway: 24, ramp: 11 };
+  var LANE = 1.75;             /* lane center offset */
+  var SPEEDS = { street: 12, arterial: 12, country: 18, highway: 24, ramp: 11, lane: 7 };
   var ACCEL = 6, BRAKE = 10;
   var RED_CREEP = 4, RED_BRAKE = 3;   /* a siren unit at a red: m/s, m/s² */
   var RED_LOOK = 2.5;                 /* s of cross traffic it looks ahead */
@@ -694,7 +694,8 @@ RC.traffic = (function () {
     var cam = RC.camera && RC.camera.camera;
     if (near && cam && scene && scene.fog) {
       var dx = v.x - cam.position.x, dz = v.z - cam.position.z;
-      near = dx * dx + dz * dz < scene.fog.far * scene.fog.far;
+      var reach = Math.min(scene.fog.far, 420);
+      near = dx * dx + dz * dz < reach * reach;
     }
     if (!near && !v.onKerb) return;
     if (!RC.car || !RC.car.groundHeight) return;
@@ -931,6 +932,7 @@ RC.traffic = (function () {
       var w = 1;
       if (e.class === v.edge.class) w = 3;
       if (e.class === 'ramp') w = (v.edge.class === 'highway' || v.edge.class === 'country') ? 0.4 : 0.05;
+      if (e.class === 'lane' && v.edge.class !== 'lane') w = 0.2;  /* few live there */
       w *= roamWeight(e);
       cands.push({ e: e, w: w });
     }
@@ -2040,7 +2042,7 @@ RC.traffic = (function () {
     }
 
     /* yield to an approaching siren-active emergency vehicle behind in
-       the same lane (maker choice kept simple): stop and
+       the same lane (kept simple): stop and
        pull toward the edge while it passes. Dormant until dispatch sets
        userData.sirenActive on the emergency vehicle. Siren units do not
        yield to each other — two of them would wait for each other
@@ -2350,7 +2352,7 @@ RC.traffic = (function () {
            distant player keeps looking towards the closed road. */
         if (!hidden && scene && scene.fog && scene.fog.isFog) {
           var depth = -viewSphere.center.applyMatrix4(RC.camera.camera.matrixWorldInverse).z;
-          hidden = depth > scene.fog.far + viewSphere.radius;
+          hidden = depth > Math.min(scene.fog.far, 420) + viewSphere.radius;
         }
         if (hidden) v.dead = true;
       } else if (outOfSight(v.x, v.z, false)) {
@@ -2366,7 +2368,7 @@ RC.traffic = (function () {
     /* recycle vehicles far from the player, but only old ones — newly
        spawned vehicles get a grace period to drive into range. A
        dispatched unit (siren on) is never far-recycled mid-response:
-       it stays until the dispatch module releases it (review ruling). */
+       it stays until the dispatch module releases it. */
     v.age += dt;
     var farSiren = !!(v.mesh && v.mesh.userData && v.mesh.userData.sirenActive);
     if (pp && !farSiren) {
@@ -2779,7 +2781,7 @@ RC.traffic = (function () {
     var mesh = buildMesh(type);
     if (scene) scene.add(mesh);
     /* pick the spawn edge weighted like roaming, so cars enter on the
-       busier roads  */
+       busier roads */
     var pickEdge = opts[0], pickTotal = 0;
     for (var ow = 0; ow < opts.length; ow++) pickTotal += roamWeight(opts[ow]);
     var pr = rand() * pickTotal;
@@ -2826,7 +2828,7 @@ RC.traffic = (function () {
     if (type === 'ambulance' || type === 'firetruck') {
       if (!onlyType) {
         /* ambient pool member: leaves after a seeded lifetime and
-           returns only per the occasional schedule  */
+           returns only per the occasional schedule */
         v.ambientUntil = time + 35 + rand() * 45;
         emergencyAmbientAt[type] = v.ambientUntil + 60 + rand() * 90;
       }
@@ -2837,14 +2839,14 @@ RC.traffic = (function () {
   /* Request spawn for the dispatch module: bring a unit of the wanted
    * type on demand — even while one is already out on another call and
    * inside the ambient cooldown — because an emergency must bring its
-   * own unit when none is free (review ruling). The unit starts from
+   * own unit when none is free. The unit starts from
    * the type's pinned base node like the round-start pair and carries
    * no ambient lifetime; the dispatch module owns it from there
    * (siren, route, release). Returns the vehicle object, or null when
    * no spawn point could be placed.
    * With force set (a call that waited too long), the unit starts at
    * the starting point FARTHEST from the player and the out-of-sight
-   * rule is skipped — the pop-in happens far away (review ruling). */
+   * rule is skipped — the pop-in happens far away. */
   function spawnEmergency(type, force) {
     if (type !== 'ambulance' && type !== 'firetruck') return null;
     if (!graph) buildGraphData();
@@ -2909,7 +2911,7 @@ RC.traffic = (function () {
       if (!hasType(type)) spawnInArea('city', type);
     });
     /* the round-start pair also leaves after a seeded while, then
-       returns only per the occasional schedule  */
+       returns only per the occasional schedule */
     for (var ei = 0; ei < vehicles.length; ei++) {
       var ev = vehicles[ei];
       if (ev.emergency && ev.ambientUntil === undefined) {

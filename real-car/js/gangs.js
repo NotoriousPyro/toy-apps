@@ -169,7 +169,7 @@ RC.gangs = (function () {
     delta = Math.atan2(Math.sin(delta), Math.cos(delta));
     root.rotation.y += Math.max(-6 * dt, Math.min(6 * dt, delta));
     if (goal && Math.abs(delta) < 0.6) {
-      var step = (aim ? 3.6 : 1.55) * dt;
+      var step = (aim ? 3.6 : 1.55) * (RC.npcWounds ? RC.npcWounds.slow(root) : 1) * dt;
       var dist = Math.hypot(at.x - goal.x, at.z - goal.z);
       at.lerp(goal, Math.min(1, step / Math.max(0.001, dist)));
       at.y = RC.car.groundHeight(at.x, at.z);
@@ -205,6 +205,17 @@ RC.gangs = (function () {
     if (talking) group.idle.update(dt);
     live.forEach(function (m) {
       var point = aim;
+      /* once hit, he gets behind something if there is anything near */
+      if (aim && !m.covered && RC.npcWounds && RC.npcWounds.hurt(m.root)) {
+        m.covered = true;
+        var refuge = !m.refuge && RC.crewCover.choose(m.root.position, aim, m.root);
+        if (refuge && m.root.position.distanceTo(refuge.cover) <= 12) {
+          m.refuge = refuge;
+          m.path = refuge.path.slice();
+          m.timer = 0.6;
+          m.peeking = false;
+        }
+      }
       if (aim && group.target === RC.player && RC.player.state.mode === 'foot') {
         m.sightDelay -= dt;
         if (m.sightDelay <= 0) {

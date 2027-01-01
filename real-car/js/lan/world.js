@@ -9,15 +9,20 @@ RC.lanWorld = (function () {
   'use strict';
 
   var COLOURS = { 1: '#2f6fd0', 2: '#d0452f', 3: '#2f9e55', 4: '#c9a11c' };   /* of the name tags */
+  /* further seats of a dedicated city: hues as far apart as they come */
+  function colourOf(id) {
+    return COLOURS[id] || 'hsl(' + Math.round(id * 137.508) % 360 + ', 60%, 45%)';
+  }
 
   var avatars = {};            /* id -> what is drawn of a friend */
+  var FAR_OFF = 90;            /* m: beyond this a friend is not animated */
   var localJacket = null;
 
-  /* All four seats use the same driver model. Recolour only the red
+  /* All seats use the same driver model. Recolour only the red
      fabric, never the shared driver material used outside this session. */
   function jacket(body, id) {
     var original = body.material, mat = original.clone();
-    var colour = new THREE.Color(COLOURS[id]);
+    var colour = new THREE.Color(colourOf(id));
     mat.onBeforeCompile = function (shader) {
       original.onBeforeCompile.call(mat, shader);
       shader.uniforms.teamJacket = { value: colour };
@@ -45,7 +50,7 @@ RC.lanWorld = (function () {
     g.clearRect(0, 0, c.width, c.height);
     g.fillStyle = 'rgba(9,17,27,0.75)';
     g.fillRect(left, 8, wide, 48);
-    g.fillStyle = COLOURS[id];
+    g.fillStyle = colourOf(id);
     g.fillRect(left, 8, 12, 48);
     g.fillStyle = '#ffffff';
     g.textAlign = 'center';
@@ -152,7 +157,8 @@ RC.lanWorld = (function () {
     a.root.position.set(at.seat % 2 ? -a.wheel.x : a.wheel.x, a.wheel.y - 0.91,
       a.wheel.z + (at.seat > 1 ? 0.85 : 0.09)).applyMatrix4(mesh.matrixWorld);
     mesh.getWorldQuaternion(a.root.quaternion);
-    limbs(a.rig, 1.88, -0.8, 0.85, 1.05);
+    /* the driver holds the wheel; the others rest their hands in their laps */
+    limbs(a.rig, 1.88, -0.8, at.seat ? 0.3 : 0.85, at.seat ? 0.9 : 1.05);
     a.root.visible = true;
     a.label.visible = a.shadow.visible = false;
   }
@@ -200,6 +206,13 @@ RC.lanWorld = (function () {
     a.root.rotation.y = p.h;
     a.shadow.position.set(p.x, p.y + 0.015, p.z);
     a.crouch.restore();
+    /* one far off in a crowd: his legs are too small to see */
+    var eye = RC.camera && RC.camera.camera;
+    if (eye && eye.position.distanceTo(a.root.position) > FAR_OFF) {
+      a.gait.rest();
+      a.label.position.set(p.x, p.y + 2.05, p.z);
+      return;
+    }
     var ground = function () { return p.y; };
     a.gait.step(dt, p.x, p.y, p.z, p.h, ground);
     var stair = RC.homes.stairAt(p.x, p.z, p.y);
@@ -209,6 +222,14 @@ RC.lanWorld = (function () {
     a.fight.update(dt);
     if (!a.dead) RC.lanArms.show(a, a.root.userData.lanSeat, dt);
     a.label.position.set(p.x, p.y + 2.05 - 0.5 * a.crouch.amount, p.z);
+    near(a, eye);
+  }
+
+  /* right in front of the camera a name plate would hide the street */
+  function near(a, eye) {
+    if (!eye) return;
+    var k = Math.max(0.3, Math.min(1, eye.position.distanceTo(a.label.position) / 8));
+    a.label.scale.set(1.1 * k, 0.275 * k, 1);
   }
 
   /* Through the windows of a car with friends in it they are seen, and so is
@@ -219,10 +240,12 @@ RC.lanWorld = (function () {
     var cars = [], mine = null;
     for (var id in avatars) if (avatars[id].in && cars.indexOf(avatars[id].in) < 0) cars.push(avatars[id].in);
     var at = cars.length && RC.lanVehicles.sitting(RC.lan.id);
-    if (at && cars.indexOf(at.mesh) >= 0 && RC.camera.getMode() !== 'cockpit') mine = at;
+    var seated = !!at && RC.camera.getMode() === 'cockpit';
+    if (at && cars.indexOf(at.mesh) >= 0 && (!seated || RC.lanVehicles.riding !== null)) mine = at;
     if (mine) {
       if (!me) me = self();
       seat(me, mine);
+      RC.lanPassengerCamera.head(me.rig, seated);
     } else if (me) me.root.visible = false;
     if (RC.lanGlass) RC.lanGlass.update(cars);
   }
@@ -240,7 +263,7 @@ RC.lanWorld = (function () {
     if (!localJacket && RC.player.body) localJacket = jacket(RC.player.body.rig.body, RC.lan.id);
     var state = RC.app.getState();
     if (state !== 'menu' && state !== 'intro') RC.lanMotion.update(dt);
-    if (state === 'play') { RC.lanPopulation.update(dt); RC.lanFoot.update(dt); }
+    if (state === 'play') { RC.lanPopulation.update(dt); RC.lanFoot.update(dt); RC.lanFalls.update(dt); }
     if (state !== 'menu' && state !== 'intro') RC.lanCombat.update(dt);
     if (state !== 'menu' && state !== 'intro') RC.lanVehicles.update(dt);
     if (state !== 'menu' && state !== 'intro' && RC.lanTanks) RC.lanTanks.update(dt);
@@ -263,10 +286,14 @@ RC.lanWorld = (function () {
   /* everybody else in the game, for the satnav (minimap-friends.js) */
   function friends() {
     if (!RC.lan || !RC.lan.id) return [];
-    return RC.lan.peers.map(function (id) {
+    var initials = RC.lan.peers.map(function (id) {
       var name = RC.lanNames.of(id);
-      return { id: id, colour: COLOURS[id], pos: where(id),
-        letter: name === RC.lanNames.seat(id) ? String(id) : Array.from(name)[0].toUpperCase() };
+      return name === RC.lanNames.seat(id) ? '' : Array.from(name)[0].toUpperCase();
+    });
+    /* an initial that two share says nothing: their numbers then */
+    return RC.lan.peers.map(function (id, i) {
+      var own = initials[i] && initials.indexOf(initials[i]) === initials.lastIndexOf(initials[i]);
+      return { id: id, colour: colourOf(id), pos: where(id), letter: own ? initials[i] : String(id) };
     }).filter(function (f) { return f.pos; });
   }
 
@@ -296,6 +323,7 @@ RC.lanWorld = (function () {
     RC.lanMotion.init(moved, arrive);
     RC.lanPopulation.init();
     RC.lanState.init();
+    if (RC.gardenBoundaries) RC.gardenBoundaries.init();
     RC.lanVehicles.init();
     RC.lanFoot.init();
     RC.lanCombat.init();
@@ -303,7 +331,9 @@ RC.lanWorld = (function () {
     RC.lanBikes.init();
     RC.lanAircraft.init();
     RC.lanBunker.init();
+    RC.lanFalls.init();
     RC.ammoCaches.init();
+    if (RC.hostSpawn) RC.hostSpawn.init();
     lan.on('leave', remove);
     lan.on('end', function () {
       Object.keys(avatars).forEach(remove);

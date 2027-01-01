@@ -35,7 +35,7 @@
  *     };
  *   }
  *
- * Conventions (plan addenda 4/6): classic script, self-registers via
+ * Conventions: classic script, self-registers via
  * window.RC = window.RC || {}; RC.data = RC.data || {}; pure data and
  * pure functions only — no THREE, no DOM, no Math.random. Script
  * order never matters: nothing here touches other modules at load.

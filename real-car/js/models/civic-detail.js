@@ -36,9 +36,9 @@
  * js/building-damage.js reads the panes as breakable glass by itself.
  * All other detail meshes carry userData.civicDetail = {kind, building}
  * and the logical parts are listed in RC.models.civicDetail.parts(name)
- * used for structural damage.
+ * for structural damage to use.
  *
- * Shared interfaces:
+ * Shared interfaces (posted to the floor, furnishing and damage owners):
  *   RC.models.civicDetail.floors(name)   slab heights in the building's
  *                                        own frame, e.g. the hospital's
  *                                        [0, 4, 8, 12, 16, 20, 24]
