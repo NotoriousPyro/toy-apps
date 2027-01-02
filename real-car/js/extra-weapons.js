@@ -64,6 +64,22 @@ RC.extraWeapons = (function () {
     return true;
   }
 
+  /* whether collect would give him anything */
+  function wants(id) { return !stock[id].owned || stock[id].reserve < GUNS[id].cap; }
+
+  /* a dedicated city gives these out and restocks them (lan/state.js) */
+  function cityStocks() { return !!(RC.lan && RC.lan.id && RC.lan.dedicated); }
+
+  /* the city's answer to RC.lanState.pickUp: the one at place i is his */
+  function grantStand(i) {
+    var s = stands[i];
+    if (!s) return;
+    collect(s.id);
+    s.wait = RETURN;
+    s.mesh.visible = false;
+    if (RC.hud) RC.hud.flash(collected(s.id));
+  }
+
   function empty() {
     IDS.forEach(function (id) { stock[id] = fresh(); });
   }
@@ -107,15 +123,17 @@ RC.extraWeapons = (function () {
       });
     }
     var taken = null;
-    stands.forEach(function (s) {
+    stands.forEach(function (s, i) {
       if (s.wait > 0) {
+        if (cityStocks()) return;
         s.wait -= dt;
         if (s.wait <= 0) s.mesh.visible = true;
         return;
       }
       var p = s.mesh.position;
       if (player.mode !== 'foot' || RC.player.down || Math.abs(player.pos.y - p.y) > 1.5 ||
-          Math.hypot(player.pos.x - p.x, player.pos.z - p.z) > 1.3 || !collect(s.id)) return;
+          Math.hypot(player.pos.x - p.x, player.pos.z - p.z) > 1.3 || !wants(s.id) ||
+          RC.lanState && RC.lanState.pickUp(1, i) || !collect(s.id)) return;
       s.wait = RETURN;
       s.mesh.visible = false;
       taken = s.id;
@@ -193,9 +211,14 @@ RC.extraWeapons = (function () {
     owned: function (id) { return !!(stock[id] && stock[id].owned); },
     /* for a LAN game (lan/state.js): seconds each one stays taken */
     spots: function () { return stands.map(function (s) { return Math.max(0, s.wait); }); },
+    handOver: grantStand,
     takeSpots: function (left) {
       if (left.length !== stands.length) return;
       stands.forEach(function (s, i) {
+        if (left[i] <= 0 && cityStocks()) {
+          s.wait = 0;
+          s.mesh.visible = true;
+        }
         if (left[i] <= 0 || s.wait > 0) return;
         s.wait = left[i];
         s.mesh.visible = false;

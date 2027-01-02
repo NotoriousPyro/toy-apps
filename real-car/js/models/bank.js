@@ -21,6 +21,7 @@ RC.models.bank = (function () {
   var COUNTER = -0.4;          /* z of the tellers' counter */
   var GATE = 4.6;              /* x from which one passes the counter */
   var VAULT = { x: -3.6, z: -2.8 };   /* its front wall ends at x, stands at z */
+  var TALLEST = 60;            /* m: nothing in town reaches higher */
   var bank = null;
 
   function material(colour, extra) {
@@ -344,6 +345,7 @@ RC.models.bank = (function () {
     root.userData.doorSide = '+z';
     root.userData.entrance = new THREE.Vector3(0, 0, front + 1.3);
     root.userData.solids = shell;
+    if (RC.businessParts) RC.businessParts.attach(root, 'bank');
     var parts = { solids: shell.slice(), root: root, roof: roof, leaves: leaves, vault: vault, loot: loot,
       walls: shell.concat(inside), shut: shut, open: 0, swing: 0, stamp: 0, ruined: false };
     root.userData.blocks = parts.walls.concat([shut]);
@@ -437,6 +439,28 @@ RC.models.bank = (function () {
     walls(true);
   }
 
+  /* For world/indoor-visibility.js: the town shows through the shop windows
+     and doors of the front and, with the roof lifted off for the view, over
+     the walls. The side windows are painted on. */
+  function shelter(eye) {
+    if (!bank || bank.ruined) return null;
+    var at = bank.root.worldToLocal(eye.clone()), x = W / 2, z = D / 2;
+    if (!(Math.abs(at.x) < x - T && Math.abs(at.z) < z - T && at.y > 0 && at.y < H)) return null;
+    var openings = [];
+    function add(x0, y0, z0, x1, y1, z1) {
+      openings.push(new THREE.Box3(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1))
+        .applyMatrix4(bank.root.matrixWorld));
+    }
+    add(1 - x, 0, z - T, x - 1, 3.2, z);
+    if (!bank.roof.visible) {
+      [-1, 1].forEach(function (s) {
+        add(-x, H, s * z, x, H + TALLEST, s * z);
+        add(s * x, H, -z, s * x, H + TALLEST, z);
+      });
+    }
+    return { building: bank.root, keep: [], openings: openings };
+  }
+
   /* where one stands to work at the vault door */
   function vaultDoor() {
     if (!bank || bank.ruined) return null;
@@ -445,7 +469,7 @@ RC.models.bank = (function () {
   }
 
   var api = { create: create, update: update, loot: loot, take: take, reset: reset, inside: inside,
-    vaultDoor: vaultDoor,
+    vaultDoor: vaultDoor, shelter: shelter,
     vaultLocked: false };
   return api;
 })();

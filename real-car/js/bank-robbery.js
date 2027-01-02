@@ -146,7 +146,8 @@ RC.bankRobbery = (function () {
     if (gone(n) || asked[n]) return;
     if (guest()) {
       asked[n] = true;
-      RC.lan.send('heist', [n, 0]);
+      /* a dedicated city gives the till only to one who aims */
+      RC.lan.send('heist', [n, n === TILL && RC.weapons && RC.weapons.state.aiming ? 1 : 0]);
       return;
     }
     var me = RC.lan && RC.lan.role === 'host' ? RC.lan.id || 1 : 1;
@@ -164,6 +165,8 @@ RC.bankRobbery = (function () {
     if (!t || asked[t.n]) return;
     if (t.kind !== 'door') return claim(t.n);
     cracking = CRACK;
+    /* a dedicated city times the crack itself, from here */
+    if (RC.lan && RC.lan.id && RC.lan.dedicated) RC.lan.send('heist', [OPEN, 1]);
     /* the sensors notice the drill long before he is through */
     call('drawer', t.at);
   }
@@ -173,7 +176,7 @@ RC.bankRobbery = (function () {
     wired = true;
     RC.lan.define('heist', { valid: function (d) {
       return Array.isArray(d) && d.length === 2 && d.every(Number.isInteger) &&
-        d[0] >= 0 && d[0] <= OPEN && d[1] >= 0 && d[1] <= 4 ? d : null;
+        d[0] >= 0 && d[0] <= OPEN && d[1] >= 0 && d[1] <= Math.max(4, (RC.lan.capacity || 0) + 1) ? d : null;
     } });
     RC.lan.on('heist', function (d, from) {
       if (guest()) {

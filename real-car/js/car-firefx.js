@@ -1,7 +1,7 @@
 /* Real Car — car fire, explosion and burnt-out effects, visual only.
  *
  * RC.carFirefx = { init(options), ignite(target, options?),
- *                  explode(at), burnt(target), remove(handle),
+ *                  explode(at), burnt(target, { plain }), remove(handle),
  *                  update(dt), active(), clear() }
  *
  * Self-contained asset module in the blood-splat.js pattern: ignite,
@@ -626,7 +626,8 @@ RC.carFirefx = (function () {
 
   /* ---------- burnt-out state ---------- */
 
-  function makeBurnt(target, pose, seed) {
+  /* plain: the charred paint alone, with no smoke or embers */
+  function makeBurnt(target, pose, seed, plain) {
     ensureShared();
     var rnd = mulberry32(seed);
     var h = {
@@ -661,6 +662,8 @@ RC.carFirefx = (function () {
         }
       });
     }
+
+    if (plain) return h;
 
     var i, a, rad;
     for (i = 0; i < 4; i++) {
@@ -803,14 +806,14 @@ RC.carFirefx = (function () {
     return h;
   }
 
-  function burnt(target) {
+  function burnt(target, options) {
     for (var b = 0; b < handles.length; b++) {
       if (handles[b].kind === 'burnt' && handles[b].target && handles[b].target === target) return handles[b];
     }
     discover();
     var t = targetInfo(target);
     if (!t) return null;
-    var h = makeBurnt(t.object, t.pose, nextSeed(t.key));
+    var h = makeBurnt(t.object, t.pose, nextSeed(t.key), options && options.plain);
     handles.push(h);
     return h;
   }

@@ -145,6 +145,10 @@ RC.models.sedanParts = (function () {
     return meshes;
   }
 
+  /* The back seat's two places, in the model's metres: how far to each side
+     of the middle, the cushion's top and centre, and the floor before it. */
+  var REAR = { x: 0.33, y: -0.22, z: 0.9, floor: -0.41 };
+
   /* One shared draw behind the openings. Keep the fittings recessed so
      they cannot poke through an intact car's skin. */
   function interior(under) {
@@ -159,7 +163,7 @@ RC.models.sedanParts = (function () {
         colors.push(color.r, color.g, color.b);
       }
     }
-    var dark = 0x191e24, fabric = 0x343942, metal = 0x798089;
+    var dark = 0x191e24, fabric = 0x343942, metal = 0x798089, cloth = 0x59606b;
     /* what a fitted cockpit (models/fitted-cabin.js) takes the place of */
     var shell = { positions: positions, colors: colors }, front = { positions: [], colors: [] };
     function into(list) { positions = list.positions; colors = list.colors; }
@@ -194,12 +198,16 @@ RC.models.sedanParts = (function () {
     box(0, 0.015, -0.759, 1.31, 0.012, 0.024, metal);
     box(0, -0.30, -0.04, 0.22, 0.24, 1.2, dark);
     into(shell);
-    box(0, -0.02, 0.84, 1.42, 0.48, 0.16, fabric);
+    /* the back seat, narrow enough to sit between the wheel arches */
+    var wide = REAR.x * 2 + 0.4;
+    box(0, REAR.y - 0.06, REAR.z, wide, 0.12, 0.42, cloth);
+    box(0, (REAR.y - 0.12 + REAR.floor) / 2, REAR.z + 0.02, wide - 0.04, REAR.y - 0.12 - REAR.floor, 0.36, dark);
+    box(0, REAR.y + 0.24, REAR.z + 0.27, wide, 0.5, 0.12, fabric, 0.18);
+    [-REAR.x, REAR.x].forEach(function (x) { box(x, REAR.y + 0.54, REAR.z + 0.31, 0.24, 0.12, 0.09, cloth, 0.13); });
     into(front);
     [-0.4, 0.4].forEach(function (x) {
       // Recessed rails, cushion and bolsters. The centre of the
       // cushion stays at the original seated height.
-      var cloth = 0x59606b;
       box(x, -0.345, -0.16, 0.36, 0.14, 0.39, dark);
       box(x, -0.235, -0.18, 0.46, 0.10, 0.48, cloth);
       box(x, -0.225, -0.415, 0.43, 0.07, 0.06, fabric, -0.32);
@@ -264,6 +272,8 @@ RC.models.sedanParts = (function () {
         panel.name = name + '-' + mesh.name;
         panel.position.copy(pivots[name].position).negate();
         panel.castShadow = panel.receiveShadow = true;
+        panel.userData.onBody = mesh.userData.onBody;
+        panel.userData.skin = true;   /* the door's own skin, for its edge panels */
         pivots[name].add(panel);
       });
       mesh.geometry = parts.shell;
@@ -282,11 +292,17 @@ RC.models.sedanParts = (function () {
     return pivots;
   }
 
+  /* of a road car: its door is cut this far out of the half width, and its
+     front edge starts to lean this far over the belt line */
+  var DOOR_IN = 0.59, LEDGE = 0.05;
+
   /* Road cars have unindexed skins in metres above the road. Cut the
      actual skins, keeping the atlas and the live lamp and paint materials.
      Only the geometry is shared between cars of the same shape. */
   var roadCuts = new WeakMap();
-  function roadPanels(car) {
+  /* the front door and its window: z of its front and back edge, y of the
+     sill and the head, and how far the front edge leans back each metre up */
+  function roadDoor(car) {
     var fire = car.name === 'fire-truck', ambulance = car.name === 'ambulance';
     var van = car.name === 'van', cruiser = car.name === 'police-cruiser';
     var cab = fire || ambulance;
@@ -301,13 +317,29 @@ RC.models.sedanParts = (function () {
     if (own) {
       front = own.front; back = own.back; belt = own.belt; header = own.header; rake = own.rake;
     }
+    return { front: front, back: back, belt: belt, header: header, rake: rake };
+  }
+
+  /* for rolling the window down (vehicle-glass.js) */
+  function roadWindow(car) {
+    if (!car.userData.size) return null;
+    var door = roadDoor(car);
+    return { x: car.userData.size.x / 2 * DOOR_IN, front: door.front, frontAt: door.belt + LEDGE, rake: door.rake,
+      back: door.back, belt: door.belt, top: door.header };
+  }
+
+  function roadPanels(car) {
+    var fire = car.name === 'fire-truck', ambulance = car.name === 'ambulance';
+    var van = car.name === 'van', own = car.userData.panels;
+    var cab = fire || ambulance, door = roadDoor(car);
+    var front = door.front, back = door.back, belt = door.belt, header = door.header, rake = door.rake;
     var width = car.userData.size.x / 2;
     function sideDoor(side) {
       return { hinge: [side * width, belt, front], planes: [
-        function (p) { return side * p[0] - width * 0.59; },
+        function (p) { return side * p[0] - width * DOOR_IN; },
         function (p) { return p[1] - (fire ? 1 : 0.35); },
         function (p) { return header - p[1]; },
-        function (p) { return p[2] - front - rake * (p[1] - belt - 0.05); },
+        function (p) { return p[2] - front - rake * (p[1] - belt - LEDGE); },
         function (p) { return p[2] - front; },
         function (p) { return back - p[2]; }
       ] };
@@ -349,16 +381,35 @@ RC.models.sedanParts = (function () {
     return cabin;
   }
 
+  /* The saloons and van have the same cabin and axle spacing as the
+     player sedan, but their mesh origin is at road level. Seats, wheel,
+     dash and each door's inner card, before any door is split off. */
+  function furnish(car) {
+    if (car.name === 'ambulance' || car.name === 'fire-truck') return;
+    var body = car.getObjectByName('body');
+    if (!body || !car.userData.size || body.parent.getObjectByName('sedan-interior')) return;
+    var model = body.parent, cabin = roadCabin(model), defs = roadPanels(car);
+    /* out of sight under a shut bonnet */
+    cabin.getObjectByName('engine-block').visible = false;
+    model.add(cabin);
+    if (!RC.models.vehicleAccess) return;
+    [['doorLeft', -1], ['doorRight', 1]].forEach(function (door) {
+      var card = RC.models.vehicleAccess.card(car, door[1], defs[door[0]].hinge);
+      if (card) model.add(card);
+    });
+  }
+
   function attachRoad(car) {
     if (attached.has(car)) return attached.get(car);
     var body = car.getObjectByName('body');
     if (!body || !body.parent.userData.paint || !car.userData.size) return null;
     var model = body.parent, defs = roadPanels(car), pivots = {};
-    /* The saloons and van have the same cabin and axle spacing as the
-       player sedan, but their mesh origin is at road level. */
-    if (car.name !== 'ambulance' && car.name !== 'fire-truck' && !model.getObjectByName('sedan-interior')) {
-      model.add(roadCabin(car));
-    }
+    furnish(car);
+    var engine = model.getObjectByName('engine-block');
+    if (engine) engine.visible = true;
+    /* the split doors bring their own cards */
+    model.children.filter(function (o) { return o.name === 'door-lining'; })
+      .forEach(function (o) { model.remove(o); });
     skins(model).forEach(function (mesh) {
       // The atlas is single skinned. The back of a window is visible
       // through an open doorway and on the swinging door itself.
@@ -384,6 +435,7 @@ RC.models.sedanParts = (function () {
         panel.position.copy(pivot.position).negate();
         panel.castShadow = mesh.castShadow;
         panel.receiveShadow = mesh.receiveShadow;
+        panel.userData.skin = true;   /* the door's own skin, for its edge panels */
         pivot.add(panel);
       });
       mesh.geometry = parts.shell;
@@ -393,5 +445,5 @@ RC.models.sedanParts = (function () {
     return pivots;
   }
 
-  return { attach: attach, attachRoad: attachRoad, cabin: roadCabin };
+  return { rear: REAR, attach: attach, attachRoad: attachRoad, furnish: furnish, cabin: roadCabin, window: roadWindow };
 })();

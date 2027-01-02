@@ -1,13 +1,14 @@
 /* Real Car — driving a captured army tank.
  *
  * RC.tankDrive = { take(tank), leave(), reach(pos), update(dt), dials(own),
- *                  reset(), active(), fire(), muzzle(), tank }
+ *                  reset(), active(), fire(), muzzle(), toggleView(), tank }
  *
  * tank is the army's model (models/army-tank.js), already standing in the
  * scene as a solid. Whoever takes it over must first stop its crew driving
  * it. While aboard the player's mode is 'tank'. The pedals and arrows drive,
  * the gun follows the view, a click, Space or the Fire button shoots, and a
- * held right button brings a closer, steadier sight. The two sights — the
+ * held right button brings a closer, steadier sight. The camera key changes
+ * between the view behind the tank and the one from the commander's hatch. The two sights — the
  * centre crosshair and the ring where the gun points — are drawn by
  * js/tank-sights.js, fed here every frame. */
 window.RC = window.RC || {};
@@ -15,8 +16,10 @@ RC.tankDrive = (function () {
   'use strict';
 
   var RELOAD = 3, LOOK = 0.12, FAR = 80, STEP = 2.5, REACH = 3.4;
+  var HEAD_OUT = 0.5;    /* m the commander's eyes are above his hatch */
   var SLEW = 2.5;        /* rad/s the player's turret slews: a half turn in ~1.3 s */
   var tank = null, aboard = false, wait = 0, shell = null, button = null, looked = 0, falls = null;
+  var headOut = false;       /* the view from the hatch, not from behind */
   var captureSeen = false;   /* the press that asked for the mouse has been seen */
 
   /* anything solid or any vehicle at p, other than the tank itself */
@@ -210,6 +213,7 @@ RC.tankDrive = (function () {
     aboard = on;
     falls = null;
     captureSeen = false;
+    if (headOut) toggleView();
     if (!on && RC.camera && RC.camera.steady) RC.camera.steady(false);
     tank.group.userData.ownPlayer = on;   /* the camera looks past it */
     controls(on);
@@ -260,6 +264,23 @@ RC.tankDrive = (function () {
     return { pos: tank.state.pos, heading: tank.state.heading, speed: tank.state.speed };
   }
 
+  /* what the camera follows: from the hatch also the commander's eyes, in
+     metres from the middle of the hull, which turns under him */
+  function watched() {
+    if (!headOut) return view();
+    var s = tank.state, h = tank.hatch;
+    var eye = tank.turret.localToWorld(new THREE.Vector3(h.x, h.y + HEAD_OUT, h.z));
+    eye.sub(s.pos).applyAxisAngle(new THREE.Vector3(0, 1, 0), -s.heading);
+    return Object.assign(view(), { eye: eye });
+  }
+
+  function toggleView() {
+    headOut = !headOut;
+    /* borrowed: his own car, left somewhere, keeps the view it had. No snap:
+       that would look ahead again and swing the gun round */
+    RC.camera.setMode(headOut ? 'cockpit' : 'chase', true);
+  }
+
   function update(dt) {
     dt = Math.min(dt, 0.05);
     RC.knockdown.update(dt);
@@ -273,7 +294,7 @@ RC.tankDrive = (function () {
     ps.pos.copy(tank.state.pos);
     ps.heading = tank.state.heading;
     ps.speed = tank.state.speed;
-    RC.camera.update(dt, view());
+    RC.camera.update(dt, watched());
     var err = aim(dt);
     var path = fall(dt, err);
     button.disabled = wait > 0;
@@ -346,12 +367,13 @@ RC.tankDrive = (function () {
   });
   window.addEventListener('rc:vehicle-destroyed', function (e) {
     if (!aboard || e.detail.mesh !== tank.group) return;
+    if (RC.cheats && RC.cheats.protectsVehicle(tank.group) && RC.car.health.state(tank.group) !== 'burnt') return;
     var s = tank.state;
     seated(false);
     RC.player.alight({ x: s.pos.x - Math.cos(s.heading) * 3, z: s.pos.z + Math.sin(s.heading) * 3 }, s.heading);
   });
 
   return { take: take, leave: leave, reach: reach, update: update, dials: dials, reset: reset, retire: retire,
-    fire: fire, muzzle: muzzle, active: function () { return aboard; },
+    fire: fire, muzzle: muzzle, toggleView: toggleView, active: function () { return aboard; },
     get tank() { return tank; } };
 })();

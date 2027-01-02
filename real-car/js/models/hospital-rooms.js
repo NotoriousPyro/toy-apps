@@ -4,6 +4,7 @@
  *
  * RC.models.hospitalRooms.build(level, rooms) -> THREE.Group, in the
  *   hospital's own coordinates, to be added as it is
+ * stages(level, rooms) makes the same in steps, as a generator.
  *   level   0 reception (signs only), 1..5 the storeys above
  *   rooms   [{ floor, y, x0, x1, z0, z1, door: { x, z, nx, nz } }]; those of
  *           other floors are passed over. (nx, nz) points into the room.
@@ -505,17 +506,18 @@
   /* floor: { height, rooms: [{ name, kind, x0, z0, x1, z1, doors: [{ x, z,
      width }], windows: sides 0 -Z, 1 -X, 2 +Z, 3 +X }], signs: [{ text, x,
      z, turn }] } */
-  function furnish(floor) {
+  function* furnish(floor) {
     materials();
     var g = new THREE.Group();
     g.name = 'hospital-rooms';
     var data = g.userData = { rooms: [], colliders: [] };
-    floor.rooms.forEach(function (room, n) {
-      var made = furnishRoom(room, n, floor.height);
+    for (var n = 0; n < floor.rooms.length; n++) {
+      var made = furnishRoom(floor.rooms[n], n, floor.height);
       g.add(made.object);
       data.rooms.push(made);
       data.colliders.push.apply(data.colliders, made.colliders);
-    });
+      yield;
+    }
     if (floor.signs && floor.signs.length) g.add(signs(floor.signs, floor.height));
     return g;
   }
@@ -554,15 +556,16 @@
     return { height: 3.9, rooms: planned, signs: signs };
   }
 
-  function build(level, rooms) {
+  /* build(), a room at a time: yields between them, returns the group */
+  function* stages(level, rooms) {
     var mine = rooms.filter(function (r) { return r.floor === level; }), made;
     if (level === 0) {
       /* by the stairs in reception: where to go */
-      made = furnish({ height: 3.9, rooms: [], signs: [
+      made = yield* furnish({ height: 3.9, rooms: [], signs: [
         { text: 'EXAMINATION 1 \u00b7 TREATMENT 2  \u2191', x: -1.1, z: 19.4 },
         { text: 'WARDS 3 TO 5  \u2191', x: 1.1, z: 19.4 }] });
     } else {
-      made = furnish(planOf(mine, level));
+      made = yield* furnish(planOf(mine, level));
       made.position.y = mine[0].y;
     }
     made.userData.colliders = made.userData.colliders.map(function (b) {
@@ -571,5 +574,11 @@
     return made;
   }
 
-  models.hospitalRooms = { build: build };
+  function build(level, rooms) {
+    var job = stages(level, rooms), step;
+    do step = job.next(); while (!step.done);
+    return step.value;
+  }
+
+  models.hospitalRooms = { build: build, stages: stages };
 })();

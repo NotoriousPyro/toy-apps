@@ -3,6 +3,7 @@
  *
  * RC.flight = { active(), update(dt), ambient(dt), quiet(), reset(),
  *               board(kind), destroy(craft), recover(), craft,
+ *               flashable(), flash(craft),
  *               hurt(craft, rotorDamage, dt) }
  * A destroyed craft is announced once as window 'rc:vehicle-destroyed'
  * {mesh, position, cause: 'rotor' | 'crash'}.
@@ -28,10 +29,16 @@ RC.flight = (function () {
      inside HOME. Nothing out there hurts. A jet is warned by where it will
      be, and has less time. */
   var AREA = 700, HOME = 640, FAR = 950, GRACE = 10;
+  /* how far the chase view may rise to see over a building, m */
+  var RISE = 20;
+  var TAIL = 6;                       /* how far a helicopter reaches back */
+  var SWINGS = [0.45, -0.45];         /* the side steps the view tries */
+  var roofs = new WeakMap();
   var list = [], flying = null, ready = false, sky = [], skyTime = 0;
   var ui = null, wrecked = null, view = 'chase', camAt = null, lastPrompt = null;
 
   function wing(c) { return RC.flightDynamics.wing(c); }
+  var HELI_MASS = 2000;        /* kg, what a body strike carries into a wall */
   function v3(x, y, z) { return new THREE.Vector3(x || 0, y || 0, z || 0); }
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
   function toward(v, want, step) { return v < want ? Math.min(want, v + step) : Math.max(want, v - step); }
@@ -66,6 +73,7 @@ RC.flight = (function () {
     c.air = null;
     c.grounded = true;
     c.seen = null;
+    c.contact = c.scrape = c.struck = null;
     c.lean = c.nod = c.yawRate = c.driftX = c.driftZ = 0;
     c.keyYaw = c.slideX = c.slideZ = 0;
     animate(c, 0);
@@ -125,6 +133,7 @@ RC.flight = (function () {
     setUp();
     skyTime += dt;
     sky.forEach(function (s, i) {
+      if (s.burnt) return;
       var a = skyTime * s.v / s.r + i * 2;
       s.mesh.position.set(s.x + Math.cos(a) * s.r, s.y, s.z + Math.sin(a) * s.r);
       s.mesh.rotation.set(0, Math.PI - a, i ? 0 : 0.3);
@@ -155,8 +164,15 @@ RC.flight = (function () {
   var touch = {};
 
   function still() {
+    var keys = RC.core.input.keys;
+    Object.keys(keys).forEach(function (c) { keys[c] = false; });
+    letGoTouch();
+  }
+
+  /* Fingers only: a held key is still held after boarding, and says so itself
+     when it is let go (js/core.js). */
+  function letGoTouch() {
     var input = RC.core.input;
-    Object.keys(input.keys).forEach(function (c) { input.keys[c] = false; });
     ['left', 'right', 'gas', 'brake'].forEach(function (n) { input.touch[n] = false; });
     input.touch.stick = null;
     touch = {};
@@ -237,7 +253,7 @@ RC.flight = (function () {
         RC.player.state.mode !== 'foot' || RC.app.getState() !== 'play') return false;
     if (c.remote) return RC.lanAircraft.ride(c);
     build();
-    still();
+    letGoTouch();
     RC.audio.engine(0);
     flying = c;
     c.mesh.userData.playerPilot = true;
@@ -264,6 +280,7 @@ RC.flight = (function () {
     c.guided = false;
     c.power = c.speed = c.climb = c.keyTurn = 0;
     c.air = null;
+    c.contact = c.scrape = null;
     c.flaps = c.buffet = c.stallTime = 0;
     c.warned = c.stalled = false;
     animate(c, 0);
@@ -381,6 +398,7 @@ RC.flight = (function () {
      it moves and meets what is there. */
   function fly(c, dt) {
     var p = c.mesh.position, k = edge(c, held(), dt), floor = ground(p);
+    c.struck = c.scrape = null;
     var vy = c.kind === 'plane' ? RC.flightDynamics.fly(c, k, dt, floor) :
       RC.helicopterControls.fly(c, k, dt, hurt);
     p.x += (c.kind === 'plane' ? c.air.x : -Math.sin(c.yaw) * c.speed) * dt;
@@ -392,7 +410,7 @@ RC.flight = (function () {
     p.z += (c.slideZ || 0) * dt;
     /* on, or against, a car (js/aircraft-contact.js) */
     var on = RC.aircraftContact && RC.aircraftContact.press(c, k, dt);
-    if (on && on.crash) return crash(c);
+    if (on && on.crash && crash(c, 'car')) return;
     floor = ground(p);
     if (c.grounded) p.y = floor;
     else if (p.y <= floor && vy >= 0) p.y = floor;       /* just lifting off */
@@ -401,14 +419,16 @@ RC.flight = (function () {
       var hard = vy < (c.kind === 'plane' ? wing(c).hard : -4.5) || Math.abs(c.roll) > 0.35 || c.pitch < -0.18 ||
         (c.kind === 'heli' && Math.abs(c.speed) > 10);
       p.y = floor;
-      if (hard) return crash(c);
+      if (hard && crash(c, 'ground')) return;
       c.grounded = true;
       c.yawRate = c.driftX = c.driftZ = 0;
       c.pitch = c.roll = c.climb = 0;
     }
     var shake = shaking(c);
     lie(c, shake);
-    if (scrapes(c) || strikes(c)) crash(c);
+    if (scrapes(c)) crash(c, 'scrape');
+    else if (strikes(c)) crash(c, 'solid');
+    else c.contact = null;
   }
 
   /* turned as it now flies: in the air a wing rolls about its body, not its wheels */
@@ -426,10 +446,13 @@ RC.flight = (function () {
   function scrapes(c) {
     if (c.kind !== 'plane' || c.grounded || Math.cos(c.roll) > 0.8) return false;
     c.mesh.updateMatrixWorld();
-    return c.points.concat(v3(0, 2.6, 0)).some(function (point) {
-      var at = c.mesh.localToWorld(point.clone());
-      return at.y < ground(at);
+    var hit = null;
+    c.points.concat(v3(0, 2.6, 0)).forEach(function (point) {
+      var at = c.mesh.localToWorld(point.clone()), depth = ground(at) - at.y;
+      if (depth > 0 && (!hit || depth > hit.depth)) hit = { depth: depth };
     });
+    c.scrape = hit;
+    return !!hit;
   }
 
   /* unequal blades beat the whole airframe */
@@ -439,6 +462,20 @@ RC.flight = (function () {
     return (c.buffet || 0) * 0.018 * Math.sin(skyTime * 47);    /* near the stall */
   }
 
+  /* Is this point inside the solid? An aircraft's hull has had its own
+     height check. */
+  function within(s, at, roof) {
+    var size = s.obj && s.obj.userData && s.obj.userData.size;
+    var top = roof || (size && size.height ? size.height : s.obj ? 4 : 0);
+    if (!s.aircraft && at.y - ground(at) > top) return false;
+    var dx = at.x - s.x, dz = at.z - s.z;
+    return Math.abs(dx * s.cos - dz * s.sin) < s.hx && Math.abs(dx * s.sin + dz * s.cos) < s.hz;
+  }
+
+  /* A helicopter meets such a building where its structure still stands,
+     not anywhere above its ground plan. */
+  function structural(c, s) { return c.kind === 'heli' && RC.rotorStrike.handles(s.obj); }
+
   /* A wing, nose or tail inside something that stands. */
   function strikes(c) {
     var p = c.mesh.position;
@@ -446,18 +483,23 @@ RC.flight = (function () {
     var solids = RC.car.solidsNear(p.x, p.z, 10);
     c.mesh.updateMatrixWorld();
     c.struck = null;
+    if (solids.some(meets)) return true;
+    function meets(s) {
+      if (!structural(c, s)) return false;
+      var hit = RC.flightStructure.contact(c.mesh, RC.buildingDamage.bodyOf(s.obj));
+      if (hit) c.struck = { solid: s, at: hit.point, normal: hit.normal, depth: hit.depth,
+        climb: c.climb };            /* a crash stops the craft before it dents */
+      return !!hit;
+    }
     function hits(local, tip) {
       var at = c.mesh.localToWorld(local.clone());
       return solids.some(function (s) {
         if (s.aircraft && (s.aircraft === c.mesh || at.y < s.minY || at.y > s.maxY)) return false;
         if (tip && RC.rotorStrike.handles(s.obj)) return false;
+        if (!tip && structural(c, s)) return false;
         /* cars give way (js/aircraft-contact.js); the blades still strike them */
         if (!tip && c.kind === 'heli' && s.obj && s.obj.userData && s.obj.userData.wheels) return false;
-        var size = s.obj && s.obj.userData && s.obj.userData.size;
-        var top = size && size.height ? size.height : s.obj ? 4 : 0;
-        if (!s.aircraft && at.y - ground(at) > top) return false;
-        var dx = at.x - s.x, dz = at.z - s.z;
-        var inside = Math.abs(dx * s.cos - dz * s.sin) < s.hx && Math.abs(dx * s.sin + dz * s.cos) < s.hz;
+        var inside = within(s, at);
         if (inside) c.struck = { solid: s, at: at, tip: Math.abs(local.x) > 2 };
         return inside;
       });
@@ -475,6 +517,7 @@ RC.flight = (function () {
   function gash(c, speed) {
     var hit = c.struck;
     c.struck = null;
+    if (hit && hit.normal) dent(c, hit, speed);
     if (c.kind !== 'plane' || !hit || !hit.solid.obj || !RC.buildingDamage ||
         !RC.buildingDamage.covers(hit.solid.obj)) return null;
     var body = RC.buildingDamage.bodyOf(hit.solid.obj);
@@ -484,8 +527,85 @@ RC.flight = (function () {
     return body;
   }
 
-  function crash(c) {
+  /* A helicopter's body breaks the wall where it met it. */
+  function dent(c, hit, speed) {
+    var energy = 0.5 * HELI_MASS * (speed * speed + hit.climb * hit.climb);
+    RC.buildingDamage.rotor(hit.solid.obj, hit.at, hit.normal, energy);
+  }
+
+  /* The nearest face of the solid at the point that struck it. */
+  function contactNormal(hit) {
+    if (hit.normal) return { x: hit.normal.x, y: hit.normal.y, z: hit.normal.z, depth: hit.depth };
+    var s = hit.solid, at = hit.at, dx = at.x - s.x, dz = at.z - s.z;
+    var x = dx * s.cos - dz * s.sin, z = dx * s.sin + dz * s.cos;
+    var px = s.hx - Math.abs(x), pz = s.hz - Math.abs(z), depth, nx, ny = 0, nz;
+    if (px < pz) {
+      depth = px; nx = x < 0 ? -s.cos : s.cos; nz = x < 0 ? s.sin : -s.sin;
+    } else {
+      depth = pz; nx = z < 0 ? -s.sin : s.sin; nz = z < 0 ? -s.cos : s.cos;
+    }
+    var size = s.obj && s.obj.userData && s.obj.userData.size;
+    var top = size && size.height ? size.height : s.obj ? 4 : 0;
+    if (!s.aircraft && top) {
+      var up = top - (at.y - ground(at));
+      if (up >= 0 && up < depth) { depth = up; nx = nz = 0; ny = 1; }
+    }
+    return { x: nx || 0, y: ny, z: nz || 0, depth: Math.max(0, depth) };
+  }
+
+  function resolveAir(c, n) {
+    var air = c.air || { x: 0, y: 0, z: 0 }, slideX = c.slideX || 0, slideZ = c.slideZ || 0;
+    var vx = air.x + c.driftX + slideX, vz = air.z + c.driftZ + slideZ;
+    var into = vx * n.x + vz * n.z;
+    if (into < 0) c.air = { x: air.x - into * n.x, y: air.y, z: air.z - into * n.z };
+  }
+
+  function resolveRotor(c, n) {
+    var fx = -Math.sin(c.yaw), fz = -Math.cos(c.yaw), slideX = c.slideX || 0, slideZ = c.slideZ || 0;
+    var vx = fx * c.speed + c.driftX + slideX, vz = fz * c.speed + c.driftZ + slideZ;
+    var into = vx * n.x + vz * n.z;
+    if (into >= 0) return;
+    vx -= into * n.x; vz -= into * n.z;
+    c.speed = vx * fx + vz * fz;
+    c.driftX = vx - fx * c.speed - slideX;
+    c.driftZ = vz - fz * c.speed - slideZ;
+  }
+
+  function separate(c, hit) {
+    var n = contactNormal(hit), p = c.mesh.position, out = n.depth + 0.001;
+    p.x += n.x * out; p.y += n.y * out; p.z += n.z * out;
+    if (n.y) {
+      if (n.y > 0 && c.climb < 0 || n.y < 0 && c.climb > 0) c.climb = 0;
+      if (c.air && (n.y > 0 && c.air.y < 0 || n.y < 0 && c.air.y > 0)) c.air.y = 0;
+    } else if (c.kind === 'plane') resolveAir(c, n);
+    else resolveRotor(c, n);
+  }
+
+  function separateGround(c) {
+    if (!c.scrape) return;
+    c.mesh.position.y += c.scrape.depth + 0.001;
+    if (c.climb < 0) c.climb = 0;
+    if (c.air && c.air.y < 0) c.air.y = 0;
+  }
+
+  /* Protected: separate the contact and remove only velocity into it. The
+     pilot keeps tangential motion, attitude and control. Ground and vehicle
+     contacts continue through the ordinary settling code in fly(). */
+  function spare(c, cause) {
+    if (cause === 'solid' && c.struck) {
+      var hit = c.struck;
+      /* one prolonged contact breaks the wall once, not once a frame */
+      if (c.contact !== hit.solid) { c.contact = hit.solid; gash(c, c.speed); }
+      separate(c, hit);
+    } else if (cause === 'scrape') separateGround(c);
+    return false;
+  }
+
+  function crash(c, cause) {
     if (!c || c !== flying || RC.app.getState() !== 'play') return false;
+    if (RC.cheats && RC.cheats.protectsVehicle(c.mesh)) {
+      return spare(c, cause || (c.struck ? 'solid' : 'ground'));
+    }
     var at = c.mesh.position, d = c.mesh.userData.rotorDamage;
     wrecked = c;
     /* said once, while the pilot's seat is still taken */
@@ -524,6 +644,50 @@ RC.flight = (function () {
 
   /* The pilot is back. His wreck stays where it came down until it has been
      left long enough (vehicle-respawn.js), or a new round. */
+  /* ---- the warhead's flash (warhead-special.js) ---- */
+
+  /* what this machine decides about: all that no friend flies */
+  function flashable() {
+    return list.filter(function (c) { return !c.burnt && !c.remote; })
+      .concat(sky.filter(function (s) { return !s.burnt; }));
+  }
+
+  /* A wreck at once, falling from where it is, with no explosion of its own.
+     The vehicle damage switch spares the craft and invincibility its pilot,
+     each by itself. */
+  function flash(c) {
+    var cheats = RC.cheats, piloted = c === flying;
+    var spared = !!cheats && cheats.protectsVehicle(c.mesh);
+    var mortal = !(cheats && cheats.invincible);
+    if (spared && !(piloted && mortal)) return false;
+    var mesh = c.mesh, at = mesh.position.clone();
+    var aloft = at.y > ground(at) + 1;
+    if (!spared && list.indexOf(c) >= 0) {
+      window.dispatchEvent(new CustomEvent('rc:vehicle-destroyed', { detail: {
+        mesh: mesh, position: at.clone(), cause: 'warhead' } }));
+    }
+    /* before release() takes the motion away; one overhead has only its round */
+    RC.jetWreck.launch(c.yaw === undefined ? { mesh: mesh, yaw: mesh.rotation.y } : c,
+      c.yaw === undefined ? c.v : c.speed);
+    if (piloted) release(c);
+    silence(c);
+    /* its smoke stays where it is lit: none for one that has yet to fall */
+    if (!spared) {
+      c.burnt = RC.carFirefx.burnt(mesh, { plain: aloft });
+      RC.core.scene.add(c.burnt.group);
+    }
+    c.grounded = true;
+    if (piloted) {
+      if (mortal) RC.app.die(at);
+      else {
+        RC.player.state.pos.copy(cheats.escape(at, c.yaw, 10));
+        RC.player.state.speed = 0;
+        RC.player.hideBody(false);
+      }
+    }
+    return true;
+  }
+
   function recover() {
     if (wrecked) still();
     wrecked = null;
@@ -567,8 +731,8 @@ RC.flight = (function () {
   /* back on its stand, whole */
   function stand(c) {
     unwreck(c);
+    if (RC.jetWreck) RC.jetWreck.clear(c.mesh);
     if (c.mesh.userData.jet) {
-      if (RC.jetWreck) RC.jetWreck.clear(c.mesh);
       if (RC.models && RC.models.jetWreck) RC.models.jetWreck.mend();
     }
     if (RC.panelDeformation) RC.panelDeformation.repair(c.mesh);
@@ -600,6 +764,7 @@ RC.flight = (function () {
     var drag = RC.camera.flightLook ? RC.camera.flightLook(dt) : { yaw: 0, pitch: 0 };
     if (c.mesh.userData.cabinView) c.mesh.userData.cabinView(view === 'cockpit');
     if (view === 'cockpit') {
+      camAt = null;                /* the chase view starts afresh, behind */
       var eye = c.mesh.userData.cockpit.eye || c.mesh.userData.cockpit;
       cam.position.copy(c.mesh.localToWorld(v3(eye.x, eye.y, eye.z)));
       cam.up.set(0, 1, 0).applyQuaternion(c.mesh.quaternion);
@@ -608,16 +773,14 @@ RC.flight = (function () {
       var gaze = v3(0, c.mesh.userData.cabinView ? -1.4 : -0.2, -8).applyEuler(new THREE.Euler(drag.pitch, -drag.yaw, 0, 'YXZ'));
       cam.lookAt(c.mesh.localToWorld(gaze.add(v3(eye.x, eye.y, eye.z))));
     } else {
-      var police = c.mesh.userData.police;
-      var back = c.mesh.userData.jet ? 19 : c.kind === 'plane' ? 15 : police ? 9 : 14;
+      var back = c.mesh.userData.jet ? 19 : c.kind === 'plane' ? 15 : 14;
       /* the camera follows the body, which stays put when a wing rolls */
       if (c.kind === 'plane') p = middle(c).add(p).sub(v3(0, 1.4, 0));
       /* dragged, the view goes round the aircraft and under or over it */
       var way = fwd.clone().applyAxisAngle(v3(0, 1, 0), -drag.yaw);
       var want = p.clone().addScaledVector(way, -back);
-      /* Keep the apron hangar behind the camera at the police pad. */
-      if (police) want.addScaledVector(v3(fwd.z, 0, -fwd.x), 6);
       want.y += 5.5 - Math.sin(drag.pitch) * back;
+      if (c.kind === 'heli') overlook(v3(p.x, p.y + 1.8, p.z), want);
       if (!camAt) camAt = want.clone();
       camAt.lerp(want, 1 - Math.exp(-dt * 8));
       /* never left far behind at speed */
@@ -634,6 +797,55 @@ RC.flight = (function () {
     }
   }
 
+  /* Where a building stands between the helicopter and the view (the apron
+     hangar beside the pads), the view steps round to one side of it, and
+     failing that goes up until it looks over it. */
+  function overlook(from, want) {
+    if (!RC.car.solidsNear) return;
+    var buildings = RC.car.solidsNear(from.x, from.z, from.distanceTo(want)).filter(function (s) {
+      return RC.rotorStrike.handles(s.obj);
+    });
+    var back = v3(want.x - from.x, 0, want.z - from.z).normalize();
+    var tail = from.clone().addScaledVector(back, TAIL), at = v3();
+    function hidden(eye, points) {
+      return points.some(function (point) {
+        var steps = Math.ceil(point.distanceTo(eye) / 0.5);
+        for (var i = 1; i <= steps; i++) {
+          at.lerpVectors(point, eye, i / steps);
+          if (buildings.some(function (s) { return within(s, at, roofOf(s.obj)); })) return true;
+        }
+        return false;
+      });
+    }
+    var whole = [from, tail], eye = v3();
+    if (!hidden(want, whole)) return;
+    for (var i = 0; i < SWINGS.length; i++) {
+      eye.copy(want).sub(from).applyAxisAngle(v3(0, 1, 0), SWINGS[i]).add(from);
+      if (!hidden(eye, whole)) { want.copy(eye); return; }
+    }
+    /* over the roof, for all of it or at least the cabin; inside a building
+       no height helps: leave it where it was */
+    [whole, [from]].some(function (points) {
+      eye.copy(want);
+      while (eye.y - want.y < RISE && hidden(eye, points)) eye.y += 1;
+      if (hidden(eye, points)) return false;
+      want.copy(eye);
+      return true;
+    });
+  }
+
+  /* How high a building really stands: a curved or pitched roof goes well
+     over the walls its size tells of. */
+  function roofOf(obj) {
+    var top = roofs.get(obj);
+    if (top === undefined) {
+      var box = new THREE.Box3().setFromObject(obj);
+      top = box.isEmpty() ? null : box.max.y - box.min.y;
+      roofs.set(obj, top);
+    }
+    return top;
+  }
+
   /* a screen without a mouse has the pads, so name those */
   function byTouch() { return !window.matchMedia('(hover:hover) and (pointer:fine)').matches; }
 
@@ -645,8 +857,17 @@ RC.flight = (function () {
     return Math.cos(c.yaw - c.homeYaw) > 0.5 && Math.hypot(p.x - c.home.x, p.z - c.home.z) < 60;
   }
 
+  /* on its skids: how far the rotor has come, then what lifts it */
+  function liftCue(c, damage, lifting) {
+    var ready = RC.helicopterControls.readiness(c);
+    var rotor = damage && (damage.lift < 1 || damage.yaw < 1) ? 'Damaged rotor' : 'Rotor';
+    if (ready >= 1) return lifting ? '' : rotor + ' ready \u00b7 hold ' + (byTouch() ? 'Up' : 'Space');
+    return rotor + ' ' + Math.floor(ready * 100) + '% \u00b7 ' +
+      (lifting ? 'lifts when ready, keep holding' : 'spinning up\u2026');
+  }
+
   /* what he has to know just now; how to fly is js/flight-guide.js's */
-  function hint(c) {
+  function hint(c, lifting) {
     var t = byTouch();
     if (c.kind === 'heli') {
       var damage = c.mesh.userData.rotorDamage;
@@ -656,7 +877,7 @@ RC.flight = (function () {
       if (damage && damage.failed) return 'Rotor broken · losing lift';
       if (damage && !c.grounded && damage.yaw < 1) return 'Tail rotor damaged · spinning \u00b7 get down gently';
       if (damage && !c.grounded && damage.lift < 1) return 'Rotor damaged · land gently';
-      return c.spin <= 0.9 && c.grounded ? 'Rotor spinning up\u2026' : '';
+      return c.grounded ? liftCue(c, damage, lifting) : '';
     }
     var w = wing(c);
     if (c.grounded && c.speed < 1) return c.mesh.userData.jet && acrossRunway(c) ? 'Turn left onto the runway first' : '';
@@ -692,7 +913,7 @@ RC.flight = (function () {
       (c.kind === 'plane' ? ' \u00b7 power ' + Math.round(c.power * 100) + '% \u00b7 flaps ' +
         ['up', 'half', 'full'][c.flaps || 0] : '');
     if (ui.values.textContent !== text) ui.values.textContent = text;
-    var tip = hint(c), warn = stalling(c) || warning(c);
+    var tip = hint(c, held().up), warn = stalling(c) || warning(c);
     ui.flaps.hidden = c.kind !== 'plane';
     if (ui.warn.textContent !== warn) ui.warn.textContent = warn;
     ui.warn.hidden = !warn;
@@ -837,6 +1058,7 @@ RC.flight = (function () {
     if (RC.models && RC.models.jetWreck) RC.models.jetWreck.clear();
     /* a friend's wreck stays as long as he says (lan/aircraft.js) */
     list.forEach(function (c) { if (!c.remoteWreck) stand(c); });
+    sky.forEach(unwreck);
   }
 
   return {
@@ -844,7 +1066,7 @@ RC.flight = (function () {
     get view() { return view; },
     crafts: function () { return list; },
     pose: pose, lie: lie, edge: edge, warning: warning, hint: hint, still: idle, wreck: wreck, stand: stand, watch: watch, look: look,
-    kick: kick,
+    kick: kick, flashable: flashable, flash: flash,
     reach: reach, stepOut: stepOut,
     active: function () { return !!flying; },
     update: update,

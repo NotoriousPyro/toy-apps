@@ -120,7 +120,6 @@ RC.lanTanks = (function () {
       o = others[seat] = { tank: tank, pose: d };
       place(o, 1);
       tank.update(0);
-      tank.group.userData.size = { x: tank.bounds.halfWidth * 2, z: tank.bounds.halfLength * 2 };
       RC.core.scene.add(tank.group);
       RC.car.addDynamicStatic(tank.group);
       watch(tank, seat);

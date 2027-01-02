@@ -33,7 +33,7 @@ RC.lan = (function () {
   'use strict';
 
   var MAX = 4;                 /* players, the host among them */
-  var LIMIT = 600;             /* characters in one message */
+  var LIMIT = 600;             /* characters in one message, unless its type asks for more */
   var PER_SECOND = 200;        /* messages taken from one connection */
   var GATHER = 4000;           /* ms at most for the addresses */
 
@@ -172,13 +172,15 @@ RC.lan = (function () {
   }
 
   function receive(link, label, text) {
-    if (typeof text !== 'string' || text.length > (served ? CITY_LIMIT : LIMIT) || links.indexOf(link) < 0) return;
+    if (typeof text !== 'string' || text.length > CITY_LIMIT || links.indexOf(link) < 0) return;
     var now = performance.now();
     if (now - link.since > 1000) { link.since = now; link.count = 0; }
     if (++link.count > (served ? CITY_PER_SECOND : PER_SECOND)) return;
     var m;
     try { m = JSON.parse(text); } catch (e) { return; }
     if (!m || typeof m !== 'object') return;
+    var spec = Object.prototype.hasOwnProperty.call(types, m.t) && types[m.t];
+    if (!served && text.length > (spec && spec.long || LIMIT)) return;
     var host = role === 'host';
     /* who sent it: the host knows its connection, a guest trusts the host */
     var from = host ? link.id : m.id;
@@ -218,7 +220,6 @@ RC.lan = (function () {
       if (m.t === 'join') mates[m.id] = m.g; else delete mates[m.id];
       return emit(m.t, m.id);
     }
-    var spec = Object.prototype.hasOwnProperty.call(types, m.t) && types[m.t];
     if (!spec) return;
     var clean = spec.valid(m.d), who = host ? link.id : (known ? m.id : 1);
     if (clean === null || clean === undefined) return;

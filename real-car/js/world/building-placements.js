@@ -17,13 +17,13 @@ RC.buildingPlacements = (function () {
     var coll = RC.models[parts[0]];
     var fn = coll && coll[parts[1]];
     if (typeof fn !== 'function') return null; /* model file not merged */
-    var obj;
+    var obj, bay = p.dress && p.dress.bay;
     if (p.model === 'nature.fence') obj = fn(p.variant);       /* variant = length */
     else if (p.model === 'nature.tree') {
       obj = RC.models.trees ? RC.models.trees.node(p.variant, p.x, p.z) : fn(p.variant, p.x, p.z);
     }
-    else if (p.model === 'buildings.house') obj = fn(p.variant, p.height);
-    else if (p.model === 'buildings.home') obj = fn(p.variant, p.paint);
+    else if (p.model === 'buildings.house') obj = fn(p.variant, p.height, null, bay);
+    else if (p.model === 'buildings.home') obj = fn(p.variant, p.paint, bay);
     else if (p.model === 'buildings.frontage') obj = fn(p.variant, p.corner, p.apron);
     else obj = fn();
     if (!obj) return null;

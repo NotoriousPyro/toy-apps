@@ -176,6 +176,8 @@ RC.warhead = (function () {
     if (since < CONFIRM[0]) return { fired: false, reason: 'confirm' };
     if (since > CONFIRM[1]) {
       asked = clock;
+      /* a dedicated city times the two presses itself */
+      if (guest()) say(['press']);
       return { fired: false, reason: 'confirm' };
     }
     var from = held, ps = RC.player.state;
@@ -195,7 +197,7 @@ RC.warhead = (function () {
     }
     if (bombs.length) {
       var soonest = Math.min.apply(null, bombs.map(function (b) { return b.left; }));
-      return 'WARHEAD ARMED: ' + Math.ceil(soonest) + ' s. GET FAR AWAY';
+      return 'WARHEAD ARMED: ' + Math.ceil(Math.max(0, soonest)) + ' s. GET FAR AWAY';
     }
     var ps = RC.player.state;
     if (ps.mode === 'foot' && ps.pos && !RC.player.down) {
@@ -222,10 +224,10 @@ RC.warhead = (function () {
     }
     bombs.slice().forEach(function (b) {
       b.left -= dt;
-      if (b.left > 0) return;
+      /* a friend only counts: the host says when it is gone */
+      if (b.left > 0 || !host) return;
       var at = b.mesh.position;
       drop(bombs, b);
-      if (!host) return;
       RC.blast.detonate(at, b.seat === 1 ? { kind: 'warhead', owner: 'player' } : { kind: 'warhead', remote: b.seat });
       tell();
     });

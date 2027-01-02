@@ -2,12 +2,13 @@
  * is left of the trip, under the mission text while he drives.
  *
  * RC.satnavGuidance = {
- *   update()     every frame after RC.satnav.update. Reads RC.satnav.state
+ *   update()     every frame after RC.satnav.update. Reads the state of the
+ *                route that RC.missionGuide.guided() names
  *                and shows itself while there is something to say; on arrival
  *                and when no road leads there it says so and goes by itself
  *   dismiss()    hides an arrival or a 'no road' message at once
  *   onCancel     null, or a function called after its button ended the
- *                guidance (it has called RC.satnav.stop() by then)
+ *                guidance (it has called RC.missionGuide.stop() by then)
  *   bottom()     the lower edge in CSS px, 0 while hidden, for what is placed
  *                below it
  * }
@@ -96,8 +97,8 @@ RC.satnavGuidance = (function () {
     cross.textContent = '\u00d7';
     cross.addEventListener('click', function () {
       cross.blur();         /* the keys are for driving */
-      if (RC.satnav.state.status !== 'driving') return api.dismiss();
-      RC.satnav.stop();
+      if (RC.missionGuide.guided().state.status !== 'driving') return api.dismiss();
+      RC.missionGuide.stop();
       looked = -1e9;
       api.update();
       if (api.onCancel) api.onCancel();
@@ -184,19 +185,22 @@ RC.satnavGuidance = (function () {
     spoken = '';
   }
 
+  /* tells one arrival or dead end from another, of either route */
+  function message(s) { return s.status + s.version + (s.target && s.target.name); }
+
   var api = {
     onCancel: null,
     bottom: function () { return edge; },
     dismiss: function () {
-      seen = RC.satnav.state.status + RC.satnav.state.version;
+      seen = message(RC.missionGuide.guided().state);
       if (strip) hide();
     },
     update: function () {
-      var s = RC.satnav && RC.satnav.state, now = performance.now();
+      var s = RC.missionGuide && RC.missionGuide.guided().state, now = performance.now();
       if (!s || (!strip && (s.status === 'idle' || !build()))) return;
       if (now - looked < EVERY) return;
       looked = now;
-      if (s.version !== version) {
+      if (s.version !== version || s.target !== target) {
         /* a new route to the same place: he missed a turn */
         changed = s.status === 'driving' && s.target === target && target ? now : -1e9;
         version = s.version;
@@ -211,11 +215,11 @@ RC.satnavGuidance = (function () {
         show(s.next, turn ? 'Now' : metres(s.next.distance), action(s.next),
           (fresh ? 'New route \u00b7 ' + metres(s.remaining) : s.next.type === 'arrive' ? name : metres(s.remaining) + ' to ' + name), 'Stop navigation');
       } else if (s.status === 'arrived' || s.status === 'unreachable') {
-        var message = s.status + s.version;
+        var said = message(s);
         strip.classList.remove('satnav-changed');
-        if (seen === message) return hide();
-        if (strip.dataset.message !== message) {
-          strip.dataset.message = message;
+        if (seen === said) return hide();
+        if (strip.dataset.message !== said) {
+          strip.dataset.message = said;
           since = now;
         }
         if (now - since > MESSAGE) return api.dismiss();

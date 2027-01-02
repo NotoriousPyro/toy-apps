@@ -18,21 +18,37 @@ RC.sceneryQuality = (function () {
   };
   var fineness, distance = distances.high;
   var range = null, items = [], hidden = [], changed = [];
+  var ULTRA_REACH = 2;  /* how much farther Ultra keeps the fine levels */
+  var reach = 1;
+  /* a mesh with less than this radius on the screen, in half screen heights,
+     is about two pixels across at 720 lines */
+  var SPECK = 0.0028;
+  var ball;               /* made at the first look: this file loads without THREE */
+  /* looking for the specks walks the whole scene, so what was found holds
+     for some frames of a camera that has not gone far */
+  var SPECK_FRAMES = 6, SPECK_MOVE = 3;   /* frames, m */
+  var looks = new WeakMap();
   var MARGIN = 12;     /* m either side of a limit, so nothing flickers there */
 
   /* Where trees gain and lose their detail (js/world/streaming.js): on full
      graphics too, where the stand-ins are trees to look at. */
   function streamReach() {
     if (!RC.streaming) return;
-    var near = Math.min(180, range ? range.decoration : 180);
+    var near = Math.min(180, range ? range.decoration : 180) * reach;
     RC.streaming.reach(near, near + 40, RC.core && RC.core.weak ? 8 : distance.keep, distance.ms);
     if (RC.distantScenery.detailed) RC.distantScenery.detailed(!range);
   }
 
   function nearer(a, b) { return Math.min(a || Infinity, b || Infinity); }
 
+  /* where a finer level gives way to the next, in the mode that is on */
+  function switchAt(own, which) {
+    return Math.min(own * reach, range ? range[which] : Infinity);
+  }
+
   RC.graphicsQuality.onChange(function (quality) {
-    var was = fineness;
+    var was = fineness, reached = reach;
+    reach = quality.longRange ? ULTRA_REACH : 1;
     fineness = quality.scenery;
     distance = distances[quality.distance] || distances.high;
     var fine = ranges[fineness];
@@ -45,7 +61,7 @@ RC.sceneryQuality = (function () {
     streamReach();
     /* only another fineness needs what is there built again: a change of
        reach lets go and fetches as the camera's next look finds it */
-    if (was !== fineness && RC.streaming) RC.streaming.refresh();
+    if ((was !== fineness || reached !== reach) && RC.streaming) RC.streaming.refresh();
   });
 
   function stream(node) {
@@ -56,7 +72,7 @@ RC.sceneryQuality = (function () {
       build: function () { return RC.models.trees.detail(node); },
       attach: function (levels) {
         levels.forEach(function (l, i) {
-          var at = range && i ? Math.min(l.distance, i === 1 ? range.mid : range.far) : l.distance;
+          var at = i ? switchAt(l.distance, i === 1 ? 'mid' : 'far') : l.distance;
           node.addLevel(l.object, at);
           if (RC.snowCover) l.object.traverse(function (o) { if (o.isMesh) RC.snowCover.patch(o.material); });
         });
@@ -99,10 +115,47 @@ RC.sceneryQuality = (function () {
     });
   }
 
+  /* Parts too small to be seen from here, such as what is inside a car across
+     town, still cost a draw each. A lit lamp shows however small it is. */
+  function specks(camera) {
+    if (reach > 1 || !camera.isPerspectiveCamera || !RC.core || !RC.core.scene) return;
+    var scale = camera.projectionMatrix.elements[5], look = looks.get(camera);
+    if (!look || !--look.left || look.scale !== scale ||
+        look.at.distanceToSquared(camera.position) > SPECK_MOVE * SPECK_MOVE) {
+      look = { left: SPECK_FRAMES, scale: scale, at: camera.position.clone(), found: find(camera, scale) };
+      looks.set(camera, look);
+    }
+    /* what the game has hidden since stays its own affair */
+    look.found.forEach(function (o) {
+      if (!o.visible) return;
+      o.visible = false;
+      hidden.push(o);
+    });
+  }
+
+  function find(camera, scale) {
+    var found = [];
+    ball = ball || new THREE.Sphere();
+    RC.core.scene.traverseVisible(function (o) {
+      if (!o.isMesh || o.isInstancedMesh || o.children.length || !o.frustumCulled || lit(o.material)) return;
+      if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
+      ball.copy(o.geometry.boundingSphere).applyMatrix4(o.matrixWorld);
+      if (ball.radius * scale < SPECK * ball.center.distanceTo(camera.position)) found.push(o);
+    });
+    return found;
+  }
+
+  function lit(material) {
+    if (Array.isArray(material)) return material.some(lit);
+    var glow = material.emissive;
+    return !!(material.isMeshBasicMaterial || glow && (glow.r || glow.g || glow.b));
+  }
+
   function before(camera) {
     /* the player's camera alone says what is near: others would tug at it */
     if (RC.streaming && RC.camera && camera === RC.camera.camera) RC.streaming.update(camera);
-    if (!range) return;
+    specks(camera);
+    if (!range && reach === 1) return;
     var p = camera.position, zoom = Math.max(1, camera.zoom || 1);
     for (var i = 0; i < items.length; i++) {
       var item = items[i], obj = item.obj;
@@ -111,7 +164,8 @@ RC.sceneryQuality = (function () {
         continue;
       }
       var dx = obj.position.x - p.x, dz = obj.position.z - p.z;
-      var limit = (item.decoration ? range.decoration : range.buildings) * zoom + item.reach;
+      var limit = !range ? Infinity :
+        (item.decoration ? range.decoration : range.buildings) * zoom + item.reach;
       /* a ruin is drawn as it is: a silhouette would put it up again */
       var whole = item.stand && !(RC.buildingDamage && RC.buildingDamage.fallen(obj));
       if (item.stand) limit += item.far_ ? -MARGIN : MARGIN;
@@ -122,8 +176,8 @@ RC.sceneryQuality = (function () {
         hidden.push(obj);
       } else if (item.levels) {
         /* Use the original levels, including the transparent glazing. */
-        item.levels[1].distance = Math.min(item.mid, range.mid);
-        item.levels[2].distance = Math.min(item.far, range.far);
+        item.levels[1].distance = switchAt(item.mid, 'mid');
+        item.levels[2].distance = switchAt(item.far, 'far');
         changed.push(item);
       }
     }

@@ -8,6 +8,9 @@
  *                on every screen. size in CSS px. Cheap to call every frame:
  *                it draws again only when something changed. Null empties it
  *   label(manoeuvre)                   the same in words, 'Turn left'
+ *   mission(ctx, x, y, count, active, picked)  a mission symbol on a map, centred on
+ *                x, y: '!' or how many missions share the place, green while
+ *                one of them is on, edged white while he reads about it
  * }
  *
  * A manoeuvre is one of RC.satnav.state.route.manoeuvres (or state.next), or
@@ -162,6 +165,28 @@ RC.satnavIcons = (function () {
     ctx.restore();
   }
 
+  function mission(ctx, x, y, count, active, picked) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(x, y - 13);
+    ctx.lineTo(x + 13, y);
+    ctx.lineTo(x, y + 13);
+    ctx.lineTo(x - 13, y);
+    ctx.closePath();
+    ctx.fillStyle = active ? '#7ddf7d' : '#ffb84d';
+    ctx.strokeStyle = picked ? '#ffffff' : '#071621';
+    ctx.lineWidth = picked ? 4 : 2;
+    ctx.lineJoin = 'round';
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#071621';
+    ctx.font = 'bold 13px system-ui';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(count > 1 ? String(count) : '!', x, y + 0.5);
+    ctx.restore();
+  }
+
   function show(canvas, m, size) {
     var px = Math.round(size * Math.max(1, window.devicePixelRatio || 1));
     var key = m ? typeOf(m) + ' ' + sideOf(m) + ' ' + size + ' ' + px : '';
@@ -174,5 +199,5 @@ RC.satnavIcons = (function () {
     if (m) draw(canvas.getContext('2d'), m, 0, 0, px);
   }
 
-  return { draw: draw, show: show, label: label };
+  return { draw: draw, show: show, mission: mission, label: label };
 })();

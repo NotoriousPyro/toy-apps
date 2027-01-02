@@ -92,7 +92,10 @@ RC.policeSight = (function () {
           if (o.isMesh && !o.userData.weaponEffect && !/^parked-car-/.test(o.name)) b.meshes.push(o);
         });
       }
-      var hit = ray.intersectObjects(b.meshes, false).find(opaque);
+      /* the camera's way: a big mesh is tried a stretch of it at a time */
+      var hits = RC.camera && RC.camera.meshHits ? RC.camera.meshHits(b.meshes, ray) :
+        ray.intersectObjects(b.meshes, false);
+      var hit = hits.find(opaque);
       if (hit) ray.far = Math.min(ray.far, hit.distance);
     }
     /* garden walls, panels and hedges (js/world/garden-boundaries.js) */

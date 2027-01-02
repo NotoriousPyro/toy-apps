@@ -1,6 +1,8 @@
 /* Loose pieces after a strike. emit(kind, point, normal, speed, velocity)
  * takes world coordinates, outward normal, closing speed in m/s and
- * optional velocity of the breaking surface. Returns pieces placed. */
+ * optional velocity of the breaking surface. Returns pieces placed.
+ * A kind places no more than it can show for SEEN seconds: a piece more
+ * would only take the place of one nobody has seen yet. */
 window.RC = window.RC || {};
 RC.impactDebris = (function () {
   'use strict';
@@ -17,6 +19,7 @@ RC.impactDebris = (function () {
   });
   var shadowPos = new THREE.Vector3(), shadowSize = new THREE.Vector3();
   var batches = [], capacity = 12;
+  var SEEN = 0.5;          /* s a piece flies before another may take its place */
   var up = new THREE.Vector3(0, 1, 0), corner = new THREE.Vector3();
   var matrix = new THREE.Matrix4(), flat = new THREE.Quaternion();
 
@@ -92,6 +95,7 @@ RC.impactDebris = (function () {
     Object.keys(types).forEach(function (kind) {
       var type = types[kind];
       type.groups = [batch(kind, type, 0), batch(kind, type, 1)];
+      type.fresh = 0;
     });
   }
 
@@ -111,7 +115,7 @@ RC.impactDebris = (function () {
   /* Use the same footprints as the crash solver, including parked cars
      and the mission ambulance. Traffic positions can lead their meshes. */
   function blockers(point) {
-    var boxes = RC.car.solidsNear(point.x, point.z, 2).filter(function (o) {
+    var boxes = RC.car.solidsNear(point.x, point.z, 2, function (o) {
       return !o.obj || o.obj.userData.wheels;
     });
     function add(mesh, pos, heading) {
@@ -136,9 +140,11 @@ RC.impactDebris = (function () {
     var side = new THREE.Vector3(n.z, 0, -n.x);
     if (!side.lengthSq()) side.x = 1;
     side.normalize();
+    var room = Math.floor(type.groups.length * capacity - type.fresh);
+    if (room <= 0) return 0;
     var cars = blockers(point);
     var strength = Math.min(1, speed / 20), made = 0;
-    var amount = 3 + Math.round(8 * strength);
+    var amount = Math.min(room, 3 + Math.round(8 * strength));
     for (var i = 0; i < amount; i++) {
       var g = type.groups[i % 2];
       var scale = 0.56 + Math.random() * 0.87;
@@ -182,6 +188,7 @@ RC.impactDebris = (function () {
       write(g, p);
       made++;
     }
+    type.fresh += made;
     return made;
   }
 
@@ -230,6 +237,10 @@ RC.impactDebris = (function () {
 
   function update(dt) {
     var steps = Math.ceil(dt * 60);
+    Object.keys(types).forEach(function (kind) {
+      var type = types[kind];
+      type.fresh = Math.max(0, type.fresh - 2 * capacity * dt / SEEN);
+    });
     batches.forEach(function (g) {
       for (var i = 0; i < g.mesh.count; i++) {
         var p = g.pieces[i];

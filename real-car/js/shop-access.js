@@ -29,7 +29,8 @@ RC.shopAccess = (function () {
     data.plan = premises.plan;
     data.floorY = premises.plan.floorY;
     data.jambs = premises.jambs;
-    data.frontDoor = RC.models.buildings.kit.doorControl(shell, premises.plan);
+    data.frontDoor = premises.control ? premises.control(shell) :
+      RC.models.buildings.kit.doorControl(shell, premises.plan);
     /* what shows through the windows until he is near enough for the room */
     var stand = premises.stand ? premises.stand() : RC.shopInteriors.stand(premises);
     shell.levels[0].object.add(stand);   /* near only: far glass is dark */
@@ -41,8 +42,10 @@ RC.shopAccess = (function () {
         stand.children.forEach(function (floor, k) { floor.visible = k ? upperShow !== false : show; });
       }
       shell.levels.forEach(function (l) {
-        var blind = l.object.getObjectByName('upper-blind');
-        if (blind) blind.visible = upperShow !== false;
+        /* every shop is asked every frame: look no deeper than where it hangs */
+        l.object.children.forEach(function (o) {
+          if (o.name === 'upper-blind') o.visible = upperShow !== false;
+        });
       });
     };
     RC.homes.add(id, 'shop', shell);

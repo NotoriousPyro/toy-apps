@@ -78,12 +78,16 @@ RC.lanPopulation = (function () {
   function carRow(v, burnt) {
     var mesh = v.mesh, over = RC.vehicleRoll && RC.vehicleRoll.base(mesh);
     var at = over || { x: mesh.position.x, z: mesh.position.z, h: mesh.rotation.y };
+    var lamps = RC.models && RC.models.trafficIndicators;
+    var signal = !burnt && lamps ? lamps.side(v) : null;
     return [netId(v), Math.max(0, TYPES.indexOf(v.type || 'cruiser')), mesh.userData.colour || 0,
       dm(at.x), dm(at.z), mrad(at.h),
       (mesh.userData.sirenActive ? 1 : 0) | (burnt ? 2 : 0) |
       (over ? (over.side > 0 ? 4 : 8) : 0) |
-      /* the lamp a driver shows to pull in or out (traffic-parking.js) */
-      (v.parkSignal === 'left' ? 16 : v.parkSignal === 'right' ? 32 : 0)];
+      /* the indicator and brake lamps as the host's car shows them */
+      (signal === 'left' ? 16 : signal === 'right' ? 32 : 0) |
+      (v.braking && !burnt ? 64 : 0) | (RC.lanVehicleCrew ? RC.lanVehicleCrew.bits(mesh) : 0),
+      mrad(v.steerVis || 0)];            /* where the front wheels point */
   }
 
   function near(x, z, at, far) { return Math.hypot(x - at.x, z - at.z) < far; }
@@ -164,7 +168,7 @@ RC.lanPopulation = (function () {
     }) && d[2] <= 40 && d[1] < d[2] && d[4] <= 3 && d[6] < MOODS.length && Array.isArray(d[5]) && d[5].length <= ROWS &&
       d[5].every(function (r) {
         var long = d[4] === 3 ? Array.isArray(r) && r.length >= 3 && r.length <= VIEW && r.length % 2 === 1 :
-          Array.isArray(r) && (d[4] === 2 ? r.length === 6 || r.length === 7 : r.length === 7);
+          Array.isArray(r) && (d[4] === 2 ? r.length === 6 || r.length === 7 : r.length === 8);
         return long && r.every(function (v, i) {
           if (d[4] === 2 && i === 1) return typeof v === 'string' && v.length <= 24;
           if (d[4] === 2 && i === 6) return whole(v, 2 + JOINTS.length * 3);
@@ -191,7 +195,8 @@ RC.lanPopulation = (function () {
       return { id: r[0], type: TYPES[r[1]] || 'sedan', colour: r[2], x: r[3] / 10, z: r[4] / 10,
         h: r[5] / 1000, siren: !!(r[6] & 1), burnt: !!(r[6] & 2),
         over: r[6] & 4 ? 1 : r[6] & 8 ? -1 : 0,
-        signal: r[6] & 16 ? 'left' : r[6] & 32 ? 'right' : null };
+        signal: r[6] & 16 ? 'left' : r[6] & 32 ? 'right' : null,
+        braking: !!(r[6] & 64), wheel: r[7] / 1000, crew: r[6] };
     }
     town = { cars: incoming.rows[0].map(car), blocks: incoming.rows[1].map(car),
       people: incoming.rows[2].map(function (r) {

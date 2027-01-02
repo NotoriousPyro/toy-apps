@@ -175,14 +175,22 @@ RC.lanWounds = (function () {
     var g = guards().filter(function (one) { return one.m.root === root; })[0];
     if (!g) return false;
     var report = RC.weapons.woundSpot(root, from, strike);
+    /* and where he stands here: everybody walks his own guards, so it is
+       here that he falls */
     RC.lan.send('guardhit', [g.n, PARTS.indexOf(report.part), SIDES.indexOf(report.side),
-      m(report.direct), m(power), report.armoured ? 1 : 0, m(report.dir.x), m(report.dir.z)]);
+      m(report.direct), m(power), report.armoured ? 1 : 0, m(report.dir.x), m(report.dir.z),
+      Math.round(root.position.x * 100), Math.round(root.position.z * 100), m(root.rotation.y)]);
     return true;
   }
 
   function guardHit(d) {
     var g = guards().filter(function (one) { return one.n === d[0]; })[0];
     if (!g) return;
+    if (!g.m.root.userData.shotDown) {
+      g.m.root.position.x = d[8] / 100;
+      g.m.root.position.z = d[9] / 100;
+      g.m.root.rotation.y = d[10] / 1000;
+    }
     RC.weapons.strikeAt(g.m.root, { part: PARTS[d[1]], side: SIDES[d[2]], direct: d[3] / 1000,
       power: d[4] / 1000, armoured: !!d[5] }, { x: d[6] / 1000, y: 0, z: d[7] / 1000 });
   }
@@ -281,7 +289,7 @@ RC.lanWounds = (function () {
       return whole(d, 13, 13) && woundOk(d, 0) && d[7] >= 0 && d[7] < OUTCOMES.length ? d : null;
     } });
     lan.define('guardhit', { valid: function (d) {
-      return whole(d, 8, 8) && woundOk(d, 1) && d[3] >= 0 && d[3] <= 1000 && d[4] >= 0 && d[4] <= 2000 ? d : null;
+      return whole(d, 11, 11) && woundOk(d, 1) && d[3] >= 0 && d[3] <= 1000 && d[4] >= 0 && d[4] <= 2000 ? d : null;
     } });
     lan.on('wounds', heard);
     lan.on('struck', function (d, from) { if (guest() && from === 1) struck(d); });

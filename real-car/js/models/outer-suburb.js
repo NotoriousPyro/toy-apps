@@ -250,6 +250,7 @@ RC.models.outerSuburb = (function () {
     rails = [];
     root.name = 'outer-suburb';
     var out = batch(), solids = root.userData.solids = [];
+    root.userData.sheds = [];
     suburb.lanes.forEach(function (l) {
       var wide = l.x1 - l.x0, deep = l.z1 - l.z0, across = wide < deep;
       out.box('earth', wide + (across ? 3 : 0), 0.03, deep + (across ? 0 : 3),
@@ -305,10 +306,12 @@ RC.models.outerSuburb = (function () {
       /* a shed or a lean-to behind, of what was to hand */
       if (!flats && p.worn > 0.3) {
         var x = (r() < 0.5 ? -1 : 1) * 2.4, wall = r() < 0.5 ? 'wood' : 'sheet';
-        put(wall, 3, 2.1, 2.4, x, 1.05, -5.25);
-        put(wall === 'wood' ? 'sheet' : 'felt', 3.3, 0.08, 2.7, x, 2.18, -5.25, 0.06);
-        put('felt', 0.9, 1.7, 0.04, x + 0.4, 0.85, -6.47);
-        solid(x - 1.5, x + 1.5, -6.45, -4.05);
+        /* one he can walk into (models/outbuilding-rooms.js), its door away
+           from the house; its boxes are named by material, the floor is felt */
+        var q = at(x, -5.25), roof = wall === 'wood' ? 'sheet' : 'felt';
+        var shed = RC.models.outbuildings.spec('shed', q.x, q.z, p.rotationY + Math.PI, 3, 2.4,
+          { wall: skin(wall), roof: skin(roof), door: '#3f3a33', trim: '#463a2c' });
+        root.userData.sheds.push(shed);
       }
     });
     /* out to the fields the grass runs rough */
@@ -320,7 +323,71 @@ RC.models.outerSuburb = (function () {
       tuft(out, x, z, 0.3 + r() * 0.8, 0.25 + r() * 0.6, r() * 6);
     }
     out.into(root, false);
+    if (rails.length) share(root);
     return root;
+  }
+
+  /* the railing a run draws by itself */
+  function ownMesh(run) {
+    return run.children.filter(function (o) { return o.isMesh; })[0];
+  }
+
+  /* Standing runs share a mesh per 100 m cell and material. The run groups
+     keep their collision and LAN indices; their own meshes draw only when
+     that run is lying down, so a fallen run has no standing duplicate. */
+  function share(root) {
+    var group = new THREE.Group(), chunks = {}, P = RC.roadProfile,
+      box = new THREE.Box3(), centre = new THREE.Vector3();
+    group.name = 'outer-suburb-railings';
+    group.userData.profileShaped = true;
+    root.updateMatrixWorld(true);
+    rails.forEach(function (run) {
+      /* the old small run was moved onto the land, not bent as one chunk */
+      if (P) {
+        box.setFromObject(run);
+        if (!box.isEmpty() && P.sloped(box.min.x, box.min.z, box.max.x, box.max.z)) {
+          box.getCenter(centre);
+          run.position.y += P.groundAt(centre.x, centre.z);
+          run.userData.profileShaped = true;
+          run.updateMatrixWorld(true);
+        }
+      }
+      var mesh = ownMesh(run);
+      if (!mesh) return;
+      var material = mesh.name.slice('worn-'.length);
+      var key = Math.floor(run.position.x / 100) + ':' + Math.floor(run.position.z / 100) + ':' + material;
+      var chunk = chunks[key] || (chunks[key] = { material: material, at: [], n: [], uv: [], runs: [] });
+      var geometry = mesh.geometry, position = geometry.attributes.position,
+        normal = geometry.attributes.normal, uv = geometry.attributes.uv;
+      var matrix = run.matrixWorld, normalMatrix = new THREE.Matrix3().getNormalMatrix(matrix),
+        v = new THREE.Vector3(), n = new THREE.Vector3(), from = chunk.at.length / 3;
+      for (var i = 0; i < position.count; i++) {
+        v.fromBufferAttribute(position, i).applyMatrix4(matrix);
+        chunk.at.push(v.x, v.y, v.z);
+        n.fromBufferAttribute(normal, i).applyMatrix3(normalMatrix).normalize();
+        chunk.n.push(n.x, n.y, n.z);
+        chunk.uv.push(uv.getX(i), uv.getY(i));
+      }
+      chunk.runs.push({ run: run, mesh: mesh, from: from, count: position.count });
+      mesh.visible = false;
+    });
+    Object.keys(chunks).forEach(function (key) {
+      var chunk = chunks[key], geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(chunk.at, 3));
+      geometry.setAttribute('normal', new THREE.Float32BufferAttribute(chunk.n, 3));
+      geometry.setAttribute('uv', new THREE.Float32BufferAttribute(chunk.uv, 2));
+      var mesh = new THREE.Mesh(geometry, skin(chunk.material));
+      mesh.name = 'suburb-railing-' + chunk.material;
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+      mesh.userData.area = key;
+      group.add(mesh);
+      chunk.runs.forEach(function (part, index) {
+        geometry.addGroup(part.from, part.count, 0);
+        part.run.userData.shared = { mesh: mesh, part: index, own: part.mesh.geometry, was: null };
+      });
+    });
+    root.add(group);
   }
 
   /* a car that meets a railing lays it over, away from itself */
@@ -339,9 +406,42 @@ RC.models.outerSuburb = (function () {
     });
   }
 
+  /* The fallen copy comes from the run's range of the shared mesh, which is
+     already set onto the land, and goes back into the run's own frame. */
+  function cut(run, shared, group) {
+    var source = shared.mesh.geometry, geometry = new THREE.BufferGeometry();
+    Object.keys(source.attributes).forEach(function (name) {
+      var attribute = source.attributes[name], size = attribute.itemSize,
+        from = group.start * size, to = (group.start + group.count) * size;
+      geometry.setAttribute(name, new THREE.BufferAttribute(attribute.array.slice(from, to),
+        size, attribute.normalized));
+    });
+    run.updateWorldMatrix(true, false);
+    shared.mesh.updateWorldMatrix(true, false);
+    geometry.applyMatrix4(new THREE.Matrix4().copy(run.matrixWorld).invert()
+      .multiply(shared.mesh.matrixWorld));
+    return geometry;
+  }
+
   /* one run laid over to a side: by the car here, or by a friend's */
   function lay(i, side) {
-    if (rails[i] && !rails[i].rotation.x) rails[i].rotation.x = side * 1.45;
+    var run = rails[i];
+    if (!run || run.rotation.x) return;
+    var shared = run.userData.shared, mesh = ownMesh(run);
+    if (shared) {
+      var group = shared.mesh.geometry.groups[shared.part],
+        attribute = shared.mesh.geometry.attributes.position,
+        from = group.start * 3, to = from + group.count * 3;
+      shared.was = { attribute: attribute, from: from, values: attribute.array.slice(from, to) };
+      if (mesh) {
+        if (mesh.geometry !== shared.own) mesh.geometry.dispose();
+        mesh.geometry = cut(run, shared, group);
+      }
+      attribute.array.fill(0, from, to);
+      attribute.needsUpdate = true;
+    }
+    run.rotation.x = side * 1.45;
+    if (mesh) mesh.visible = true;
   }
 
   /* [run, side] of those lying */
@@ -353,7 +453,21 @@ RC.models.outerSuburb = (function () {
   }
 
   function reset() {
-    rails.forEach(function (run) { run.rotation.x = 0; });
+    rails.forEach(function (run) {
+      run.rotation.x = 0;
+      var shared = run.userData.shared, mesh = ownMesh(run);
+      if (mesh) {
+        if (shared && mesh.geometry !== shared.own) {
+          mesh.geometry.dispose();
+          mesh.geometry = shared.own;
+        }
+        mesh.visible = false;
+      }
+      if (!shared || !shared.was) return;
+      shared.was.attribute.array.set(shared.was.values, shared.was.from);
+      shared.was.attribute.needsUpdate = true;
+      shared.was = null;
+    });
   }
 
   return { wear: wear, grounds: grounds, flatten: flatten, lay: lay, fallen: fallen, reset: reset };

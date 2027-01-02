@@ -4,6 +4,11 @@
  *   draw(ctx, map, options)   draws once, onto any 2D canvas. Call it after
  *                   the roads and before the player's marker. Returns true
  *                   when there was a route to draw
+ *   drawAll(ctx, map, own)   both routes being driven: the mission's in
+ *                   violet and his own in blue over it. Where they share
+ *                   a street the violet shows as dashes on the blue. own:
+ *                   options for a preview in place of his own route, false
+ *                   for none of it
  * }
  *
  * map = { project({ x, z }) -> { x, y }, width, height }, in CSS pixels, as
@@ -19,6 +24,12 @@
  *               false = he is not on this map. Else where
  *               he is, on foot or in what carries him
  *   width       px of the blue line; chosen from the map's size without it
+ *   state       a route's live state to draw instead of RC.satnav.state
+ *   color       of the way to go, blue without it
+ *   signs       false: no arrows, turns or arrival pin, as for a route whose
+ *               instructions are not the ones shown
+ *   pin         false: no arrival pin, where the place has a marker already
+ *   dashes      true: only the way to go, dashed, over what is drawn
  *
  * Blue in white is the way still to go, with arrows along it, a dot on each
  * turn that is left and a white arrow through the next one. Thin and grey is
@@ -30,6 +41,7 @@ RC.satnavRoute = (function () {
   'use strict';
 
   var RIM = 'rgba(8, 18, 32, 0.85)', EDGE = '#ffffff', WAY = '#1769ff';
+  var TRACKED = '#b388ff';   /* the tracked mission: as its diamond, unlike the yellow shop rings */
   var DRIVEN = '#8d99a6', PIN = '#d3202e', DARK = '#16202c';
   var ARROW_GAP = 64;         /* px between two arrows on the line */
   var MARKER = 16;            /* px round the player's marker without signs */
@@ -205,7 +217,7 @@ RC.satnavRoute = (function () {
   }
 
   function draw(ctx, map, options) {
-    var o = options || {}, live = !o.route && RC.satnav && RC.satnav.state;
+    var o = options || {}, live = !o.route && (o.state || RC.satnav && RC.satnav.state);
     var route = o.route || (live && live.route);
     if (!route || !route.points || !route.points.length) return false;
     var target = live ? live.target : o.target;
@@ -218,6 +230,13 @@ RC.satnavRoute = (function () {
     var here = rest[0] || last;
 
     ctx.save();
+    if (o.dashes) {
+      ctx.lineCap = 'butt';
+      ctx.lineJoin = 'round';
+      stroke(ctx, lines(map, rest), o.color || WAY, width, [width * 1.6, width * 1.6]);
+      ctx.restore();
+      return true;
+    }
     ctx.lineCap = ctx.lineJoin = 'round';
 
     var gone = lines(map, slice(points, 0, done));
@@ -244,7 +263,11 @@ RC.satnavRoute = (function () {
     var way = lines(map, rest);
     stroke(ctx, way, RIM, width + 6);
     stroke(ctx, way, EDGE, width + 3);
-    stroke(ctx, way, WAY, width);
+    stroke(ctx, way, o.color || WAY, width);
+    if (o.signs === false) {
+      ctx.restore();
+      return true;
+    }
 
     var keepOff = me ? [{ x: me.x, y: me.y, room: MARKER }] : [];
     var turns = (route.manoeuvres || []).filter(function (m) {
@@ -262,10 +285,23 @@ RC.satnavRoute = (function () {
       turnArrow(ctx, map, points, turns[0].at, done, width);
     }
     var goal = map.project(target || last);
-    if (onMap(map, goal)) arrival(ctx, goal, width * 1.6);
+    if (o.pin !== false && onMap(map, goal)) arrival(ctx, goal, width * 1.6);
     ctx.restore();
     return true;
   }
 
-  return { draw: draw };
+  function drawAll(ctx, map, own) {
+    var mission = RC.satnav.mission.state, guided = RC.missionGuide.guided().state;
+    function look(state, more) {
+      return Object.assign({ state: state, signs: state === guided }, more);
+    }
+    var tracked = mission.status === 'driving' && look(mission, { color: TRACKED, pin: false });
+    if (tracked) draw(ctx, map, tracked);
+    if (own) draw(ctx, map, own);
+    else if (own !== false && RC.satnav.state.status === 'driving') draw(ctx, map, look(RC.satnav.state));
+    else return;
+    if (tracked) draw(ctx, map, Object.assign(tracked, { dashes: true }));
+  }
+
+  return { draw: draw, drawAll: drawAll };
 })();

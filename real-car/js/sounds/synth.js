@@ -40,7 +40,9 @@
  *                         the doc; intensity 0..1 (default 0.5), 100 ms
  *                         retrigger cooldown, at most 3 voices, total
  *                         under 0.9 s. Light contacts stay restrained.
- *   skid()              -> handle { set(active, speedKmh, slip), stop() } —
+ *   skid()              -> handle { set(active, speedKmh, slip, surface),
+ *                          stop() }; surface 0..1 is how much of it the
+ *                          ground lets squeal (1 when left out) —
  *                         one continuous filtered-noise loop; gain follows
  *                         the doc's speed/slip formula (cap 0.11), attack
  *                         ~0.06 s, release ~0.18 s after the trigger has
@@ -114,6 +116,8 @@
  *                         stay audible, and the game's per-frame update
  *                         calls restore the loop levels when play
  *                         resumes.
+ *   punchNode()         — where a short bang goes: past the compressor,
+ *                         under a soft limit of its own, muted with the rest
  *   outputNode()        — diagnostic: the master gain node (for tapping
  *                         an analyser in tests).
  *   contextState()      — diagnostic: 'none' | the AudioContext state.
@@ -134,6 +138,8 @@
 
   var ctx = null;          /* created lazily on the first user gesture */
   var master = null;
+  var punch = null;
+  var PUNCH = 0.6;             /* of full scale, the most the bangs can reach */
   var noiseBuf = null;
   var muted = false;
   var gestureBound = false;
@@ -163,6 +169,15 @@
     master.gain.value = muted ? 0.0001 : 0.70;
     master.connect(comp);
     comp.connect(ac.destination);
+    /* short bangs go round the compressor, which would press them down into
+       the engine; a soft limit of their own keeps a run of them under PUNCH */
+    punch = ac.createGain();
+    punch.gain.value = master.gain.value;
+    var limit = ac.createWaveShaper(), curve = new Float32Array(1025);
+    for (var k = 0; k < curve.length; k++) curve[k] = PUNCH * Math.tanh((k / 512 - 1) / PUNCH);
+    limit.curve = curve;
+    punch.connect(limit);
+    limit.connect(ac.destination);
     var len = Math.floor(ac.sampleRate * 2);
     noiseBuf = ac.createBuffer(1, len, ac.sampleRate);
     var d = noiseBuf.getChannelData(0);
@@ -682,18 +697,20 @@
       var src = ctx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
       var bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 900; bp.Q.value = 0.9;
       var g = ctx.createGain(); g.gain.value = 0.0001;
-      src.connect(bp); bp.connect(g); g.connect(master);
+      var ground = ctx.createGain();      /* how much the surface lets it squeal */
+      src.connect(bp); bp.connect(g); g.connect(ground); ground.connect(master);
       src.start();
-      return { src: src, bp: bp, g: g };
+      return { src: src, bp: bp, g: g, ground: ground };
     }
 
     return {
-      set: function (active, speedKmh, slip) {
+      set: function (active, speedKmh, slip, surface) {
         if (!ctx) return;
         if (!h.n) { h.n = build(); skidVoices.push(h.n); }   /* lazy: handle may predate the unlock */
         var n = h.n, t = ctx.currentTime;
         var sp = Math.max(0, speedKmh || 0), sl = Math.max(0, slip || 0);
         n.bp.frequency.setTargetAtTime(900 + 900 * clamp(sp / 120, 0, 1), t, 0.05);
+        n.ground.gain.setTargetAtTime(surface === undefined ? 1 : surface, t, 0.12);
         var on = active && sp > 12 && sl > 0.25;
         if (on) {
           h.lastActive = t;
@@ -996,9 +1013,11 @@
     muted = !!m;
     if (!ctx || !master) return;
     var t = ctx.currentTime;
-    master.gain.cancelScheduledValues(t);
-    master.gain.setValueAtTime(Math.max(master.gain.value, 0.0001), t);
-    master.gain.linearRampToValueAtTime(muted ? 0.0001 : 0.70, t + (muted ? 0.04 : 0.08));
+    [master, punch].forEach(function (bus) {
+      bus.gain.cancelScheduledValues(t);
+      bus.gain.setValueAtTime(Math.max(bus.gain.value, 0.0001), t);
+      bus.gain.linearRampToValueAtTime(muted ? 0.0001 : 0.70, t + (muted ? 0.04 : 0.08));
+    });
   }
 
   function attach(ac) {
@@ -1020,6 +1039,7 @@
   }
 
   function outputNode() { return master; }
+  function punchNode() { return punch; }
   function contextState() { return ctx ? ctx.state : 'none'; }
 
   var api = {
@@ -1036,6 +1056,7 @@
     setMuted: setMuted,
     attach: attach,
     outputNode: outputNode,
+    punchNode: punchNode,
     contextState: contextState
   };
   RC.synth = api;

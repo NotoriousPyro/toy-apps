@@ -1,6 +1,6 @@
 // Run with: node --test
 // The five Real Car host downloads must ship the offline server guide
-// next to QUICKSTART.md, and the Quick Start's link to it must resolve.
+// next to QUICKSTART.md, which explains both ways to play.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -68,7 +68,7 @@ test('all five host downloads are there', () => {
 });
 
 for (const zip of zips) {
-  test(zip + ': the guide sits next to QUICKSTART.md and its link resolves', () => {
+  test(zip + ': the guides are beside the program', () => {
     const file = path.join(dir, zip);
     const list = entries(file);
     const names = list.map((e) => e.name).sort();
@@ -79,9 +79,9 @@ for (const zip of zips) {
     }
     const quick = extract(file, list.find((e) => e.name === 'QUICKSTART.md'));
     const readme = extract(file, list.find((e) => e.name === 'README.md'));
-    // The Quick Start points at README.md#dedicated-server...
-    assert.ok(/README\.md#dedicated-server/.test(quick), zip + ': Quick Start link');
-    // ...and the guide carries the heading that anchor opens.
+    // The Quick Start explains both ways to play by itself...
+    assert.ok(/Play together/.test(quick) && /Dedicated Server/.test(quick), zip + ': Quick Start modes');
+    // ...and the guide has the longer account of the dedicated one.
     assert.ok(/^## Dedicated server\s*$/m.test(readme), zip + ': no Dedicated server heading');
     // The guide names the very program this download ships (the official
     // text shortens one name to its suffix, so either form counts).

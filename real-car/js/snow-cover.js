@@ -19,7 +19,7 @@ RC.snowCover = (function () {
   var OUTDOORS = new RegExp('^(ground|cropField|lawn-blades|house|home|shop|blueHouse|station|clinic|hospital|' +
     'town-garage|airportHangar|airport-terminal|control-tower|bank|cash-and-carry|barn|silo|fence|' +
     'outer-suburb|house-gardens|garden-boundaries|front-garden|front-paths|parkPath|driveway|' +
-    'home-drives-.*|army-bunker|backdrop-tree|tree_.*|country-bushes|hill-ridge|distant-scenery)$');
+    'home-drives-.*|army-bunker|backdrop-tree|tree_.*|country-bushes|hill-ridge|hill-range|distant-scenery|outer-country)$');
   var AGAIN = 2;          /* s between looks for new materials */
 
   var uniforms = {
@@ -72,9 +72,13 @@ RC.snowCover = (function () {
     '}'
   ].join('\n');
 
+  /* Whether a shader patch is on the material, also under one wrapped round it
+     since (js/ultra-reflections.js): its key still carries the tag. */
+  function carries(m, tag) { return m.customProgramCacheKey().indexOf(tag) >= 0; }
+
   function patch(m) {
     if (!m || !(m.isMeshStandardMaterial || m.isMeshLambertMaterial) || m.transparent ||
-        (m.userData.snow && m.userData.snow === m.onBeforeCompile)) return;
+        carries(m, '|snow')) return;
     var before = m.onBeforeCompile, key = m.customProgramCacheKey;
     var plain = key === THREE.Material.prototype.customProgramCacheKey;
     var base = plain ? String(before) : null;
@@ -87,8 +91,6 @@ RC.snowCover = (function () {
         shader.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n' + FRAGMENT);
     };
     m.customProgramCacheKey = function () { return (plain ? base : key.call(this)) + '|snow'; };
-    /* (a function does not survive a copy of userData, so a clone is patched anew) */
-    m.userData.snow = m.onBeforeCompile;
     m.needsUpdate = true;
   }
 
@@ -128,6 +130,6 @@ RC.snowCover = (function () {
     at: function (x, y, z) {
       return RC.precipitation && RC.precipitation.sheltered(x, y, z) ? 0 : amount();
     },
-    patch: patch
+    patch: patch, carries: carries
   };
 })();

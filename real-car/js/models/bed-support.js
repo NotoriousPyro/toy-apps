@@ -1,4 +1,5 @@
-/* Foot contacts on furnished beds. Make once per interior. All coordinates
+/* Foot contacts on furnished beds. Make once per interior; whole(mesh), if
+ * given, is the shape of a mesh before anything cut or bent it. All coordinates
  * are in the house frame, heights above the finished floor. update takes
  * seconds and planted feet [{x,z,load}] with load from 0 to 1. Use [] to
  * let the bedding rise, and reset on leaving the house. */
@@ -11,13 +12,14 @@ RC.models.bedSupport = (function () {
     return x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1;
   }
 
-  function make(inside) {
+  function make(inside, whole) {
     var beds = inside.userData.supports;
-    /* where a ram has cut the room open, the drawn mesh is a copy without an
-       index: press the whole one, and interior-damage.js cuts it again */
+    /* a damaged house draws a cut or bent copy, laid out otherwise: press the
+       whole shape, where each bed is found */
     var mesh = inside.getObjectByName('home-fabric');
-    var fabric = mesh.userData.holed ? mesh.userData.holed.bare : mesh.geometry;
-    var pos = fabric.attributes.position, index = fabric.index.array;
+    var fabric = whole ? whole(mesh) : mesh.geometry;
+    var pos = fabric.attributes.position, index = fabric.index;
+    function corner(target, j) { target.fromBufferAttribute(pos, index ? index.getX(j) : j); }
     var ray = new THREE.Ray(new THREE.Vector3(), new THREE.Vector3(0, -1, 0));
     var a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
     var point = new THREE.Vector3();
@@ -36,9 +38,9 @@ RC.models.bedSupport = (function () {
         ray.origin.set(x, bed.top + 1, z);
         var height = -Infinity, normal = new THREE.Vector3();
         for (var j = bed.start; j < bed.end; j += 3) {
-          a.fromBufferAttribute(pos, index[j]);
-          b.fromBufferAttribute(pos, index[j + 1]);
-          c.fromBufferAttribute(pos, index[j + 2]);
+          corner(a, j);
+          corner(b, j + 1);
+          corner(c, j + 2);
           if (ray.intersectTriangle(a, b, c, true, point) && point.y > height) {
             height = point.y;
             THREE.Triangle.getNormal(a, b, c, normal);

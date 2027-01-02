@@ -26,6 +26,34 @@ RC.models.brokenPane = (function () {
 
   function clamp(v, a, b) { return Math.min(b, Math.max(a, v)); }
 
+  /* one set of materials for every broken pane: they carry no per-pane
+     state, and a blast must not build a hundred copies of the same three */
+  var shared = null;
+  function materials() {
+    if (!shared) {
+      var inside = new THREE.MeshBasicMaterial({ vertexColors: true });
+      var edges = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9,
+        depthWrite: false, side: THREE.DoubleSide });
+      // A single sheet has no back layer to sort. Draw both sides together.
+      edges.forceSinglePass = true;
+      shared = { inside: inside, edges: edges,
+        crack: new THREE.MeshBasicMaterial({ map: RC.glassCrack.texture(), transparent: true,
+          depthWrite: false }) };
+    }
+    return shared;
+  }
+
+  /* the few inks rebuild() paints with, parsed once: setting a colour from
+     its css string for every vertex of every pane was the hot spot of a
+     blast frame */
+  var inks = null;
+  function ink(css) {
+    if (!inks) inks = {};
+    var c = inks[css];
+    if (!c) c = inks[css] = new THREE.Color(css).convertSRGBToLinear();
+    return c;
+  }
+
   function create(pane) {
     var out = new THREE.Vector3(pane.normal.x, 0, pane.normal.z).normalize();
     var up = new THREE.Vector3(0, 1, 0);
@@ -69,11 +97,8 @@ RC.models.brokenPane = (function () {
     }
 
     /* what is behind a hole, and the edges of the glass that stayed */
-    var inside = new THREE.MeshBasicMaterial({ vertexColors: true });
-    var edges = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9,
-      depthWrite: false, side: THREE.DoubleSide });
-    // A single sheet has no back layer to sort. Draw both sides together.
-    edges.forceSinglePass = true;
+    var mat = materials();
+    var inside = mat.inside, edges = mat.edges;
     var holeMesh = new THREE.Mesh(new THREE.BufferGeometry(), inside);
     var edgeMesh = new THREE.Mesh(new THREE.BufferGeometry(), edges);
     edgeMesh.renderOrder = 2;
@@ -118,23 +143,26 @@ RC.models.brokenPane = (function () {
         return [0.5 + (x - c.x) / (2 * c.size), 0.5 + (y - c.y) / (2 * c.size)];
       });
     }
-    var crackMaterial = new THREE.MeshBasicMaterial({ map: RC.glassCrack.texture(), transparent: true,
-      depthWrite: false });
+    var crackMaterial = mat.crack;
     var paint = new THREE.Color();
 
     function rebuild() {
       var hole = [], holeColour = [], edge = [], edgeColour = [];
       function push(list, colours, p, z, css, shade) {
-        paint.set(css).convertSRGBToLinear().multiplyScalar(shade);
+        paint.copy(ink(css)).multiplyScalar(shade);
         list.push(p[0], p[1], z);
         colours.push(paint.r, paint.g, paint.b);
       }
-      /* which sides are shared between a hole and standing glass */
-      var sides = {};
+      /* which sides are shared between a hole and standing glass; point
+         indices pair into one numeric key, cheaper than string keys when a
+         blast rebuilds a hundred panes */
+      var sides = new Map();
       shards.forEach(function (s) {
         for (var k = 0; k < 3; k++) {
-          var p = s.t[k], q = s.t[(k + 1) % 3], key = Math.min(p, q) + ':' + Math.max(p, q);
-          var side = sides[key] = sides[key] || { p: p, q: q, gone: null, kept: null, of: 0 };
+          var p = s.t[k], q = s.t[(k + 1) % 3];
+          var key = p < q ? p * 65536 + q : q * 65536 + p;
+          var side = sides.get(key);
+          if (!side) { side = { p: p, q: q, gone: null, kept: null, of: 0 }; sides.set(key, side); }
           side.of++;
           side[s.gone ? 'gone' : 'kept'] = s;
         }
@@ -144,8 +172,7 @@ RC.models.brokenPane = (function () {
           push(hole, holeColour, points[n], 0, '#3f4750', 0.5 + (0.5 - points[n][1] / h) * 0.8);
         });
       });
-      Object.keys(sides).forEach(function (key) {
-        var side = sides[key];
+      sides.forEach(function (side) {
         /* nothing hangs between two shards that are both out */
         if (!side.gone || (!side.kept && side.of > 1)) return;
         var p = points[side.p], q = points[side.q];
@@ -242,9 +269,7 @@ RC.models.brokenPane = (function () {
       cracks.forEach(function (m) { m.geometry.dispose(); });
       holeMesh.geometry.dispose();
       edgeMesh.geometry.dispose();
-      inside.dispose();
-      edges.dispose();
-      crackMaterial.dispose();
+      /* the materials are shared by every pane and live with the module */
       if (film) { film.geometry.dispose(); film.material.dispose(); }
     };
 

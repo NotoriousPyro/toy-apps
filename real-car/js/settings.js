@@ -88,7 +88,20 @@ window.addEventListener('DOMContentLoaded', function () {
     function title(value) { return value.charAt(0).toUpperCase() + value.slice(1); }
     function percent(value) { return Math.round(value * 100) + '%'; }
 
-    var mode = row('mode', 'Quality', select([['auto', 'Auto'], ['manual', 'Manual (fixed)']]));
+    /* one click each */
+    var modes = add('div', 'graphics-mode');
+    modes.setAttribute('role', 'group');
+    modes.setAttribute('aria-label', 'Quality');
+    var picks = [['auto', 'Auto'], ['laptop', 'Laptop'], ['ultra', 'Ultra'], ['manual', 'Manual']].map(function (m) {
+      var pick = button('graphics-mode-' + m[0], m[1], function () { graphics.set({ mode: m[0] }); });
+      modes.appendChild(pick);
+      return { mode: m[0], control: pick };
+    });
+    var NOTES = {
+      laptop: 'Less scenery, smoke and shadow work. Changes here are kept for Laptop.',
+      ultra: 'Fine detail farther off, crisper surfaces and shadows. Changes here are kept for Ultra.',
+      manual: 'These settings stay as chosen.'
+    };
     var range = document.createElement('input');
     range.type = 'range';
     range.min = 50;
@@ -106,7 +119,7 @@ window.addEventListener('DOMContentLoaded', function () {
       p[name] = value;
       graphics.set(p);
     }
-    [mode].concat(effects).forEach(function (r) {
+    effects.forEach(function (r) {
       r.control.addEventListener('change', function () { patch(r.name, r.control.value); });
     });
     range.addEventListener('input', function () { scale.now.textContent = percent(range.value / 100); });
@@ -121,7 +134,7 @@ window.addEventListener('DOMContentLoaded', function () {
     function sync() {
       var saved = graphics.settings, live = graphics.effective;
       var auto = saved.mode === 'auto';
-      mode.control.value = saved.mode;
+      picks.forEach(function (p) { p.control.setAttribute('aria-pressed', String(p.mode === saved.mode)); });
       range.value = Math.round(saved.scale * 100);
       scale.now.textContent = percent(saved.scale) +
         (live.scale < saved.scale ? ' · Auto uses ' + percent(live.scale) : '');
@@ -133,7 +146,7 @@ window.addEventListener('DOMContentLoaded', function () {
       rate.textContent = fps === null ? 'Frame rate: measuring…' :
         (RC.app.getState() === 'play' ? 'Frame rate: ' : 'Last gameplay: ') + Math.round(fps) + ' FPS';
       note.textContent = graphics.preset ? 'Set by the page address for this visit.' :
-        !auto ? 'These settings stay as chosen.' :
+        !auto ? NOTES[saved.mode] :
         graphics.atFloor && fps !== null && fps < 45 ? 'Below 45 FPS even at the lowest detail.' :
         'Auto lowers detail below your choices to keep 45 FPS.';
     }
@@ -147,7 +160,7 @@ window.addEventListener('DOMContentLoaded', function () {
       overlay.style.display = 'flex';
       sync();
       timer = setInterval(sync, 500);
-      mode.control.focus();
+      picks.filter(function (p) { return p.mode === graphics.settings.mode; })[0].control.focus();
     }
     function close() {
       clearInterval(timer);
@@ -172,6 +185,34 @@ window.addEventListener('DOMContentLoaded', function () {
     panel.appendChild(paused);
   })();
 
+  /* small rubble, apart from how the picture looks */
+  (function () {
+    var label = document.createElement('label');
+    label.className = 'graphics-row';
+    var name = document.createElement('span');
+    name.textContent = 'Physics detail';
+    var pick = document.createElement('select');
+    pick.id = 'physics-detail';
+    [['auto', 'Auto'], ['reduced', 'Reduced'], ['full', 'Full']].forEach(function (mode) {
+      var option = document.createElement('option');
+      option.value = mode[0];
+      option.textContent = mode[1];
+      pick.appendChild(option);
+    });
+    var note = document.createElement('small');
+    note.textContent = 'Reduced groups small rubble and rests it sooner. Damage and obstacles stay the same.';
+    pick.addEventListener('change', function () { RC.physicsDetail.set(pick.value); });
+    /* arrows change the list, not the car */
+    pick.addEventListener('keydown', function (event) {
+      if (event.code !== 'Escape') event.stopPropagation();
+    });
+    label.appendChild(name);
+    label.appendChild(pick);
+    label.appendChild(note);
+    panel.appendChild(label);
+    open.addEventListener('click', function () { pick.value = RC.physicsDetail.mode; });
+  })();
+
   var cheatPanel = document.createElement('div');
   cheatPanel.style.display = 'none';
   cheatPanel.id = 'cheats-panel';
@@ -186,7 +227,8 @@ window.addEventListener('DOMContentLoaded', function () {
   cheatPanel.appendChild(cheatTitle);
   var cheatNote = document.createElement('p');
   cheatPanel.appendChild(cheatNote);
-  var choices = [['invincible', 'Invincibility'], ['infiniteAmmo', 'Infinite ammo']].map(function (choice) {
+  var choices = [['invincible', 'Invincibility'], ['infiniteAmmo', 'Infinite ammo'],
+    ['vehicleDamage', 'Vehicle damage']].map(function (choice) {
     var key = choice[0], text = choice[1];
     var control = button('cheat-' + key, text, function () {
       RC.cheats.set(key, !RC.cheats[key]);

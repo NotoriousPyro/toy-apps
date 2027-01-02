@@ -221,8 +221,11 @@ RC.rotorStrike = (function () {
       // A tangential scrape sheds a short tip. A deep bite loads the hub.
       var energy = 0.5 * (b.tail ? 2 : 22) * (0.12 * velocity.lengthSq() + 0.88 * closing * closing);
       var failed = !b.tail && (energy > 180000 || radius < 2.1 && rate > 24);
+      /* protected, the blades are thrown off the blow but stay whole */
+      var spared = RC.cheats && RC.cheats.protectsVehicle(mesh);
+      if (spared) failed = false;
       var cut = failed ? b.start : Math.max(b.start, Math.min(radius - 0.12, b.end));
-      shorten(b, cut, hit, velocity);
+      if (!spared) shorten(b, cut, hit, velocity);
       if (failed) blades.forEach(function (other) {
         if (other === b || other.tail || other.radius <= other.start) return;
         var radial = direction.clone().applyAxisAngle(b.axis, other.angle - b.angle);
@@ -350,5 +353,5 @@ RC.rotorStrike = (function () {
     }
   }
 
-  return { create: create, update: update, pieces: pieces, handles: handles, clear: function () { cells = null; update(5); } };
+  return { create: create, update: update, pieces: pieces, handles: handles, surfaces: surfaces, contact: contact, clear: function () { cells = null; update(5); } };
 })();

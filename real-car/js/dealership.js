@@ -256,7 +256,10 @@ RC.dealership = (function () {
     return null;
   }
 
+  /* once: behind the loading screen, or on the first frame of a round begun
+     before that got here */
   function build() {
+    if (built) return true;
     var scene = RC.core && RC.core.scene;
     var world = scene && typeof scene.getObjectByName === 'function' ?
       scene.getObjectByName('world') : null;
@@ -272,11 +275,12 @@ RC.dealership = (function () {
     if (RC.models && RC.models.street &&
         typeof RC.models.street.signPost === 'function') {
       for (var b = 0; b < STOCK.length; b++) {
-        if (!STOCK[b].entry.forsale) continue;
+        /* an owned car has one too, hidden: a new game puts it back on sale */
         var board = RC.models.street.signPost(money(STOCK[b].price));
         board.position.set(STOCK[b].board[0], 0, STOCK[b].board[1]);
         board.rotation.y = Math.PI / 2;
         board.name = 'dealership-price-' + b;
+        board.visible = !!STOCK[b].entry.forsale;
         world.add(board);
         STOCK[b].boardMesh = board;
       }
@@ -489,6 +493,7 @@ RC.dealership = (function () {
   return {
     init: init,
     clearStart: clearStart,
+    build: build,
     update: update,
     hint: hint,
     parked: parked,

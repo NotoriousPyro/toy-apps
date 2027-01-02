@@ -684,6 +684,7 @@ RC.emergency = (function () {
   /* Traffic alternates the lens materials. Read that same phase for the
    * flares and rear repeaters, including when a twin is built mid-call. */
   var lights = new WeakMap();
+  var lit = [];                  /* vehicles on the map that have glows */
   var glowMaps = {};
 
   function flare(lamp, colour, list) {
@@ -734,13 +735,13 @@ RC.emergency = (function () {
       var start = new THREE.Vector3((red ? -1 : 1) * size.x * 0.29, size.height + 1, size.z * 0.35);
       var ray = new THREE.Raycaster(group.localToWorld(start), down);
       var hit = ray.intersectObject(model, true)[0];
-      if (!hit || group.worldToLocal(hit.point).y < size.height * 0.35) return;
+      if (!hit || group.worldToLocal(hit.point.clone()).y < size.height * 0.35) return;
       var rear = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.14, 0.22), lamp.material);
       rear.name = 'rear-flasher';
-      rear.position.copy(hit.point);
+      /* on the body that carries the lamp, so it pitches and rolls with it */
+      rear.position.copy(lamp.parent.worldToLocal(hit.point));
       rear.position.y += 0.06;
-      group.add(rear);
-      if (group !== model) model.attach(rear);
+      lamp.parent.add(rear);
       flare(rear, colour, list);
     });
   }
@@ -750,7 +751,7 @@ RC.emergency = (function () {
     if (list) fitLights(group, twin, list);
   }
 
-  function updateLights(v) {
+  function lightUp(v) {
     var group = v.mesh;
     var list = lights.get(group);
     if (!list) {
@@ -760,6 +761,13 @@ RC.emergency = (function () {
       var twin = group.getObjectByName('lod-twin');
       if (twin) fitLights(group, twin, list);
     }
+    if (lit.indexOf(group) < 0) lit.push(group);
+  }
+
+  /* Each glow shows while its lamp does, whoever flashes the lamp: the
+     dispatch here or police.js under a player who has taken the vehicle. */
+  function drawLights(group) {
+    var list = lights.get(group);
     var cam = RC.camera && RC.camera.camera;
     var distance = cam ? group.position.distanceTo(cam.position) : 0;
     var width = 1.55 * Math.min(4.5, Math.max(1, distance / 14));
@@ -797,9 +805,11 @@ RC.emergency = (function () {
       if (e.phase === 'pending') tryDispatch(e);
       else if (e.phase === 'driving') steer(e);
       else if (e.phase === 'service') serviceTick(e);
-      if (e.vehicle && e.vehicle.mesh && e.vehicle.mesh.userData.sirenActive) updateLights(e.vehicle);
+      if (e.vehicle && e.vehicle.mesh && e.vehicle.mesh.userData.sirenActive) lightUp(e.vehicle);
       if (e.phase === 'done') emergencies.splice(i, 1);
     }
+    lit = lit.filter(function (group) { return group.parent; });
+    lit.forEach(drawLights);
     leavingTick();
     flickerMarkers();
   }

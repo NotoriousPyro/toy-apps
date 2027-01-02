@@ -249,6 +249,21 @@
     maps.art = canvas(1024, 1024, function () {});
     yield* paintArt(maps.art.image.getContext('2d'), 1024);
     maps.art.wrapS = maps.art.wrapT = THREE.ClampToEdgeWrapping;
+    /* A room can ask for a material before its map exists - distant rooms
+       are sketched before the first approach paints these - and a canvas
+       uploads whenever it is first drawn, halfway through its painting.
+       Now that every map is complete, hand the real textures to the
+       materials already cached and re-upload what was drawn on late, so
+       the finished art reaches every user of the shared texture. */
+    for (var name in materials) {
+      if (maps[name] && materials[name].map !== maps[name]) {
+        materials[name].map = maps[name];
+        materials[name].needsUpdate = true;
+      }
+    }
+    for (var key in maps) {
+      if (maps[key] && maps[key].isTexture) maps[key].needsUpdate = true;
+    }
   }
 
   /* One material per map. Vertex colour is paint times daylight, lampTint

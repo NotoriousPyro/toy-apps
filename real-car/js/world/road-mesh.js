@@ -2,7 +2,7 @@
  * the shared surface profile (road-profile.js), so the drawn mesh and
  * the collision/ground query agree everywhere.
  *
- * RC.roadMesh = { surfaceRibbon, profileStrip, terrain, drape }
+ * RC.roadMesh = { surfaceRibbon, profileStrip, terrain, tiles, drape }
  *
  * surfaceRibbon(ax, az, bx, bz, cls, width, material, edgeA, edgeB)
  * builds one road edge's drivable surface as a segmented triangle
@@ -16,6 +16,8 @@
  * turn about X), finely cut where RC.roadProfile says the land rises or
  * falls. drape(object, skip) sets what stands on the level ground down or
  * up onto that land: small things are moved, long shapes are cut and bent.
+ * tiles(mesh, size) cuts the drawing of an indexed mesh into squares of its
+ * own x-y plane, size on a side, so that those out of view are not drawn.
  *
  * Classic script, self-registers on window.RC, touches THREE only
  * inside function bodies. Needs RC.roadProfile loaded first.
@@ -129,13 +131,14 @@ RC.roadMesh = (function () {
     var nx = -uz, nz = ux;
     var seg = P && edgeA !== undefined ? P.segmentFor(edgeA, edgeB) : null;
     if (!seg || seg.bumpA === 0) return null;
-    var flipped = (seg.ax !== ax || seg.az !== az);
     var nSeg = Math.max(1, Math.ceil(len / SEG_LEN));
     var hw = stripW / 2;
     var verts = [], idx = [];
     for (var i = 0; i <= nSeg; i++) {
       var d = len * i / nSeg;
-      var pd = flipped ? len - d : d;
+      /* the height where this point lies along the road: the strip may
+         be only a piece of it, and may run either way */
+      var pd = (ax + ux * d - seg.ax) * seg.ux + (az + uz * d - seg.az) * seg.uz;
       var h = P.centerHeight(seg, pd) + baseY;
       var cx = ax + ux * d + nx * offset, cz = az + uz * d + nz * offset;
       verts.push(cx - nx * hw, h, cz - nz * hw);
@@ -192,6 +195,34 @@ RC.roadMesh = (function () {
     geo.setIndex(idx);
     geo.computeVertexNormals();
     return geo;
+  }
+
+  /* The mesh keeps the first tile and holds the others as children. All
+     share the corners; each lists and bounds only its own triangles. */
+  function tiles(mesh, size) {
+    var whole = mesh.geometry, pos = whole.attributes.position, index = whole.index.array;
+    var cells = new Map();
+    for (var i = 0; i < index.length; i += 3) {
+      var a = index[i], b = index[i + 1], c = index[i + 2];
+      var key = Math.floor((pos.getX(a) + pos.getX(b) + pos.getX(c)) / 3 / size) + ',' +
+        Math.floor((pos.getY(a) + pos.getY(b) + pos.getY(c)) / 3 / size);
+      if (!cells.has(key)) cells.set(key, []);
+      cells.get(key).push(a, b, c);
+    }
+    var corner = new THREE.Vector3();
+    Array.from(cells.values()).forEach(function (own, n) {
+      var geo = new THREE.BufferGeometry();
+      for (var name in whole.attributes) geo.setAttribute(name, whole.attributes[name]);
+      geo.setIndex(own);
+      geo.boundingBox = new THREE.Box3();
+      own.forEach(function (k) { geo.boundingBox.expandByPoint(corner.fromBufferAttribute(pos, k)); });
+      geo.boundingSphere = geo.boundingBox.getBoundingSphere(new THREE.Sphere());
+      if (!n) { mesh.geometry = geo; return; }
+      var tile = new THREE.Mesh(geo, mesh.material);
+      tile.receiveShadow = mesh.receiveShadow;
+      tile.castShadow = mesh.castShadow;
+      mesh.add(tile);
+    });
   }
 
   /* a copy of a geometry, long triangles over sloping land cut short and
@@ -287,7 +318,7 @@ RC.roadMesh = (function () {
     var box = new THREE.Box3(), size = new THREE.Vector3(), centre = new THREE.Vector3();
     /* sets one thing down; true where its children are still to do */
     function settle(o) {
-      if (o === skip || o.userData.profileShaped || /^(ground|sky|hill-ridge)$|^markings/.test(o.name)) return;
+      if (o === skip || o.userData.profileShaped || /^(ground|sky|hill-ridge|hill-range)$|^markings/.test(o.name)) return;
       /* a building stands level, back from the street */
       var own = o.userData.size;
       if (own && own.height > 3 && Math.min(own.x, own.z) > 4 && o.userData.wheels === undefined &&
@@ -362,6 +393,7 @@ RC.roadMesh = (function () {
     surfaceRibbon: surfaceRibbon,
     profileStrip: profileStrip,
     terrain: terrain,
+    tiles: tiles,
     drape: drape,
     drapeWork: drapeWork
   };

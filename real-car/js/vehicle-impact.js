@@ -44,7 +44,8 @@
 
   function body(mesh, x, z, heading, vx, vz, yawRate, fixed) {
     var size = (mesh && mesh.userData && mesh.userData.size) || { x: 1.9, z: 4.4 };
-    var mass = massOf(mesh);
+    /* with what its fitted parts add (js/tuning-mass.js) */
+    var mass = massOf(mesh) + (mesh && mesh.userData && mesh.userData.addedKg || 0);
     return { x: x, z: z, heading: heading, hx: size.x / 2, hz: size.z / 2,
       vx: vx, vz: vz, yawRate: yawRate || 0,
       invMass: fixed ? 0 : 1 / mass,

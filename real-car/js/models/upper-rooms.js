@@ -45,6 +45,19 @@
     return { part: part, parts: parts };
   }
 
+  var BEHIND = 0.01;   /* m, the floor's own parts stop short of the footprint */
+
+  /* The shell's wall is all there is at the footprint: a slab or a partition
+     drawn flush with it flickers through as a dark seam across the front. */
+  function within(into, X, Z) {
+    function part(x, y, z, w, h, d, css, round, glow) {
+      var x0 = Math.max(x - w / 2, BEHIND - X), x1 = Math.min(x + w / 2, X - BEHIND);
+      var z0 = Math.max(z - d / 2, BEHIND - Z), z1 = Math.min(z + d / 2, Z - BEHIND);
+      return into.part((x0 + x1) / 2, y, (z0 + z1) / 2, x1 - x0, h, z1 - z0, css, round, glow);
+    }
+    return { part: part, parts: into.parts };
+  }
+
   var shadow;
   function contact() {
     if (!shadow) {
@@ -65,7 +78,9 @@
   /* With draw(x, y, z, w, h, d, css, round) nothing is made: draw gets every
      fixed part, standing on y, and the group holds an empty object with
      userData.item in the place of each piece of furniture. */
-  function build(plan, k, draw) {
+  /* build(), in steps for who must not be held up: yields between the rooms
+     and the baking, and returns the same floor. */
+  function* stages(plan, k, draw) {
     var stairs = plan.stairs;
     if (!stairs || k < 1 || k >= stairs.levels.length) return null;
     var UF = models.upperFurnishings;
@@ -80,9 +95,9 @@
     var H = (next ? next - 0.055 : height - plan.floorY - 0.17) - y;
     var sill = k * pitch - y + pitch / 4, head = sill + pitch * 0.5625;
     var g = new THREE.Group();
-    var fixed = draw ? { part: draw, parts: null } : batch('plaster');
+    var fixed = within(draw ? { part: draw, parts: null } : batch('plaster'), X, Z);
     var floors = draw ? { planks: fixed, tiles: fixed }
-      : { planks: batch('planks'), tiles: batch('tiles') };
+      : { planks: within(batch('planks'), X, Z), tiles: within(batch('tiles'), X, Z) };
     g.name = 'upper-' + plan.kind + '-' + k;
     g.position.y = plan.floorY + y;
     var data = g.userData = {
@@ -449,10 +464,10 @@
         corner: corner,
         put: function (item, x, z, dx, dz, bottom) { return put(item, x, z, dx, dz, bottom, r); } };
     }
-    rects.forEach(function (r) {
-      var set = UF.sets[r['function']] || UF.sets.bedroom;
-      set(context(r));
-    });
+    for (var room of rects) {
+      yield;
+      (UF.sets[room['function']] || UF.sets.bedroom)(context(room));
+    }
 
     /* the curtains collected on the walls, now that the rooms are lit */
     curtains.forEach(function (c) {
@@ -465,15 +480,24 @@
 
     /* Bake the light of every piece now that all lamps are known, then the
        fixed parts, the floors and the door leaves, merged per surface. */
+    yield;
     UF.bakeJobs(jobs, data.rooms, H);
+    yield;
     leaves.forEach(function (l) {
       l.door.add(UF.bakeGroup(l.parts, data.rooms, H, l.M, true));
     });
     g.add(UF.bakeGroup(fixed.parts, data.rooms, H, null, true));
     g.add(UF.bakeGroup(floors.planks.parts.concat(floors.tiles.parts), data.rooms, H, null, true));
-    if (window.RC.upperLoot) window.RC.upperLoot.place(g);
+    yield;
+    if (window.RC.upperLoot) yield* window.RC.upperLoot.placing(g);
     return g;
   }
 
-  models.upperRooms = { build: build, items: models.upperFurnishings.items };
+  function build(plan, k, draw) {
+    var job = stages(plan, k, draw), step;
+    do step = job.next(); while (!step.done);
+    return step.value;
+  }
+
+  models.upperRooms = { build: build, stages: stages, items: models.upperFurnishings.items };
 })();

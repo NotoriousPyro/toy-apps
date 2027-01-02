@@ -5,7 +5,8 @@ different houses. city-lots.js cuts the parcels and chooses a first
  * the row reads as terraces, detached houses and small flats rather than one
  * house repeated.
  *
- * RC.models.neighbourhoodHouses = { assign(), dress(obj, placement) }
+ * RC.models.neighbourhoodHouses = { assign(), dress(obj, placement),
+ *   bay(house, opening) }
  *
  * assign() runs at load, after js/world/city-lots.js and js/world/outer-suburb.js
  * have built their parcels and placements and before the world is built. It
@@ -18,11 +19,12 @@ different houses. city-lots.js cuts the parcels and chooses a first
  *
  * dress(obj, placement) is called from js/world/placement.js once the house
  * stands in the world, the way outer-suburb.js wears its own. It adds the
- * form's parts as ordinary meshes of the house - bays, awnings, an attached
+ * form's parts as ordinary meshes of the house - awnings, an attached
  * garage, flat entrance furniture, terrace party walls and eaves - so building-damage
  * takes them down with the wall they sit on. Doors stay clear, panes reuse
  * the house's own window glass, and userData.size is left alone: everything
- * beyond the footprint is listed in userData.overhang.
+ * beyond the footprint is listed in userData.overhang. A bay is not dressed
+ * on: buildings.js builds it with the house (bay()), round an open window.
  *
  * Loads after js/world/outer-suburb.js, before js/world/placement.js.
  * Needs js/vendor/three.min.js and js/models/buildings.js (its kit). */
@@ -96,7 +98,9 @@ RC.models.neighbourhoodHouses = (function () {
 
   function vary(e, prev, prev2) {
     var p = e.p, lot = e.lot, h = hashOf(lot.id);
-    var dress = { bay: false, awning: false, garage: false, flats: false, terrace: false };
+    /* bay: the side of the door it is wanted on, or 0 */
+    var side = (h >>> 3) % 2 ? 1 : -1;
+    var dress = { bay: 0, awning: false, garage: false, flats: false, terrace: false };
     if (p.model === 'buildings.house') {
       /* same footprint, another template, when the neighbour wears this one */
       if (prev && prev.p.model === 'buildings.house' && prev.p.variant === p.variant) {
@@ -109,7 +113,7 @@ RC.models.neighbourhoodHouses = (function () {
       if (outer && h % 9 === 0) { dress.flats = true; p.height = 9; }
       else if (outer && h % 7 === 0) dress.terrace = true;
       if (outer && lot.drive && h % 3 === 0) dress.garage = true;
-      if (h % 2 === 0) dress.bay = true;
+      if (h % 2 === 0) dress.bay = side;
       if (h % 4 === 1) dress.awning = true;
     } else {
       /* family homes: the kind sets the footprint, so only the paint moves */
@@ -117,7 +121,7 @@ RC.models.neighbourhoodHouses = (function () {
           prev.p.paint === p.paint) {
         p.paint = (p.paint + 1 + (h % 2)) % 3;
       }
-      if (h % 3 === 0) dress.bay = true;
+      if (h % 3 === 0) dress.bay = side;
       if (h % 5 === 0) dress.awning = true;
     }
     p.dress = dress;
@@ -148,42 +152,40 @@ RC.models.neighbourhoodHouses = (function () {
     return new THREE.MeshLambertMaterial({ map: t });
   }
 
-  /* a glazed bay on the front wall, beside the door and clear of the path */
-  function addBay(obj, p, h) {
-    var K2 = K(), size = obj.userData.size;
-    var W = size.x, D = size.z;
-    var doorX = (obj.userData.plan && obj.userData.plan.front) ? obj.userData.plan.front.x : 0;
-    var side = (h >>> 3) % 2 ? 1 : -1;
-    var bw = 1.7, out = 0.55, sill = 0.85, bh = 1.45;
-    var cx = doorX + side * (1.35 + bw / 2);
-    if (Math.abs(cx) + bw / 2 > W / 2 - 0.25) cx = doorX - side * (1.35 + bw / 2);
-    if (Math.abs(cx) + bw / 2 > W / 2 - 0.25) return;   /* no room on this front */
-    var front = D / 2, wall = K2.mat(obj.userData.wallColour || '#c8bca1', 0.85);
-    var trim = K2.mat(obj.userData.trimColour || '#f5ebd3', 0.72);
-    var roof = K2.mat(obj.userData.roofColour || '#4b5054', 0.88);
-    var g = new THREE.Group();
-    g.add(K2.box(bw, bh, out, wall, cx, sill, front + out / 2 - 0.02));
-    /* the glazing: the house's window glass is only a shine, so each pane
-       has a dark backing, and both stand just proud of the bay's walls */
-    var glass = glassOf(obj), dark = K2.mat('#34495c', 0.25);
-    var ph = bh - 0.3, foot = sill + 0.15;   /* K2.box takes the underside */
-    function pane(w, d, x, z, sx, sz) {
-      g.add(K2.box(w, ph, d, dark, x, foot, z));
-      if (glass) g.add(K2.box(w, ph, d, glass, x + sx, foot, z + sz));
+  var BAY_OUT = 0.45;        /* m the bay stands out from the wall */
+  var BAY_POST = 0.1;        /* m square, its corner posts */
+
+  /* A glazed bay built round a front window opening, which the house leaves
+     unglazed for it. g is the house being built; o is the opening: x its
+     middle, z the wall face, w wide, from y0 to y1; the materials wall, trim
+     and roof; and pane(w, h, at, y), which glazes in the house's own glass. */
+  function bay(g, o) {
+    var box = K().box, h = o.y1 - o.y0, half = o.w / 2 + BAY_POST / 2;
+    var wide = o.w + 2 * BAY_POST, front = o.z + BAY_OUT;
+    function at(w, tall, deep, material, u, y, out) {
+      var b = box(w, tall, deep, material, o.x + u, y, o.z + out);
+      g.add(b);
+      return b;
     }
-    pane(bw - 0.24, 0.02, cx, front + out - 0.015, 0, 0.012);
+    /* apron, sill, and two brackets that carry them */
+    at(wide, 0.18, BAY_OUT, o.wall, 0, o.y0 - 0.23, BAY_OUT / 2);
+    at(wide + 0.1, 0.07, BAY_OUT + 0.06, o.trim, 0, o.y0 - 0.07, (BAY_OUT + 0.06) / 2);
     [-1, 1].forEach(function (s) {
-      pane(0.02, out - 0.18, cx + s * (bw / 2), front + out / 2, s * 0.012, 0);
+      at(0.09, 0.2, BAY_OUT * 0.7, o.trim, s * (half - 0.12), o.y0 - 0.43, BAY_OUT * 0.35);
+      [BAY_POST / 2, BAY_OUT - BAY_POST / 2].forEach(function (out) {
+        at(BAY_POST, h, BAY_POST, o.trim, s * half, o.y0, out);
+      });
+      o.pane(BAY_OUT - BAY_POST, h, { x: o.x + s * half, z: o.z + BAY_OUT / 2, nx: s, nz: 0 }, o.y0);
     });
-    g.add(K2.box(0.06, ph, 0.05, trim, cx, foot, front + out));
-    g.add(K2.box(bw - 0.18, 0.06, 0.05, trim, cx, foot + ph, front + out));
-    g.add(K2.box(bw + 0.16, 0.09, out + 0.14, trim, cx, sill - 0.05, front + out / 2));
-    var cap = K2.box(bw + 0.2, 0.1, out + 0.2, roof, cx, sill + bh, front + out / 2);
-    cap.rotation.x = 0.12;
-    g.add(cap);
-    obj.add(merge(g));
-    var o = obj.userData.overhang || (obj.userData.overhang = {});
-    o.bay = out;
+    o.pane(o.w, h, { x: o.x, z: front - BAY_POST / 2, nx: 0, nz: 1 }, o.y0);
+    /* head, a roof that sheds the rain, and the flashing where it meets the wall */
+    at(wide, 0.08, BAY_OUT, o.trim, 0, o.y1, BAY_OUT / 2);
+    at(wide + 0.14, 0.07, BAY_OUT + 0.12, o.roof, 0, o.y1 + 0.09, (BAY_OUT + 0.06) / 2).rotation.x = 0.16;
+    at(wide + 0.14, 0.09, 0.04, o.roof, 0, o.y1 + 0.14, 0.02);
+    g.userData.bay = o.x < 0 ? -1 : 1;           /* which side of the door */
+    g.userData.overhang = { bay: BAY_OUT };
+    /* what residential-extensions.js knocks off */
+    g.userData.bayAt = { x: o.x, z: o.z, w: o.w, y0: o.y0, y1: o.y1, out: BAY_OUT };
   }
 
   /* a striped awning over a front window, clear of the door */
@@ -193,8 +195,10 @@ RC.models.neighbourhoodHouses = (function () {
     var doorX = (obj.userData.plan && obj.userData.plan.front) ? obj.userData.plan.front.x : 0;
     var front = D / 2;
     var wide = overDoor ? 2.3 : 1.9, out = overDoor ? 1.0 : 0.85;
-    var cx = overDoor ? doorX : doorX + ((h >>> 5) % 2 ? 1 : -1) * (1.5 + wide / 2);
-    if (Math.abs(cx) + wide / 2 > W / 2 - 0.2) cx = doorX - ((h >>> 5) % 2 ? 1 : -1) * (1.5 + wide / 2);
+    /* not over a bay */
+    var side = obj.userData.bay ? -obj.userData.bay : (h >>> 5) % 2 ? 1 : -1;
+    var cx = overDoor ? doorX : doorX + side * (1.5 + wide / 2);
+    if (Math.abs(cx) + wide / 2 > W / 2 - 0.2) cx = doorX - side * (1.5 + wide / 2);
     if (Math.abs(cx) + wide / 2 > W / 2 - 0.2) return;
     var y = overDoor ? 2.75 : 2.5;
     var g = new THREE.Group();
@@ -218,25 +222,23 @@ RC.models.neighbourhoodHouses = (function () {
     var W = size.x, D = size.z;
     var x0 = W / 2 + 0.2, wide = Math.min(3.0, (lot.drive.x1 - lot.drive.x0) - 0.4);
     if (wide < 2.4) return;
-    var z0 = -D / 2, deep = Math.min(5.0, D + 1.5), H = 2.55;
+    var z0 = -D / 2, deep = Math.min(5.0, D + 1.5);
     var wall = obj.userData.wallColour || '#c8bca1';
     var roof = obj.userData.roofColour || '#4b5054';
     var trim = obj.userData.trimColour || '#f5ebd3';
-    var g = new THREE.Group();
     var cx = x0 + wide / 2, cz = z0 + deep / 2;
-    var spec = RC.models.outbuildings.spec('garage', cx, cz, 0, wide, deep, { door: '#d8d4c8', trim: trim });
+    var face = deep / 2 + 0.008, extras = [];
+    var spec = RC.models.outbuildings.spec('garage', cx, cz, 0, wide, deep,
+      { wall: wall, roof: roof, door: '#d8d4c8', trim: trim }, extras);
     var plan = spec.plan;
     /* the house's side, which still stops him while the garage is looked after */
     spec.jambs = [{ x0: -wide / 2 - 0.6, x1: -wide / 2 - 0.2, z0: -deep / 2, z1: D / 2 - cz }];
-    RC.models.outbuildings.walls(plan, wall, trim, roof).forEach(function (b) {
-      g.add(K2.box(b[1], b[2], b[3], K2.mat(b[0], 0.85), cx + b[4], b[5], cz + b[6]));
-    });
     /* the big doors stay shut, ribbed, with the window let into them; he
        goes in by the leaf beside them */
     var from = plan.front.x + 0.6, to = wide / 2 - 0.08, o = plan.window;
-    var door = K2.mat('#d8d4c8', 0.6), dark = K2.mat('#8f8b81', 0.7), face = z0 + deep + 0.008;
-    function panel(x0, x1, y0, y1, material, out) {
-      if (x1 - x0 > 0.01) g.add(K2.box(x1 - x0, y1 - y0, 0.016, material, cx + (x0 + x1) / 2, y0, face + (out || 0)));
+    var door = '#d8d4c8', dark = '#8f8b81';
+    function panel(x0, x1, y0, y1, colour, out) {
+      if (x1 - x0 > 0.01) extras.push([colour, x1 - x0, y1 - y0, 0.016, (x0 + x1) / 2, y0, face + (out || 0)]);
     }
     panel(from, to, 0.04, o.y0 - 0.05, door);
     panel(from, to, o.y1 + 0.05, 2.14, door);
@@ -247,7 +249,6 @@ RC.models.neighbourhoodHouses = (function () {
     [from, to - 0.04].forEach(function (x) { panel(x, x + 0.04, 0.04, 2.14, dark, 0.012); });
     panel((from + to) / 2 - 0.08, (from + to) / 2 + 0.08, 0.95, 0.99, dark, 0.03);
     obj.userData.outbuilding = spec;
-    obj.add(merge(g));
     var o = obj.userData.overhang || (obj.userData.overhang = {});
     o.garage = wide;
   }
@@ -304,12 +305,11 @@ RC.models.neighbourhoodHouses = (function () {
     if (obj.userData.doorSide && obj.userData.doorSide !== '+z') return;
     var h = hashOf(p.lot ? p.lot.id : (p.x + ',' + p.z));
     if (d.garage) addGarage(obj, p, h);
-    if (d.bay) addBay(obj, p, h);
     if (d.flats) addFlats(obj, p, h);
     else if (d.awning) addAwning(obj, p, h, false);
     if (d.terrace) addTerrace(obj, p, h);
   }
 
   assign();
-  return { assign: assign, dress: dress };
+  return { assign: assign, dress: dress, bay: bay };
 })();

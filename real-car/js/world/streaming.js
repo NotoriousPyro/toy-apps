@@ -20,7 +20,9 @@ RC.streaming = (function () {
 
   var CELL = 64;
   var BUDGET = 3;          /* ms of building a frame */
-  var PRIME = 40;          /* ms, on the first look and after a jump */
+  var PRIME = 40;          /* ms, on the first look and after a jump, out of play */
+  var URGENT = 8;          /* ms asked for in play while something this near */
+  var NEAR = 60;           /* m is still a stand-in */
   var AHEAD = 1.5;         /* s of travel looked ahead */
   var MOST_AHEAD = 150;    /* m */
   var JUMP = 60;           /* m in one frame: placed elsewhere, not travelling */
@@ -127,10 +129,19 @@ RC.streaming = (function () {
       }
     }
     wanted.sort(function (a, b) { return distance(a, p.x, p.z) - distance(b, p.x, p.z); });
-    var until = clock() + (jumped ? PRIME : budget);
-    for (var j = 0; j < wanted.length; j++) {
-      enter(wanted[j], until);
-      if (clock() >= until) break;
+    var pool = RC.frameBudget;
+    /* one step is made however late it is: the nearest always gets on */
+    function work(until) {
+      for (var j = 0; j < wanted.length; j++) {
+        enter(wanted[j], until);
+        if (clock() >= until) break;
+      }
+    }
+    if (wanted.length) {
+      /* in play the frame's shared allowance holds, jump or not */
+      if (pool && pool.live()) {
+        pool.run(distance(wanted[0], p.x, p.z) < NEAR ? Math.max(URGENT, budget) : budget, work);
+      } else work(clock() + (jumped ? PRIME : budget));
     }
     trim();
   }

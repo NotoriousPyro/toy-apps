@@ -44,7 +44,7 @@ RC.worldParts.grass = function (W) {
     }
     scene.updateMatrixWorld(true);
     (function walk(o) {
-      if (o.name === 'ground' || o.name === 'sky' || o.isInstancedMesh || o.isSkinnedMesh ||
+      if (o.name === 'ground' || o.name === 'sky' || o.name === 'hill-range' || o.isInstancedMesh || o.isSkinnedMesh ||
           o.userData.wheels !== undefined) return;
       if (o.isLOD) { if (o.levels.length) walk(o.levels[0].object); return; }
       var geo = o.isMesh && o.geometry;
@@ -298,11 +298,21 @@ RC.worldParts.grass = function (W) {
     /* before any way out: the verges stand without the lawn blades too */
     RC.models.grassCabin.update();
     var state = RC.app && RC.app.getState && RC.app.getState();
-    var on = !RC.sceneryQuality.off && (state === 'play' || state === 'passed') && camera.position.y < 12 &&
-      !(RC.snowCover && RC.snowCover.amount() > 0.6);     /* snow deeper than the grass */
-    if (mesh) mesh.visible = on;
-    if (!on || !RC.textures || !RC.textures.grass) return;
+    var low = camera.position.y < 12;
+    var snow = !!(RC.snowCover && RC.snowCover.amount() > 0.6);   /* snow deeper than the grass */
+    /* Shown only in play. Built and filled whenever a low camera near the
+       own car renders — the menu's warm view from the road, the intro's
+       slices — so the first play frame finds the lawn ready, not built. */
+    var car = RC.car && RC.car.state && RC.car.state.pos;
+    var near = !car || Math.hypot(camera.position.x - car.x, camera.position.z - car.z) < 90;
+    var on = !RC.sceneryQuality.off && (state === 'play' || state === 'passed') && low && !snow;
+    var ready = !RC.sceneryQuality.off && low && near && !snow;
+    if ((!on && !ready) || !RC.textures || !RC.textures.grass) {
+      if (mesh) mesh.visible = on;
+      return;
+    }
     if (!mesh) build(scene);
+    mesh.visible = on;
     look = look || new THREE.Vector3();
     camera.getWorldDirection(look);
     var flat = Math.hypot(look.x, look.z) || 1;

@@ -117,7 +117,8 @@
       doors: [], colliders: [], supports: [], valuables: [], pieces: [] };
     var well = data.opening = data.well = up.openings[k - 1];
     var panes = new THREE.MeshStandardMaterial({ color: '#a9c6d6', roughness: 0.05, metalness: 0.5,
-      transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide });
+      transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide,
+      forceSinglePass: true });
     var glass = [];
     var px = -X + HALL, cross = between(upper.windows, m * upper.w / 2);
     var paint = flat ? theme.wall[0] : office ? '#dfe3e4' : '#cfcabd';

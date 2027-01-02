@@ -3952,13 +3952,22 @@ RC.police = (function () {
 
   /* May he simply get in? Only with its officer down, or out and well away
      from both him and the car. */
-  function guarded(v) {
-    if (v.officerDown || (cruisers.indexOf(v) < 0 && roadblocks.indexOf(v) < 0)) return false;
+  /* a friend's copy of the town's police car: the town answers for it */
+  function theirs(v) {
+    return !!(v.net && RC.lanPopulation && RC.lanPopulation.guest()) &&
+      (v.type === 'cruiser' || roadblocks.indexOf(v) >= 0);
+  }
+
+  /* does its officer keep it from one standing at `by`, by default the
+     player here */
+  function guarded(v, by) {
+    if (v.officerDown || theirs(v) ||
+        cruisers.indexOf(v) < 0 && roadblocks.indexOf(v) < 0) return false;
     var at = RC.arrest ? RC.arrest.officerOf(v) : null;
     if (!at && v.officerOut && v.officerOut.onFoot) at = v.officerOut.root.position;
     if (!at && fireCruiser === v && fireOfficer.visible) at = fireOfficer.position;
     if (!at) return true;                       /* he is at the wheel */
-    var pp = playerPos();
+    var pp = by || playerPos();
     return Math.hypot(at.x - pp.x, at.z - pp.z) < CONTEST_REACH ||
       Math.hypot(at.x - v.x, at.z - v.z) < CONTEST_REACH;
   }
@@ -4006,8 +4015,30 @@ RC.police = (function () {
      and its officer comes after him on foot, from where he stands if he was
      out already. True when the car was a police car. */
   function takeCruiser(v) {
+    if (theirs(v)) {
+      var copy = roadblocks.indexOf(v);
+      if (copy >= 0) roadblocks.splice(copy, 1);
+      return true;
+    }
+    if (cruisers.indexOf(v) < 0 && roadblocks.indexOf(v) < 0) return false;
+    releaseSignal();
+    detach(v);
+    taken = v;
+    return true;
+  }
+
+  /* a friend drives off in one: the force lets go of it, and a road block's
+     car leaves the town's own picture */
+  function driveOff(v) {
+    var block = roadblocks.indexOf(v) >= 0;
+    if (!block && cruisers.indexOf(v) < 0) return;
+    detach(v);
+    if (block) disposeCarMesh(v.mesh);
+  }
+
+  /* it is no longer a police unit; its officer stays behind on foot */
+  function detach(v) {
     var i = cruisers.indexOf(v), k = roadblocks.indexOf(v);
-    if (i < 0 && k < 0) return false;
     var out = RC.arrest ? RC.arrest.leave(v) : null;
     if (fireCruiser === v) {
       if (fireOfficer.visible) out = fireOfficer.position.clone();
@@ -4017,8 +4048,6 @@ RC.police = (function () {
     else roadblocks.splice(k, 1);
     var ud = v.mesh.userData;
     delete ud.roadblock;
-    releaseSignal();
-    taken = v;
     if (v.officerOut && v.officerOut.onFoot) {
       v.officerOut.car = v.officerOut.wreck = null;
       delete v.officerOut;
@@ -4030,7 +4059,6 @@ RC.police = (function () {
     if (i >= 0 && state.wanted > 0 && cruisers.filter(responding).length < state.wanted) {
       orderCruisers(state.wanted - cruisers.filter(responding).length);
     }
-    return true;
   }
 
   function addFootOfficer(at, yaw) {
@@ -4281,7 +4309,8 @@ RC.police = (function () {
       /* done here: he walks back to his car. Turned, he is not turned again
          by a suspect who hovers at the edge. */
       f.leaving = !!f.car && !threatActive() && (!state.wanted || gap > (f.leaving ? 30 : 35));
-      var door = f.leaving && responding(f.car) ? doorOf(f) : null;
+      /* not into a car a friend is getting into */
+      var door = f.leaving && responding(f.car) && !f.car.pulled ? doorOf(f) : null;
       /* nobody vanishes while being watched: only at the car door, or unseen */
       if ((lost || f.leaving) && (!inView(f.x, f.z) || (door && footGap(f, door) < 0.4))) {
         leaveCover(f);
@@ -4456,6 +4485,8 @@ RC.police = (function () {
     roadblocks.forEach(function (rb) { if (rb.net) have[rb.net] = rb; });
     rows.forEach(function (r) {
       var rb = have[r.id];
+      /* rows sent before the town heard that we drive it off */
+      if (!rb && RC.lanTrafficEntry && RC.lanTrafficEntry.mine(r.id)) return;
       if (!rb) {
         var mesh = RC.models.vehicles.cruiser();
         if (scene) scene.add(mesh);
@@ -4603,8 +4634,15 @@ RC.police = (function () {
     layDown: layDown,
     playerSiren: playerSiren, playerSirenSource: playerSirenSource,
     togglePlayerSiren: togglePlayerSiren,
-    takeCruiser: takeCruiser, contest: contest, free: free, refusal: refusal,
+    takeCruiser: takeCruiser, driveOff: driveOff, guarded: guarded, contest: contest, free: free, refusal: refusal,
     strikeOfficer: function (f, dx, dz) { tipFootOfficer(f, dx, dz, 0.8); },
+    /* the cars still answering, and the officer covering an arrest with
+       return fire: for shared events that put the force down */
+    get cruisers() { return cruisers; },
+    fireOfficerRoot: function () {
+      return fireOfficer && fireOfficer.visible && fireOfficer.parent ? fireOfficer : null;
+    },
+    downFireOfficer: function (dx, dz) { if (fireOfficer) dropFireOfficer({ x: dx, z: dz }); },
     /* block cars stand outside the traffic list; the player can take them */
     get footOfficers() { return footOfficers; },
     get fallenOfficers() { return fallenOfficers; },

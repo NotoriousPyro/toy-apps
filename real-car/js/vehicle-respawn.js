@@ -28,7 +28,7 @@ RC.vehicleRespawn = (function () {
   function sight() {
     var camera = RC.camera && RC.camera.camera;
     var fog = RC.core && RC.core.scene && RC.core.scene.fog;
-    return Math.min(camera && camera.far || 1600, fog && fog.far || Infinity);
+    return Math.min(camera && camera.far || 2200, fog && fog.far || Infinity);
   }
 
   function lan() { return RC.lan && RC.lan.id ? RC.lan : null; }

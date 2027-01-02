@@ -57,7 +57,7 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
 }
 .speedo-face { fill: rgba(4, 15, 26, 0.94); stroke: #88afc4; stroke-width: 2; }
 .speedo.compact .speedo-face { r: 51px; }
-.speedo.compact .speedo-scale, .speedo.in-cluster { display: none; }
+.speedo.compact .speedo-scale, .speedo.in-cockpit { display: none; }
 .speedo.compact { width: 100px; height: 100px; }
 .speedo:not(.compact) .speed { transform: translateY(5px); }
 .speedo:not(.compact) .unit { transform: translateY(10px); }
@@ -403,6 +403,9 @@ body:has(#cheats-panel:not([hidden])) #launcher-line { display: none !important;
 #graphics .menu-box { overflow-y: auto; gap: 7px; padding: 16px 18px; }
 #graphics .menu-box > * { flex-shrink: 0; }
 #graphics-note { font-size: 13px; opacity: 0.8; }
+#graphics-mode { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+#graphics-mode button { margin: 0; min-width: 0; min-height: 40px; padding: 6px 2px; font-size: 15px; }
+#graphics-mode [aria-pressed="true"] { background: #2f6fd0; box-shadow: inset 0 0 0 2px #ffffff; }
 .graphics-row { display: grid; grid-template-columns: 1fr 1fr; align-items: center;
   gap: 0 8px; text-align: left; font-size: 15px; }
 .graphics-row select, .graphics-row input { min-width: 0; width: 100%; min-height: 36px; font-size: 15px; }
@@ -830,6 +833,20 @@ body.scoped .ret-tick { display: none; }
   color: #ffd54a !important;
 }
 
+/* The drive-by aim button (js/drive-by.js): the on-foot Aim slot while
+   driving, same look, .held while the window view is up */
+#btn-drive-aim {
+  position: fixed; z-index: 12; display: none;
+  background: rgba(10, 12, 16, 0.72); color: #f2f2ee;
+  border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 10px;
+  font: bold 16px sans-serif; touch-action: none;
+  -webkit-user-select: none; user-select: none;
+}
+#btn-drive-aim.held {
+  box-shadow: inset 0 0 0 3px #ffd54a;
+  color: #ffd54a !important;
+}
+
 /* Leave the dresser and the player's hands clear while browsing a home.
    Phones already keep a small map in the upper left. */
 @media (min-width: 761px) and (pointer: fine) {
@@ -1022,11 +1039,12 @@ body.more-open .hud .hud-buttons#more-menu {
 body.more-open #hud { z-index: 13; }
 body .hud .stars { position: fixed; top: 4px; right: 62px; left: auto; }
 body.keys-play #touch-controls, body.keys-play #player-enter-exit,
-body.keys-play #btn-fire, body.keys-play #btn-aim, body.keys-play #btn-buy { display: none !important; }
+body.keys-play #btn-fire, body.keys-play #btn-aim, body.keys-play #btn-buy,
+body.keys-play #btn-drive-aim { display: none !important; }
 
 /* side column: what belongs to the moment, one under the other */
 body.touch-ui #btn-aim, body.touch-ui #player-enter-exit,
-body.touch-ui #btn-fire, body.touch-ui #btn-buy {
+body.touch-ui #btn-fire, body.touch-ui #btn-buy, body.touch-ui #btn-drive-aim {
   left: auto !important; right: 4px !important; bottom: auto !important;
   width: 56px !important; height: 52px !important; padding: 0 !important; font-size: 13px !important;
 }
@@ -1034,9 +1052,14 @@ body.touch-ui #btn-aim { top: calc(20vh + 4px) !important; }
 body.touch-ui #player-enter-exit { top: calc(20vh + 62px) !important; }
 body.touch-ui #btn-fire { top: calc(20vh + 120px) !important; }
 body.touch-ui #btn-buy { top: calc(20vh + 178px) !important; }
+/* in a car the on-foot Aim slot is free: the drive-by aim takes it */
+body.touch-ui:not(.on-foot) #btn-drive-aim { top: calc(20vh + 4px) !important; }
 /* On a low screen that would lie over Gas: in the car the place of Aim is free. */
 @media (max-height: 376px) {
   body.touch-ui:not(.on-foot) #btn-buy { top: calc(20vh + 4px) !important; }
+  /* Buy takes the Aim slot in a car on low screens: the drive-by aim
+     stands beside it, clear of the column */
+  body.touch-ui:not(.on-foot) #btn-drive-aim { right: 64px !important; }
   /* on foot Aim has that place: beside Fire, clear of the weapon button */
   body.touch-ui.on-foot #btn-buy { top: calc(20vh + 120px) !important; right: 64px !important; }
 }

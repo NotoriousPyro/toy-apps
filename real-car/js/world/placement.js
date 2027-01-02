@@ -110,17 +110,41 @@ RC.worldParts.placement = function (W) {
 
   var vergeBatches = [];
 
+  /* The ramps' centre lines by the squares of the map they cross: there
+     are thousands of short ones, and every tuft of the verges asks. */
+  var SQUARE = 20, ramps = null;
+  function squares(x0, x1, z0, z1, fn) {
+    for (var i = Math.floor(x0 / SQUARE); i <= Math.floor(x1 / SQUARE); i++) {
+      for (var j = Math.floor(z0 / SQUARE); j <= Math.floor(z1 / SQUARE); j++) fn(i + ',' + j);
+    }
+  }
+  function rampSquares() {
+    var found = new Map();
+    W.roadSegments.forEach(function (s) {
+      if (s.cls !== 'ramp') return;
+      squares(Math.min(s.ax, s.bx), Math.max(s.ax, s.bx), Math.min(s.az, s.bz), Math.max(s.az, s.bz), function (key) {
+        if (!found.has(key)) found.set(key, []);
+        found.get(key).push(s);
+      });
+    });
+    return found;
+  }
+
   /* True where something reaching this far from (x, z) hangs over a
      ramp. The verges follow the country roads, and a ramp curves away
      across them; the road nearest to such a spot is still the country one. */
   function overRamp(x, z, reach) {
     var clear = ((RC.roads && RC.roads.widths && RC.roads.widths.ramp) || 6) / 2 + reach;
-    return W.roadSegments.some(function (s) {
-      if (s.cls !== 'ramp') return false;
-      var dx = s.bx - s.ax, dz = s.bz - s.az;
-      var t = Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / (dx * dx + dz * dz || 1)));
-      return Math.hypot(x - s.ax - dx * t, z - s.az - dz * t) < clear;
+    var over = false;
+    ramps = ramps || rampSquares();
+    squares(x - clear, x + clear, z - clear, z + clear, function (key) {
+      over = over || (ramps.get(key) || []).some(function (s) {
+        var dx = s.bx - s.ax, dz = s.bz - s.az;
+        var t = Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / (dx * dx + dz * dz || 1)));
+        return Math.hypot(x - s.ax - dx * t, z - s.az - dz * t) < clear;
+      });
     });
+    return over;
   }
 
   function vergeJobs() {
@@ -241,6 +265,7 @@ RC.worldParts.placement = function (W) {
     }
     W.root.add(obj);
     if (RC.buildingDamage) RC.buildingDamage.prepare(obj);
+    if (RC.interiorColumns) RC.interiorColumns.add(obj);
     if (isBuilding) {
       RC.sceneryQuality.add(obj, false);
       RC.blockBatches.add(obj);
@@ -256,6 +281,12 @@ RC.worldParts.placement = function (W) {
     if (obj.userData.outbuilding) RC.models.outbuildings.place(W.root, obj.userData.outbuilding, obj);
   }
 
+  /* a piece of ground, and the doors of the sheds drawn with it */
+  function withSheds(ground) {
+    W.root.add(ground);
+    ground.userData.sheds.forEach(function (s) { RC.models.outbuildings.place(W.root, s); });
+  }
+
   function each(jobs, list, fn) {
     list.forEach(function (item) { jobs.push(function () { fn(item); }); });
   }
@@ -267,9 +298,9 @@ RC.worldParts.placement = function (W) {
     if (RC.models) {
       each(jobs, (RC.data && RC.data.placements) || [], place);
       jobs.push(function () {
-        if (RC.outerSuburb && RC.models.outerSuburb) W.root.add(RC.models.outerSuburb.grounds(RC.outerSuburb));
+        if (RC.outerSuburb && RC.models.outerSuburb) withSheds(RC.models.outerSuburb.grounds(RC.outerSuburb));
       });
-      jobs.push(function () { if (RC.outerSuburbYards) W.root.add(RC.outerSuburbYards.build()); });
+      jobs.push(function () { if (RC.outerSuburbYards) withSheds(RC.outerSuburbYards.build()); });
       if (RC.cityLots && RC.models.houseGardens) jobs.push.apply(jobs, gardenJobs());
     }
     return RC.placementWork.run(jobs);
@@ -320,8 +351,7 @@ RC.worldParts.placement = function (W) {
     }
     function gardens() {
       RC.models.houseGardens.build(homes, keep, fences).forEach(function (g) {
-        W.root.add(g);
-        g.userData.sheds.forEach(function (s) { RC.models.outbuildings.place(W.root, s); });
+        withSheds(g);
       });
     }
     return [list, pools, gardens];
@@ -597,6 +627,8 @@ RC.worldParts.placement = function (W) {
     obj.position.set(x, 0, z);
     W.root.add(obj);
     RC.buildingPlacements.register({ model: model, x: x, z: z }, obj);
+    if (RC.interiorColumns) RC.interiorColumns.add(obj);
+    if (RC.buildingRegistry) RC.buildingRegistry.clear();
   }
 
   function decal(fn, args, x, z, rotY) {

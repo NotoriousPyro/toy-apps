@@ -37,19 +37,36 @@ RC.workshopGraphs = (function () {
 
   function rows(system, slot, a, b) {
     function pct(name, key, more) { return row(name, '%', a[key] * 100, b[key] * 100, more); }
+    var family = RC.tuningParts && RC.tuningParts.family(slot);
+    if (family && family.rows) return family.rows(a, b, row);
     if (system === 'Chassis') {
       var list = [pct('Road grip', 'grip', 1), pct('Grass grip', 'grass', 1), pct('Turn-in', 'response', 1)];
       if (slot === 'suspension') {
         list.push(row('Front height', 'mm', a.front * 1000, b.front * 1000, 0),
           row('Rear height', 'mm', a.rear * 1000, b.rear * 1000, 0), pct('Body roll', 'roll', -1));
       }
+      if (slot === 'pads' || slot === 'brakes') {
+        list.push(pct('Brake torque', 'brake', 1), pct('Fade resistance', 'fade', 1),
+          pct('Front bias', 'bias', 0));
+      }
       return list;
     }
     if (system === 'Transmission') {
+      /* a cvt has no gears to count and no change to time */
+      function stepped(f, key) { return f.box.cvt ? null : key(f.box); }
+      function gears(box) { return box.ratios.length; }
+      function change(box) { return box.shiftTime; }
+      function revUp(box) {
+        var engine = RC.transmission.engine(box);
+        return (engine.redline - RC.transmission.IDLE) / engine.spinUp;
+      }
+      function launch(box) { return RC.transmission.IDLE + RC.transmission.engine(box).stall; }
       return [
-        row('Gears', '', a.box.ratios.length, b.box.ratios.length, 0),
+        row('Gears', '', stepped(a, gears), stepped(b, gears), 0),
         row('Final drive', '', a.box.final, b.box.final, 0, 1),
-        row('Gear change', 's', a.box.shiftTime, b.box.shiftTime, -1, 2),
+        row('Gear change', 's', stepped(a, change), stepped(b, change), -1, 2),
+        row('Free revs, idle to limit', 's', revUp(a.box), revUp(b.box), -1, 2),
+        row('Launch revs', 'rpm', launch(a.box), launch(b.box), 0),
         row('Top speed', 'km/h', a.top, b.top, 1),
         row('0\u2013100 km/h', 's', a.sprint, b.sprint, -1, 1)
       ];
@@ -225,6 +242,10 @@ RC.workshopGraphs = (function () {
       add(host, 'div', 'wg-note', 'Condition ' + o.condition + '%: dents and scratches do not slow the car');
     }
     table(host, rows(o.system, o.slot, a, b));
+    if (o.system === 'Transmission' && (a.box.cvt || b.box.cvt)) {
+      add(host, 'div', 'wg-title', 'Engine speed (rpm) by road speed');
+      RC.workshopGearingChart.draw(host, a.box, b.box, b.radius);
+    }
     /* neither changes the engine's pull */
     if (o.system === 'Chassis' || o.system === 'Transmission') return;
     var r = ranges(a, b), words = add(host, 'div', 'wg-note');

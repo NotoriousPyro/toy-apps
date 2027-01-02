@@ -43,14 +43,30 @@ RC.interiorDoors = (function () {
     });
   }
 
+  /* how a leaf lies in its plan: its hinge and which way it is shut */
+  function lie(door) {
+    var x = door.object.position.x, z = door.object.position.z;
+    var sx = (door.shut.x0 + door.shut.x1) / 2 - x, sz = (door.shut.z0 + door.shut.z1) / 2 - z;
+    var len = Math.hypot(sx, sz);
+    return { door: door, x: x, z: z, shut: { x: sx / len, z: sz / len } };
+  }
+
+  /* the leaf shut and open, each [hinge x, z, end x, z] */
+  function segments(door) {
+    var it = lie(door);
+    return [door.closed, 0].map(function (angle) {
+      var d = dirAt(it, angle);
+      return [it.x, it.z, it.x + d.x * door.width, it.z + d.z * door.width];
+    });
+  }
+
   function fit(home, door, floor) {
     if (door.fitted) return door.fitted;
     var colliders = (floor || RC.homes.data(home)).colliders, o = door.object;
-    var x = o.position.x, z = o.position.z;
-    var sx = (door.shut.x0 + door.shut.x1) / 2 - x, sz = (door.shut.z0 + door.shut.z1) / 2 - z;
-    var len = Math.hypot(sx, sz);
-    var it = { home: home, door: door, x: x, z: z, shut: { x: sx / len, z: sz / len },
-      swing: null, pieces: [] };
+    var it = lie(door);
+    it.home = home;
+    it.swing = null;
+    it.pieces = [];
     colliders.splice(colliders.indexOf(door.collider), 1);
     for (var i = 0; i < PIECES; i++) it.pieces.push({ top: door.shut.top });
     Array.prototype.push.apply(colliders, it.pieces);
@@ -163,5 +179,5 @@ RC.interiorDoors = (function () {
     solid(it);
   }
 
-  return { setRemote: setRemote, action: action, update: update, reset: reset };
+  return { segments: segments, setRemote: setRemote, action: action, update: update, reset: reset };
 })();

@@ -3,7 +3,7 @@
  * building-damage.js; this reads those walls and bays and turns them into a
  * continuous deformation of spans, columns, roofs and everything fixed to
  * them. It also measures the bond graph of fractured-wall.js and prepares
- * the per-vertex crumple of a section that has lost its support.
+ * how it hangs on what is left.
  *
  * RC.models.structuralDeformation.sample(f, sag, x, y, z, out)
  *   where a point in the building's frame goes now
@@ -11,12 +11,14 @@
  * .attachment(f, sag, at, position, quaternion, scale)
  *   the same movement as a position, turn and stretch for a fitted part
  * .connection(f, bay, level, at)
- *   the remaining hinge, release delay and initial tip for a loose section
+ *   the remaining hinge, release delay and initial tip for a loose section;
+ *   pull (rad/s2) is gravity's, on a section held along one side only
+ * .swing(hinge, spin, height)
+ *   how long a section so held swings, from the spin it brings, before the
+ *   joint breaks or its free end, that high up, meets the ground
  * .measurePieces(pieces)     support, load and open joints in a bond graph
  * .advancePiece(piece, dt)   ease a piece towards its present strain
  * .releaseDelay(piece)       a fragment's place in the breaking connection
- * .prepareCrumple(falling)   generator: per-vertex targets for a lost section
- * .crumple(falling, t)       draw those targets at their own connection times
  */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
@@ -25,6 +27,10 @@ RC.models.structuralDeformation = (function () {
 
   var SKIRT = 0.35, SIDES = [['x0', -1, 0], ['x1', 1, 0], ['z0', 0, -1], ['z1', 0, 1]];
   var states = new WeakMap(), spaces = new WeakMap();
+  var GRAVITY = 9.81;
+  var HOLD = 0.5;          /* s at least that a lone joint bears the swing */
+  var BREAK = 0.6;         /* rad of swing that tears any joint */
+  var NEAR = 0.5;          /* m: no section's weight hangs closer to its joint */
 
   function clamp(v, low, high) { return Math.max(low, Math.min(high, v)); }
   function hash(a, b, c) {
@@ -116,11 +122,14 @@ RC.models.structuralDeformation = (function () {
     rec.wallList = Object.keys(walls).map(function (k) { return walls[k]; });
     rec.below = below;
     var ownWear = rec.wallList.map(function (w) { return worn(w); });
-    rec.wear = Math.max(sag ? sag[rec.index] || 0 : 0, ownWear.length ? Math.max.apply(null, ownWear) : 0);
+    /* a joint that has yielded does not spring back when its load moves on */
+    rec.wear = Math.max(rec.wear || 0, sag ? sag[rec.index] || 0 : 0,
+      ownWear.length ? Math.max.apply(null, ownWear) : 0);
     rec.missing = 0;
     rec.support = 0;
     rec.nx = 0;
     rec.nz = 0;
+    var compressed = rec.compression || 0, buckled = rec.buckle || 0;
     rec.compression = 0;
     rec.buckle = 0;
     sides.forEach(function (s) {
@@ -144,13 +153,14 @@ RC.models.structuralDeformation = (function () {
     var length = Math.hypot(rec.nx, rec.nz);
     if (length) { rec.nx /= length; rec.nz /= length; }
     rec.missing = Math.min(4, rec.missing);
-    rec.compression = Math.min(0.38, rec.compression + rec.wear * 0.08);
-    rec.buckle = Math.min(0.34, rec.buckle + Math.max(0, rec.wear - 0.3) * 0.12);
+    rec.compression = Math.max(compressed, Math.min(0.38, rec.compression + rec.wear * 0.08));
+    rec.buckle = Math.max(buckled, Math.min(0.34, rec.buckle + Math.max(0, rec.wear - 0.3) * 0.12));
     rec.twistX = (sides[1].wear - sides[0].wear) * 0.22;
     rec.twistZ = (sides[3].wear - sides[2].wear) * 0.22;
     rec.response = clamp(0.04 + rec.wear * 0.12 + rec.missing * 0.07 + (1 - rec.support / 4) * 0.08 +
       hash(bay.i, bay.j, level) * 0.12, 0, 0.55);
     rec.belowCompression = (below ? below.belowCompression + below.compression : 0);
+    keepShape(rec);
     return rec;
   }
 
@@ -166,6 +176,25 @@ RC.models.structuralDeformation = (function () {
     var wx = span(u, st.sides[0].held, st.sides[1].held);
     var wz = span(v, st.sides[2].held, st.sides[3].held);
     return wx * wz;
+  }
+
+  /* Each way the span has hung, and how far: losing a support changes the
+     curve, and the new one alone would lift parts of the old. */
+  function keepShape(rec) {
+    var key = rec.sides.map(function (s) { return s.held ? 1 : 0; }).join('') + ' ' +
+      Math.round(rec.twistX * 20) + ' ' + Math.round(rec.twistZ * 20);
+    rec.shapes = rec.shapes || new Map();
+    rec.shapes.set(key, { sides: rec.sides, wear: rec.wear, twistX: rec.twistX, twistZ: rec.twistZ });
+  }
+
+  /* how far down the span is at (u, v): the deepest it has been */
+  function drop(st, u, v) {
+    var deepest = -Infinity;
+    st.shapes.forEach(function (s) {
+      deepest = Math.max(deepest,
+        weights(s, u, v) * (s.wear * 0.55 - (u - 0.5) * s.twistX - (v - 0.5) * s.twistZ));
+    });
+    return deepest;
   }
 
   /* The same continuous field is used for every vertex and fitted part.
@@ -184,8 +213,7 @@ RC.models.structuralDeformation = (function () {
     var pinned = weights(st, u, v);
     out.delay = clamp(st.response + (1 - pinned) * 0.12, 0, 0.75);
     out.y -= (st.belowCompression || 0) + st.compression * h;
-    out.y -= st.wear * 0.55 * pinned;
-    out.y += ((u - 0.5) * st.twistX + (v - 0.5) * st.twistZ) * pinned;
+    out.y -= drop(st, u, v);
 
     /* A pier bows between its own ends rather than shaking as a whole. */
     var nearest = null, distance = Infinity, along = 0;
@@ -197,14 +225,24 @@ RC.models.structuralDeformation = (function () {
       if (d < distance) { distance = d; nearest = w; along = t; }
     }
     if (nearest && distance < 0.75) {
-      var sign = hash(bay.i + along, bay.j, level + nearest.level) < 0.5 ? -1 : 1;
-      var dx = st.nx || nearest.nx * sign, dz = st.nz || nearest.nz * sign;
       var bow = st.buckle * Math.sin(Math.PI * h) * (1 - distance / 0.75);
-      out.x += dx * bow;
-      out.z += dz * bow;
+      if (bow) {
+        var way = bowOf(nearest, st);
+        out.x += way.x * bow;
+        out.z += way.z * bow;
+      }
     }
     if (y >= SKIRT) out.y = Math.max(SKIRT, out.y);
     return out;
+  }
+
+  /* which way a pier buckles is settled when it first does */
+  function bowOf(w, st) {
+    if (!w.bow) {
+      var sign = hash(st.index, w.level, w.ax + w.az) < 0.5 ? -1 : 1;
+      w.bow = { x: st.nx || w.nx * sign, z: st.nz || w.nz * sign };
+    }
+    return w.bow;
   }
 
   function delayAt(f, x, y, z) {
@@ -277,11 +315,24 @@ RC.models.structuralDeformation = (function () {
     if (crossY > 0) axis.negate();
     axis.normalize();
     var reach = Math.hypot(rx, rz);
+    /* nothing holds the far side: the weight turns it about the joint, as a
+       plate about its edge */
+    var lone = !!chosen && !st.sides.some(function (s) {
+      return s.held && s.side[1] === -chosen.side[1] && s.side[2] === -chosen.side[2];
+    });
+    var arm = Math.max(NEAR, Math.hypot(at.x - point.x, at.z - point.z));
     var delay = clamp(st.response + reach * 0.035 +
       hash(bay.i + at.x * 0.17, bay.j + at.z * 0.13, level + 9) * 0.12, 0.02, 0.9);
-    return { point: point, axis: axis, delay: delay,
+    return { point: point, axis: axis, delay: delay, arm: arm,
+      pull: lone ? 3 * GRAVITY / (4 * arm) : 0,
       preTip: Math.min(0.22, 0.04 + st.wear * 0.12 + st.missing * 0.015),
       preSag: Math.min(0.09, 0.015 + st.wear * 0.06), state: st };
+  }
+
+  function swing(hinge, spin, height) {
+    var most = Math.min(BREAK, Math.asin(clamp(height / (2 * hinge.arm), 0, 1)));
+    var reached = (Math.sqrt(spin * spin + 2 * hinge.pull * most) - spin) / hinge.pull;
+    return Math.min(Math.max(hinge.delay, HOLD), reached);
   }
 
   /* ---- the bond graph of individual bricks and boards ---- */
@@ -367,61 +418,6 @@ RC.models.structuralDeformation = (function () {
       hash(p.col || 0, p.row || 0, p.face ? p.face.i : 0) * 0.16, 0, 0.55);
   }
 
-  /* ---- a lost section crumples vertex by vertex, not as one rigid group ---- */
-
-  function* prepareCrumple(p) {
-    var body = p.f.body;
-    body.updateWorldMatrix(true, true);
-    p.walls.updateWorldMatrix(true, true);
-    var inverse = body.matrixWorld.clone().invert(), meshes = [];
-    p.walls.traverse(function (o) { if (o.isMesh && o.geometry.attributes.position) meshes.push(o); });
-    p.crumpleMeshes = [];
-    for (var m of meshes) {
-      var pos = m.geometry.attributes.position;
-      var toBody = new THREE.Matrix4().multiplyMatrices(inverse, m.matrixWorld);
-      var back = toBody.clone().invert();
-      var base = new Float32Array(pos.array), target = new Float32Array(base.length);
-      var delays = new Float32Array(pos.count), v = new THREE.Vector3(), q = new THREE.Vector3();
-      for (var i = 0; i < pos.count; i++) {
-        v.fromBufferAttribute(pos, i).applyMatrix4(toBody);
-        var x = v.x, y = v.y, z = v.z;
-        sample(p.f, p.f.sag, x, y, z, q);
-        var bay = bayAt(p.f, x, z);
-        var level = bay ? clamp(Math.floor((y - SKIRT) / p.f.storey), 0, p.f.storeys - 1) : 0;
-        var st = bay ? state(p.f, bay, level, p.f.sag) : null;
-        var h = clamp((y - level * p.f.storey) / p.f.storey, 0, 1);
-        var varied = hash(Math.floor(x * 3), Math.floor(y * 3), Math.floor(z * 3));
-        q.y = SKIRT + Math.max(0, q.y - SKIRT) * (0.06 + varied * 0.08) + varied * 0.12;
-        if (st) {
-          q.x += st.nx * st.wear * (0.18 + h * 0.3);
-          q.z += st.nz * st.wear * (0.18 + h * 0.3);
-        }
-        q.applyMatrix4(back);
-        target[i * 3] = q.x; target[i * 3 + 1] = q.y; target[i * 3 + 2] = q.z;
-        delays[i] = q.delay;
-        if (i % 1024 === 0) yield;
-      }
-      m.frustumCulled = false;
-      p.crumpleMeshes.push({ mesh: m, base: base, target: target, delays: delays });
-      yield;
-    }
-  }
-
-  function crumple(p, t) {
-    if (!p.crumpleMeshes) return;
-    p.crumpleMeshes.forEach(function (rec) {
-      var at = rec.mesh.geometry.attributes.position, array = at.array;
-      for (var i = 0; i < rec.delays.length; i++) {
-        var span = Math.max(0.12, p.time - rec.delays[i]);
-        var u = clamp((t - rec.delays[i]) / span, 0, 1), k = u * u * (3 - 2 * u);
-        var o = i * 3;
-        for (var c = 0; c < 3; c++) array[o + c] = rec.base[o + c] + (rec.target[o + c] - rec.base[o + c]) * k;
-      }
-      at.needsUpdate = true;
-    });
-  }
-
-  return { sample: sample, delayAt: delayAt, attachment: attachment, connection: connection,
-    measurePieces: measurePieces, advancePiece: advancePiece, releaseDelay: releaseDelay,
-    prepareCrumple: prepareCrumple, crumple: crumple };
+  return { sample: sample, delayAt: delayAt, attachment: attachment, connection: connection, swing: swing,
+    measurePieces: measurePieces, advancePiece: advancePiece, releaseDelay: releaseDelay };
 })();

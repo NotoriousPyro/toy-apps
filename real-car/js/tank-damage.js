@@ -2,6 +2,7 @@
  *
  * RC.tankDamage.attach(tank)  armyTank.create() does this
  * RC.tankDamage.update(dt)    smoke and flames of the hurt ones
+ * RC.tankDamage.hulls()       every tank there is (its group)
  *
  * The health itself is the cars' (RC.car.health), so that it stays with the
  * tank when somebody takes it over; burning and wreck are theirs too. Through
@@ -168,6 +169,7 @@ RC.tankDamage = (function () {
   function plate(rec, amount, at, blast, from) {
     var tank = rec.tank;
     if (!at || RC.car.health.state(tank.group) !== 'ok') return 0;
+    if (RC.cheats && RC.cheats.protectsVehicle(tank.group)) return 0;
     tank.group.updateMatrixWorld(true);
     var harm = blast ? Math.max(0, amount - SPARED) * SHARE : 0;
     mark(rec, surface(tank, at, from), harm > 4);
@@ -322,5 +324,7 @@ RC.tankDamage = (function () {
     };
   }
 
-  return { attach: attach, update: update };
+  function hulls() { return tanks.map(function (rec) { return rec.tank.group; }); }
+
+  return { attach: attach, update: update, hulls: hulls };
 })();

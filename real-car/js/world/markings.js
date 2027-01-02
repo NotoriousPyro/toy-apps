@@ -246,17 +246,32 @@ RC.worldParts.markings = function (W) {
     return share;
   }
 
+  /* the point of a curved ramp's centre line nearest to v, in place */
+  function onCentre(rows, v) {
+    var best = Infinity, x = v.x, z = v.z;
+    for (var i = 1; i < rows.length; i++) {
+      var ax = (rows[i - 1][0] + rows[i - 1][2]) / 2, az = (rows[i - 1][1] + rows[i - 1][3]) / 2;
+      var dx = (rows[i][0] + rows[i][2]) / 2 - ax, dz = (rows[i][1] + rows[i][3]) / 2 - az;
+      var t = Math.max(0, Math.min(1, ((v.x - ax) * dx + (v.z - az) * dz) / (dx * dx + dz * dz || 1)));
+      var d = Math.hypot(ax + dx * t - v.x, az + dz * t - v.z);
+      if (d < best) { best = d; x = ax + dx * t; z = az + dz * t; }
+    }
+    v.x = x;
+    v.z = z;
+    return v;
+  }
+
   function tintRoad(mesh, cls, country) {
     var pos = mesh.geometry.attributes.position;
     var colors = new Float32Array(pos.count * 3);
-    var v = new THREE.Vector3(), other = new THREE.Vector3(), c = new THREE.Color();
+    var v = new THREE.Vector3(), c = new THREE.Color();
     for (var i = 0; i < pos.count; i++) {
       var k = cls === 'country' ? 1 : 0;
       if (cls === 'ramp') {
         v.fromBufferAttribute(pos, i);
-        /* a curved ramp's corners come in pairs, one each side: take the
-           middle, so that the colour does not change across the ramp */
-        if (mesh.userData.arc) v.add(other.fromBufferAttribute(pos, i ^ 1)).multiplyScalar(0.5);
+        /* a curved ramp takes its centre line's colour, so that it does
+           not change across the ramp */
+        if (mesh.userData.arc) onCentre(mesh.userData.rows, v);
         v.applyMatrix4(mesh.matrixWorld);
         k = countryShare(v.x, v.z);
       }
@@ -446,7 +461,7 @@ RC.worldParts.markings = function (W) {
         /* Walk the actual strip from the highway, clipping the first
            segment of each stripe at the shoulder. */
         var edgeX = W.graph.nodes[h].x - shoulder;
-        var pos = o.geometry.attributes.position;
+        var rows = o.userData.rows;
         var fromHighway = ids[0] === h;
         var country = W.graph.nodes[fromHighway ? ids[ids.length - 1] : ids[0]];
         var joinsRoad = Math.abs(W.graph.nodes[ids[1]].z) < Math.abs(country.z);
@@ -454,11 +469,11 @@ RC.worldParts.markings = function (W) {
         var gap = openings[h] = {};
         for (var side = 0; side < 2; side++) {
           var x, z;
-          for (var j = 0; j < pos.count; j += 2) {
-            var base = fromHighway ? j : pos.count - 2 - j;
-            var a = base + side, b = base + 1 - side;
-            var nx = pos.getX(a) + (pos.getX(b) - pos.getX(a)) * inset;
-            var nz = pos.getZ(a) + (pos.getZ(b) - pos.getZ(a)) * inset;
+          for (var j = 0; j < rows.length; j++) {
+            var row = rows[fromHighway ? j : rows.length - 1 - j];
+            var a = side * 2, b = 2 - a;
+            var nx = row[a] + (row[b] - row[a]) * inset;
+            var nz = row[a + 1] + (row[b + 1] - row[a + 1]) * inset;
             /* End before the country junction or its continuing lane. */
             if ((nx < arc.x && Math.abs(nz - country.z) < 4) ||
                 (joinsRoad && Math.abs(nx - country.x) <= 4)) break;

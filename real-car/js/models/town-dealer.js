@@ -150,6 +150,7 @@ RC.models.townDealer = (function () {
     inner.add(tile);
     frame.build();
     inner.add(door());
+    if (RC.businessParts) RC.businessParts.attach(root, 'showroom');
     return root;
   }
 

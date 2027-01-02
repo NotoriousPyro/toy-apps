@@ -1,4 +1,5 @@
-/* Real Car — js/jet-wreck.js: the fighter jet's wreck after a crash.
+/* Real Car — js/jet-wreck.js: an aircraft that falls as a wreck: the fighter
+ * jet after a crash, and whatever flies when the warhead's flash takes it.
  *
  * RC.jetWreck = { launch(craft, speed), update(dt), active(), clear() }
  *
@@ -9,18 +10,18 @@
  * on the first floor or ground it reaches — or drops it through a real gap.
  *
  * launch(craft, speed)  capture the motion and begin; called from
- *                       flight.js crash() in place of the old teleport
- * update(dt)            advance the wreck; called every frame from the
+ *                       flight.js in place of the old teleport
+ * update(dt)            advance the wrecks; called every frame from the
  *                       shell while a wreck is in motion
  * active()              true while a wreck is still moving
- * clear()               forget the wreck (round reset, aircraft replacement)
+ * clear(mesh)           forget that wreck, or all (round reset, replacement)
  *
  * Collision uses the same sources as the rest of the game: RC.car.groundHeight
  * for the terrain, RC.car.solidsNear for walls and columns, and the hospital
  * floors' own surface list (via RC.buildingDamage.breaches and
  * RC.jetBreach.holed) so a wreck falls through a floor the strike removed
- * and lands on one that still stands. Debris cost is bounded: one wreck at
- * a time, at most WRECK_LIFE seconds of simulation.
+ * and lands on one that still stands. Each wreck costs at most WRECK_LIFE
+ * seconds of simulation.
  *
  * Classic script, self-registers on window.RC. Needs RC.car and THREE only
  * inside function bodies.
@@ -37,7 +38,8 @@ RC.jetWreck = (function () {
   var BOUNCE = 0.25;            /* fraction of impact speed kept, vertical */
   var FRICTION = 0.55;          /* fraction of horizontal speed kept per bounce */
 
-  var wreck = null;             /* { mesh, vel, spin, rest, t, breaches, building } */
+  var wrecks = [];              /* { mesh, vel, spin, rest, t, building } */
+  var wreck = null;             /* the one of them being moved */
 
   function hospital() {
     var scene = RC.core && RC.core.scene;
@@ -52,7 +54,8 @@ RC.jetWreck = (function () {
     var yaw = craft.yaw, pitch = craft.pitch || 0;
     var flat = speed * Math.cos(pitch);
     var building = hospital();
-    wreck = {
+    clear(mesh);
+    wrecks.push({
       mesh: mesh,
       craft: craft,
       vel: {
@@ -68,7 +71,7 @@ RC.jetWreck = (function () {
       rest: false,
       t: 0,
       building: building
-    };
+    });
     /* keep the impact orientation; gravity and spin take it from here */
     mesh.rotation.reorder('YXZ');
   }
@@ -138,8 +141,18 @@ RC.jetWreck = (function () {
     return false;
   }
 
+  function clear(mesh) {
+    wrecks = mesh ? wrecks.filter(function (w) { return w.mesh !== mesh; }) : [];
+  }
+
   function update(dt) {
-    if (!wreck || wreck.rest) return;
+    wrecks.forEach(function (one) {
+      wreck = one;
+      if (!wreck.rest) move(dt);
+    });
+  }
+
+  function move(dt) {
     var step = Math.min(dt, 0.05);
     var n = Math.max(1, Math.ceil(step / 0.016));
     var h = step / n;
@@ -203,8 +216,7 @@ RC.jetWreck = (function () {
   return {
     launch: launch,
     update: update,
-    active: function () { return !!wreck && !wreck.rest; },
-    /* all, or only if it is this one: it stands whole again */
-    clear: function (mesh) { if (!mesh || wreck && wreck.mesh === mesh) wreck = null; }
+    active: function () { return wrecks.some(function (w) { return !w.rest; }); },
+    clear: clear
   };
 })();

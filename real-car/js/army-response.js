@@ -86,7 +86,6 @@ RC.armyResponse = (function () {
     tank.update(0);
     RC.core.scene.add(tank.group);
     RC.car.addDynamicStatic(tank.group);
-    tank.group.userData.size = { x: tank.bounds.halfWidth * 2, z: tank.bounds.halfLength * 2 };
     units.push({ tank: tank, route: [], replan: 0, back: 0, stuck: 0, reload: 3, aim: null,
       warn: 0, gone: 0 });
   }
@@ -115,12 +114,7 @@ RC.armyResponse = (function () {
     if (u.aim) stopAim(u);
     u.tank.state.speed = 0;
     u.tank.update(dt);
-    if (health === 'burnt') {
-      units.splice(units.indexOf(u), 1);
-      wait = Math.max(wait, NEXT);
-      wrecks.push(u.tank);
-      if (wrecks.length > 3) scrap(wrecks.shift());
-    }
+    if (health === 'burnt') retire(u);
     return true;
   }
 
@@ -161,6 +155,17 @@ RC.armyResponse = (function () {
       }
     } else if (Math.abs(s.speed) > 3) u.stuck = 0;
     u.tank.update(dt);
+  }
+
+  /* It stands where it is from now on, out of the army: burnt out, or its
+     crew taken by the warhead's flash. Another one may set out for it. */
+  function retire(u) {
+    if (u.aim) stopAim(u);
+    u.tank.state.speed = 0;
+    units.splice(units.indexOf(u), 1);
+    wait = Math.max(wait, NEXT);
+    wrecks.push(u.tank);
+    if (wrecks.length > 3) scrap(wrecks.shift());
   }
 
   function stopAim(u) {
@@ -315,5 +320,5 @@ RC.armyResponse = (function () {
   }
 
   return { update: update, reset: reset, warmUp: warmUp, units: units,
-    capture: capture, release: release };
+    capture: capture, release: release, struck: retire };
 })();

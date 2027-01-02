@@ -1,18 +1,22 @@
 /* Real Car — js/models/outbuilding-rooms.js: garden sheds and home garages
- * he can walk into. Their walls are plain boxes that the caller draws with
- * whatever they stand by (the garden batch, the house), so far plots cost no
- * more draws; here are the door and glass, and the fittings built on approach.
- * js/homes.js swings the door and keeps him out of the walls.
+ * he can walk into. Each is a building of its own, which a blow breaks and a
+ * repair restores (building-damage.js, building-parts.js); what stands far
+ * off is drawn together with its neighbours (world/block-batches.js). The
+ * fittings are built on approach. js/homes.js swings the door and keeps him
+ * out of the walls.
  *
- * RC.models.outbuildings = { plan(kind, w, d), walls(plan, colour),
- *   spec(kind, x, z, turn, w, d, paint), place(root, spec, host) }
+ * RC.models.outbuildings = { plan(kind, w, d),
+ *   spec(kind, x, z, turn, w, d, paint, extras), place(root, spec, beside) }
+ *   paint   { wall, roof, door, trim }; wall and roof may be a material
+ *   extras  more boxes of it, [[colour, w, h, d, x, y of its foot, z]]
  * Local frame: middle of the floor, the door in the wall at +z. */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
 RC.models.outbuildings = (function () {
   'use strict';
 
-  var T = 0.1,            /* wall thickness */
+  var TILE = 1.4,         /* m, one repeat of a wall's picture */
+      T = 0.1,            /* wall thickness */
       DOOR = 0.5,         /* half the doorway with its frame */
       FLOOR = 0.02, FAR = 60;
   var pane = null, lining = null;
@@ -61,6 +65,16 @@ RC.models.outbuildings = (function () {
 
   function kit() { return RC.models.buildings.kit; }
   function hex(c) { return typeof c === 'number' ? '#' + ('00000' + c.toString(16)).slice(-6) : c; }
+
+  /* a picture on a wall is laid by the metre, not once to a box */
+  function byTheMetre(mesh) {
+    var at = mesh.geometry.attributes.position, n = mesh.geometry.attributes.normal, uv = mesh.geometry.attributes.uv;
+    for (var i = 0; i < uv.count; i++) {
+      var flat = Math.abs(n.getY(i)) > 0.5, side = Math.abs(n.getX(i)) > 0.5;
+      uv.setXY(i, ((side ? at.getZ(i) : at.getX(i)) + mesh.position.x) / TILE,
+        ((flat ? at.getZ(i) : at.getY(i)) + mesh.position.y) / TILE);
+    }
+  }
 
   /* ---- what is inside ---- */
 
@@ -136,14 +150,22 @@ RC.models.outbuildings = (function () {
   /* ---- setting one down ---- */
 
   /* a building of its own, x, z and turn in the caller's frame */
-  function spec(kind, x, z, turn, w, d, paint) {
-    return { plan: plan(kind, w, d), x: x, z: z, turn: turn, paint: paint };
+  function spec(kind, x, z, turn, w, d, paint, extras) {
+    return { plan: plan(kind, w, d), x: x, z: z, turn: turn, paint: paint, extras: extras || [] };
   }
 
   function shell(s) {
     var K = kit(), p = s.plan, paint = { trim: hex(s.paint.trim), door: hex(s.paint.door), plain: true };
+    var boxes = walls(p, hex(s.paint.wall), paint.trim, hex(s.paint.roof)).concat(s.extras);
     return K.lod('outbuilding', function (band) {
-      var g = new THREE.Group();
+      var g = new THREE.Group(), built = new THREE.Group();
+      boxes.forEach(function (b) {
+        var pictured = typeof b[0] === 'object';
+        var mesh = K.box(b[1], b[2], b[3], pictured ? b[0] : K.mat(hex(b[0]), 0.85), b[4], b[5], b[6]);
+        if (pictured) byTheMetre(mesh);
+        built.add(mesh);
+      });
+      g.add(K.merge(built) || built);
       if (band === 'far') {
         g.add(K.box(2 * DOOR, 2.1, 0.06, K.mat(paint.door, 0.7), p.front.x, 0, p.d / 2 - 0.08));
         return g;
@@ -163,26 +185,34 @@ RC.models.outbuildings = (function () {
     });
   }
 
-  /* host: the house it leans on, whose fall takes it along */
-  function place(root, s, host) {
+  /* beside: the house in whose frame the spec is; each stands or falls alone */
+  function place(root, s, beside) {
     var made = shell(s), p = s.plan;
-    made.levels[2].distance = FAR;
-    made.levels[1].distance = FAR - 1;
+    if (made.levels.length > 2) {
+      made.levels[2].distance = FAR;
+      made.levels[1].distance = FAR - 1;
+    }
     made.position.set(s.x, 0, s.z);
     made.rotation.y = s.turn;
-    if (host) {
-      host.updateMatrixWorld(true);
-      made.position.applyMatrix4(host.matrix);
-      made.rotation.y += host.rotation.y;
+    if (beside) {
+      beside.updateMatrixWorld(true);
+      made.position.applyMatrix4(beside.matrix);
+      made.rotation.y += beside.rotation.y;
     }
+    var o = p.window;
+    p.windows = [[(o.x0 + o.x1) / 2, p.d / 2, o.x1 - o.x0, o.y1 - o.y0, o.y0]];
     /* size: no grass grows up through its floor */
-    made.userData = { plan: p, floorY: p.floorY, host: host || null, jambs: s.jambs,
-      size: { x: p.w, z: p.d, height: p.height } };
+    made.userData = { plan: p, floorY: p.floorY, jambs: s.jambs, wallHeight: p.height,
+      size: { x: p.w, z: p.d, height: p.height }, doorSize: { w: 2 * DOOR, h: 2.1 },
+      /* sheds and garages alike are framed in timber, which a car can go through */
+      construction: { walls: 'timber', windows: 'shopfront', doors: 'timber' } };
     made.userData.frontDoor = kit().doorControl(made, p);
     root.add(made);
+    if (RC.buildingDamage) RC.buildingDamage.prepare(made);
+    if (RC.blockBatches) RC.blockBatches.add(made);
     if (RC.homes) RC.homes.add(p.kind + ' ' + made.position.x.toFixed(2) + ',' + made.position.z.toFixed(2), p.kind, made);
     return made;
   }
 
-  return { plan: plan, walls: walls, spec: spec, place: place };
+  return { plan: plan, spec: spec, place: place };
 })();

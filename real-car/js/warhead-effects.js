@@ -93,8 +93,9 @@ RC.warheadEffects = (function () {
       transparent: true, depthWrite: false,
       blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
       uniforms: { grain: { value: grain() }, floor: { value: 0 }, eye: { value: new THREE.Vector3() }, near: { value: 1 },
-        sun: { value: new THREE.Vector3(0.4, 0.8, 0.3) }, day: { value: 1 }, time: { value: 0 } },
-      vertexShader: 'uniform vec3 eye; uniform float near, floor; varying float vHigh;\n' +
+        sun: { value: new THREE.Vector3(0.4, 0.8, 0.3) }, day: { value: 1 }, time: { value: 0 },
+        depth: { value: 0 }, heart: { value: new THREE.Vector3() }, span: { value: 1 } },
+      vertexShader: RC.smokeLighting.VERTEX + 'uniform vec3 eye; uniform float near, floor; varying float vHigh;\n' +
         'attribute vec3 at; attribute vec4 tint; attribute vec3 shape;\n' +
         'varying vec2 vUv; varying vec4 vTint; varying vec2 vShape;\n' +
         'void main() { vUv = position.xy; vTint = tint; vShape = shape.yz;\n' +
@@ -104,9 +105,11 @@ RC.warheadEffects = (function () {
         'p.xy += position.xy * r; gl_Position = projectionMatrix * p;\n' +
         /* how far over the street this corner is, in puff sizes */
         'float camUp = viewMatrix[1][1];\n' +
+        'body = (at - heart) / span; girth = shape.x / span;\n' +
         'vHigh = (at.y + position.y * shape.x * camUp - floor) / shape.x; }',
       fragmentShader: 'uniform vec3 sun; uniform float day, time; uniform sampler2D grain;\n' +
         'varying vec2 vUv; varying vec4 vTint; varying vec2 vShape; varying float vHigh;\n' +
+        RC.smokeLighting.FRAGMENT +
         /* two sizes of lumps, the small ones boiling up through the large */
         'void main() { float n = mix(texture2D(grain, vUv * 0.3 + vShape.x * 0.137).r,\n' +
         '  texture2D(grain, vUv * 0.75 + vec2(vShape.x * 0.31, -time * 0.018)).r, 0.4);\n' +
@@ -118,6 +121,7 @@ RC.warheadEffects = (function () {
         'vec3 up = normalize((viewMatrix * vec4(sun, 0.0)).xyz);\n' +
         'vec3 face = normalize(vec3(vUv + (n - 0.5) * 0.7, sqrt(max(0.0, 1.0 - dot(vUv, vUv)))));\n' +
         'vec3 colour = vTint.rgb * (0.54 + 0.72 * max(dot(face, up), 0.0) + 0.45 * (n - 0.5)) * day;\n' +
+        'colour = billow(colour, face, up, vUv, vShape.x, vHigh);\n' +
         'float heat = vShape.y * smoothstep(0.25, 0.75, n + vShape.y * 0.35);\n' +
         'colour = mix(colour, mix(vec3(1.0, 0.36, 0.06), vec3(1.0, 0.9, 0.55), heat * n), heat);\n' +
         'gl_FragColor = vec4(colour, a); }'
@@ -133,6 +137,7 @@ RC.warheadEffects = (function () {
       camera.getWorldPosition(u.eye.value);
       var far = live ? Math.hypot(u.eye.value.x - live.at.x, u.eye.value.z - live.at.z) : 0;
       u.near.value = Math.min(1, FAR / (far || 1));
+      if (!additive) u.depth.value = RC.smokeLighting.depth();
     };
     var list = [], spare = [], allowed = null, bigger = 1, eye = material.uniforms.eye.value;
     return {
@@ -169,23 +174,14 @@ RC.warheadEffects = (function () {
     };
   }
 
-  /* a torn piece of the town: no two corners the same, so it reads as rubble
-     and not as a brick */
-  function shard() {
-    var geo = new THREE.IcosahedronGeometry(0.6, 0), p = geo.attributes.position;
-    for (var i = 0; i < p.count; i++) {
-      var x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-      /* by where the corner is, so the faces that share it stay joined */
-      var k = 0.45 + 1.1 * Math.abs(Math.sin(x * 12.9 + y * 78.2 + z * 37.7) * 43758.5 % 1);
-      p.setXYZ(i, x * k, y * k * 0.45, z * k * 0.75);
-    }
-    geo.computeVertexNormals();
-    return geo;
-  }
+  /* flecks of the town: bits of brick, masonry, timber and roof slate */
+  var FLECKS = [0x8c4a36, 0x9a958c, 0x7a5a38, 0x474a52];
 
   function debris(most) {
-    var mesh = new THREE.InstancedMesh(shard(),
-      new THREE.MeshLambertMaterial({ color: 0x4a3f36, flatShading: true }), most);
+    var mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.28, 0.55),
+      new THREE.MeshLambertMaterial(), most);
+    var colour = new THREE.Color();
+    for (var i = 0; i < most; i++) mesh.setColorAt(i, colour.setHex(FLECKS[i % FLECKS.length]));
     mesh.name = 'warhead-debris';
     mesh.frustumCulled = false;
     mesh.raycast = function () {};
@@ -241,6 +237,9 @@ RC.warheadEffects = (function () {
       ring: bits(130), core: bits(45), stem: bits(80), skirt: bits(34),
       front: bits(180), haze: bits(80), lumps: bits(some(120)),
       billows: bits(36), ash: bits(90) };
+    /* High and Ultra: the dust minds the buildings */
+    live.routed = level() === 2 && !!RC.warheadDust;
+    if (live.routed) RC.warheadDust.start(live.at);
     draw(0);
   }
 
@@ -283,7 +282,8 @@ RC.warheadEffects = (function () {
     /* the stem, drawn up into it, spreading at the foot and under the cap */
     var thick = 8 + 9 * (1 - Math.exp(-t / 8));
     each(live.stem, share, function (p) {
-      var u = (p[0] + t * 0.045) % 1, a = p[1] * 6.283 - turn * 2;
+      /* High curls the column as it goes up */
+      var u = (p[0] + t * 0.045) % 1, a = p[1] * 6.283 - turn * 2 + (low ? 0 : u * 4.5);
       var bulge = 1 + 1.7 * Math.pow(1 - u, 4) + Math.pow(u, 6);
       var out = thick * bulge * 0.7 * Math.sqrt(p[2]);
       s.add(o.x + Math.cos(a) * out, o.y + u * top * 0.95, o.z + Math.sin(a) * out,
@@ -305,11 +305,30 @@ RC.warheadEffects = (function () {
         o.z + Math.sin(a) * out, wide * 0.19, 0.82, 0.83, 0.86, collar * fade, 0, p[3] * 40);
     });
     var reach = frontAt(t), dust = (1 - ease(9, 22, t)) * ease(0, 0.15, t);
+    var routed = live.routed && q === 2;
+    var ultra = routed && !!(RC.graphicsQuality && RC.graphicsQuality.effective.longRange);
     each(live.front, dust > 0 ? share : 0, function (p) {
       var a = p[0] * 6.283, out = reach * (1 - 0.1 * p[1]), size = 7 + reach * 0.055 + 4 * p[2];
+      var w = routed ? RC.warheadDust.bend(a, out, t, p[3]) :
+        { x: o.x + Math.cos(a) * out, z: o.z + Math.sin(a) * out, lift: 0, share: 1 };
+      /* behind a wall the dust is out of the fireball's light */
+      var lit = ultra ? 0.72 + 0.28 * w.share : 1;
+      s.add(w.x, RC.car.groundHeight(w.x, w.z) + w.lift + size * (0.3 + 0.4 * p[1]), w.z, size,
+        0.66 * lit, 0.57 * lit, 0.45 * lit, 0.66 * dust * w.share, 0, p[3] * 40);
+    });
+    if (routed) {
+      RC.warheadDust.plumes(t, ultra, function (x, up, z, size, alpha, seed) {
+        s.add(x, RC.car.groundHeight(x, z) + up, z, size, 0.68, 0.6, 0.5, alpha * fade, 0, seed);
+      });
+    }
+    /* and then is drawn back along the street and up the foot of the stem */
+    var drawn = 0.5 * ease(9, 20, t) * fade;
+    each(live.front, drawn > 0 ? fine * 0.25 : 0, function (p) {
+      var in_ = (p[1] + t * (0.05 + 0.03 * p[2])) % 1, a = p[0] * 6.283 + in_ * 1.6;
+      var out = thick * 1.4 + 55 * (1 - in_) * (1 - in_), size = 5 + 5 * p[3] + 4 * (1 - in_);
       var x = o.x + Math.cos(a) * out, z = o.z + Math.sin(a) * out;
-      s.add(x, RC.car.groundHeight(x, z) + size * (0.3 + 0.4 * p[1]), z, size,
-        0.66, 0.57, 0.45, 0.66 * dust, 0, p[3] * 40);
+      s.add(x, RC.car.groundHeight(x, z) + size * 0.35 + 22 * in_ * in_ * in_, z, size,
+        0.6, 0.51, 0.4, drawn * ease(0, 0.15, in_) * (1 - ease(0.8, 1, in_)), 0, p[3] * 40);
     });
     /* the dust it raised hangs over all the streets it reached */
     var haze = 0.2 * ease(3, 14, t) * fade, covered = Math.min(reach, REACHED);
@@ -328,6 +347,8 @@ RC.warheadEffects = (function () {
       s.add(x, o.y + high, z, 0.22 + 0.25 * p[3], 0.2, 0.18, 0.17, 0.85 * ash, 0, p[3] * 40);
     });
     s.end();
+    s.material.uniforms.heart.value.set(o.x, o.y + top, o.z);
+    s.material.uniforms.span.value = wide * 1.15;
     b.glow.begin();
     b.glow.add(o.x, o.y + top * 0.75, o.z, wide * 3, 1, 0.55, 0.2, 0.55 * inner * fade, 0, 3);
     b.glow.add(o.x, o.y + top, o.z, wide * 1.3, 1, 0.8, 0.45, 0.8 * Math.exp(-t / 2.5), 0, 11);
@@ -341,10 +362,12 @@ RC.warheadEffects = (function () {
       var a = p[0] * 6.283, out = 8 + 26 * p[1], up = 18 + 34 * p[2];
       var lands = up / 4.9, at = Math.min(t, lands);
       var x = o.x + Math.cos(a) * out * at, z = o.z + Math.sin(a) * out * at;
-      var y = t < lands ? o.y + 1 + up * at - 4.9 * at * at : RC.car.groundHeight(x, z) + 0.15;
+      var long = 0.14 + 0.36 * p[3] * p[3], flying = t < lands;
+      var y = flying ? o.y + 1 + up * at - 4.9 * at * at : RC.car.groundHeight(x, z) + long * 0.14;
       if (t > 14) return;
-      q.setFromEuler(e.set(at * (3 + 5 * p[3]), at * 4 * p[1], 0));
-      size.setScalar((0.3 + 0.9 * p[3] * p[3]) * Math.min(1, (14 - t) / 2));
+      /* tumbling in the air, lying flat where it came down */
+      q.setFromEuler(e.set(flying ? at * (3 + 5 * p[3]) : 0, lands * 4 * p[1] + p[0] * 40, 0));
+      size.setScalar(long * Math.min(1, (14 - t) / 2));
       built.debris.setMatrixAt(n++, m.compose(v.set(x, y, z), q, size));
     });
     built.debris.count = n;
@@ -393,6 +416,7 @@ RC.warheadEffects = (function () {
       built.smoke.material.uniforms.sun.value.copy(RC.core.sun.position).sub(RC.core.sun.target.position).normalize();
     }
     expose(live.t);
+    if (RC.warheadLight) RC.warheadLight.update(live.at, live.t);
     draw();
     fly();
   }
@@ -401,6 +425,8 @@ RC.warheadEffects = (function () {
     if (!live) return;
     RC.core.renderer.toneMappingExposure = baseExposure();
     live = null;
+    if (RC.warheadLight) RC.warheadLight.reset();
+    if (RC.warheadDust) RC.warheadDust.stop();
     stages = STAGES;
     built.flash.style.opacity = '0';
     built.smoke.begin(); built.smoke.end();

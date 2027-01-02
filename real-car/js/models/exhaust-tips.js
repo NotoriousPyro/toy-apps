@@ -21,8 +21,8 @@ RC.models.exhaustTips = (function () {
     return { x: x, y: y, end: end, radius: radius || 0.058, length: 0.18, pipe: pipe || 0.6 };
   }
   var CARS = {
-    /* the player's: the bumper tucks under, so the pipe comes out from below */
-    own: [tip(0.5, 0.32, 2.08, 0.056, 0.42)],
+    /* the player's: its mouth sits in a recess of the bumper (starter-body.js) */
+    own: [tip(0.5, 0.32, 2.17, 0.056, 0.42)],
     sedan: [tip(0.52, 0.25, 2.25)],
     hatch: [tip(0.52, 0.25, 1.95)],
     coupe: [tip(-0.52, 0.25, 2.36, 0.068), tip(0.52, 0.25, 2.36, 0.068)],

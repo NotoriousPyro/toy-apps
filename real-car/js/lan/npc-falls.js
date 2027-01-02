@@ -7,7 +7,7 @@
  * who runs them, sends the blow and the resting pose keyed above the
  * guard range, and a guest plays them on the officer he mirrors.
  *
- * RC.lanFalls = { init(), update(dt), reset() }
+ * RC.lanFalls = { init(), update(dt), reset(), AWAY }
  *
  * A fall is [guard, kind, ...]: kind 0 the blow (place in cm, heading and
  * way in thousandths, speed, height and lift in cm), 1 a piece of the pose
@@ -317,5 +317,5 @@ RC.lanFalls = (function () {
     lan.on('welcome', function () { falls = {}; parts = {}; officers = []; });
   }
 
-  return { init: init, update: update, reset: reset };
+  return { init: init, update: update, reset: reset, AWAY: AWAY };
 })();

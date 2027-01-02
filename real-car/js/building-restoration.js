@@ -5,7 +5,8 @@
  * comes back one building at a time. In a LAN game the host decides.
  *
  * RC.buildingRestoration = { touch(body), update(dt), restore(body), clear() }
- * touch    building-damage.js: this one has just been harmed
+ * touch    building-damage.js, army-bunker.js: this one has just been harmed;
+ *          what mends by its own plan has that as userData.mend()
  * restore  now, whoever looks; false when nothing of it was broken */
 window.RC = window.RC || {};
 RC.buildingRestoration = (function () {
@@ -105,7 +106,8 @@ RC.buildingRestoration = (function () {
 
   function restore(body) {
     harmed.delete(body);
-    if (!RC.buildingDamage.restore(body)) return false;
+    var mend = body.userData.mend;
+    if (!(mend ? mend() : RC.buildingDamage.restore(body))) return false;
     sweep(body);
     return true;
   }

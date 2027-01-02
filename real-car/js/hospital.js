@@ -44,6 +44,8 @@ RC.hospital = (function () {
     inner.forEach(function (leaf) { leaf.position.x = leaf.userData.stairDoor * (0.69 + back * 1.3); });
   }
 
+  var CEILING = 3.85;   /* m: reception's, as models/buildings.js builds it */
+
   function inLobby(p) {
     if (!building || !p) return false;
     var front = building.position.z + building.userData.size.z / 2;
@@ -52,9 +54,20 @@ RC.hospital = (function () {
     return Math.abs(p.x - building.position.x) < 8.9 && p.z < front && p.z > front - 5.8;
   }
 
+  /* For world/indoor-visibility.js: reception shows the town only through
+     its glass front; the stairs behind it lead to no window of this height. */
+  function shelter(eye) {
+    if (!inLobby(eye) || !(eye.y > 0 && eye.y < CEILING)) return null;
+    var x = building.position.x, front = building.position.z + building.userData.size.z / 2;
+    var floors = building.parent.getObjectByName('hospital-floors');
+    return { building: building, keep: floors ? [floors] : [], openings: [new THREE.Box3(
+      new THREE.Vector3(x - 8.9, 0, front - 1.2), new THREE.Vector3(x + 8.9, CEILING, front))] };
+  }
+
   return {
     update: update,
     inLobby: inLobby,
+    shelter: shelter,
     handover: function (scene) { if (locate(scene)) slide(1); }
   };
 })();

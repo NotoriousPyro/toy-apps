@@ -418,32 +418,19 @@
     return { z: h.point.z, nx: nx / l, nz: nz / l };
   }
 
-  function measureProbe(model, size, lampY) {
+  function measureProbe(model, size, lampY, plateY) {
     model.updateMatrixWorld(true);
     var frontZ = -size.z / 2, rearZ = size.z / 2;
     function lamp(side) {
-      var fractions = [0.22, 0.17, 0.12];
-      for (var i = 0; i < fractions.length; i++) {
-        var x = side * size.x * fractions[i];
-        var hit = surfaceProbe(model, x, lampY, frontZ - 0.6, 1);
-        /* reject hits far behind the nose (ray passed over the fascia) */
-        if (hit && hit.z < frontZ + size.z * 0.25) {
-          return { x: x, y: lampY, z: hit.z, nx: hit.nx, nz: hit.nz };
-        }
-      }
-      return { x: side * size.x * 0.22, y: lampY, z: -size.z * 0.47, nx: 0, nz: -1 };
+      var x = side * RC.models.starterBody.front.lamp.x;
+      var hit = surfaceProbe(model, x, lampY, frontZ - 0.6, 1);
+      if (hit) return { x: x, y: lampY, z: hit.z, nx: hit.nx, nz: hit.nz };
+      return { x: x, y: lampY, z: -size.z * 0.47, nx: 0, nz: -1 };
     }
     function plates() {
-      /* raised from 0.20 to 0.34 of the height: at 0.20 the plate hung
-         under the bumper line; step down only when a ray misses */
-      var fractions = [0.34, 0.30, 0.26, 0.22];
-      for (var i = 0; i < fractions.length; i++) {
-        var y = size.height * fractions[i];
-        var rear = surfaceProbe(model, 0, y, rearZ + 0.6, -1);
-        var front = surfaceProbe(model, 0, y, frontZ - 0.6, 1);
-        if (rear && front) return { y: y, rearZ: rear.z, frontZ: front.z };
-      }
-      return { y: size.height * 0.34, rearZ: rearZ, frontZ: frontZ };
+      var front = surfaceProbe(model, 0, plateY, frontZ - 0.6, 1);
+      var rear = surfaceProbe(model, 0, plateY, rearZ + 0.6, -1);
+      return { y: plateY, rearZ: rear ? rear.z : rearZ, frontZ: front ? front.z : frontZ };
     }
     var pl = plates();
     return {
@@ -464,7 +451,7 @@
    * the chase camera; a position-welded blur of the normal field irons them
    * out. */
 
-  var lampFixCache = {};   /* colormap uuid -> { tex, seamTex } */
+  var lampFixCache = {};   /* colormap uuid -> { tex } */
 
   function vkey(x, y, z) { return x.toFixed(4) + ',' + y.toFixed(4) + ',' + z.toFixed(4); }
   function vsub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
@@ -483,7 +470,7 @@
     shader.vertexShader = 'varying vec3 vLampPos;\n' +
       shader.vertexShader.replace('#include <begin_vertex>',
         '#include <begin_vertex>\n\tvLampPos = position;');
-    shader.fragmentShader = 'varying vec3 vLampPos;\n' +
+    shader.fragmentShader = 'uniform float uPaintFill;\nvarying vec3 vLampPos;\n' +
       /* signed distance to the lamp outline, metres, negative inside */
       'float lampDist() {\n' +
       '\tvec2 q = abs(vec2(abs(vLampPos.x) - 0.655, vLampPos.y - 0.05)) - vec2(0.135, 0.06);\n' +
@@ -514,7 +501,13 @@
           '\tdiffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012), lampBezel);\n' +
           '\tdiffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.02, 0.03), lampLens);')
         .replace('#include <emissivemap_fragment>',
-          '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance *= lampLens;');
+          '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance *= lampLens;\n' +
+          /* The drive-in bay's fill light, driven through uPaintFill by
+             js/workshop-lighting.js: the paint's own colour, weighted to
+             dark paint, never on the lenses (their emissive and the brake
+             signal own those fragments). */
+          '\tfloat fillLum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));\n' +
+          '\ttotalEmissiveRadiance += diffuseColor.rgb * (clamp(0.7 - 0.4 * fillLum, 0.3, 0.7) * uPaintFill) * (1.0 - lampLens);');
   }
 
   function rasterUVTriangle(mask, TS, flipY, a, b, c) {
@@ -637,111 +630,6 @@
     return tex;
   }
 
-  /* Paint-only copy of the colormap with the window-seam bleed removed.
-   * The scan's paint UVs at the glass boundaries (the rear window base
-   * above the trunk, the windscreen base) run along the ragged paint/glass
-   * atlas boundary, so the paint samples the seal's near-black chromatic
-   * texels and a black bar reads on the trunk from behind on foot. Paint
-   * texels are neutralized gray at prep time, so a chromatic texel inside
-   * the paint footprint is glass bleed: those, and only those, are
-   * diffusion-inpainted from neutral neighbours - the same diffusion
-   * inpaintedColormap uses for the lamp footprint. Built from the inpainted
-   * colormap and assigned to the paint material only, so the window and
-   * its seal keep the inpainted colormap untouched. Cached per colormap
-   * next to the lamp copy. */
-  function paintSeamColormap(origTex, paintMesh) {
-    var img = origTex.image;
-    var TS = img.width;
-    var canvas = document.createElement('canvas');
-    canvas.width = canvas.height = TS;
-    var ctx = canvas.getContext('2d');
-    ctx.drawImage(img, 0, 0, TS, TS);
-    var imageData = ctx.getImageData(0, 0, TS, TS);
-    var d = imageData.data;
-    function chroma(i) {
-      var r = d[i * 4], g = d[i * 4 + 1], b = d[i * 4 + 2];
-      return Math.max(r, g, b) - Math.min(r, g, b);
-    }
-    function lum(i) {
-      return 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
-    }
-    function bleed(i) { return chroma(i) > 5 && lum(i) < 110; }
-    var foot = new Uint8Array(TS * TS);
-    var geo = paintMesh.geometry, uv = geo.attributes.uv, idx = geo.index;
-    var n = idx ? idx.count / 3 : uv.count / 3;
-    for (var t = 0; t < n; t++) {
-      var ia = idx ? idx.getX(t * 3) : t * 3;
-      var ib = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
-      var ic = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
-      rasterUVTriangle(foot, TS, origTex.flipY,
-        [uv.getX(ia), uv.getY(ia)],
-        [uv.getX(ib), uv.getY(ib)],
-        [uv.getX(ic), uv.getY(ic)]);
-    }
-    var dil = dilateMask(foot, TS, 2);
-    var bad = new Uint8Array(TS * TS);
-    for (var i = 0; i < TS * TS; i++) {
-      if (dil[i] && bleed(i)) bad[i] = 1;
-    }
-    /* pre-fill from neutral neighbours, then diffuse inward; chromatic
-       texels never feed the fill, so glass cannot bleed back in */
-    for (var y = 1; y < TS - 1; y++) {
-      for (var x = 1; x < TS - 1; x++) {
-        var i2 = y * TS + x;
-        if (!bad[i2]) continue;
-        var sum = [0, 0, 0], cnt = 0;
-        [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(function (nb) {
-          var j = (y + nb[1]) * TS + (x + nb[0]);
-          if (chroma(j) > 5) return;
-          sum[0] += d[j * 4]; sum[1] += d[j * 4 + 1]; sum[2] += d[j * 4 + 2];
-          cnt++;
-        });
-        if (cnt) {
-          d[i2 * 4] = sum[0] / cnt;
-          d[i2 * 4 + 1] = sum[1] / cnt;
-          d[i2 * 4 + 2] = sum[2] / cnt;
-        }
-      }
-    }
-    for (var it = 0; it < 80; it++) {
-      var next = new Float32Array(TS * TS * 3);
-      for (var y2 = 1; y2 < TS - 1; y2++) {
-        for (var x2 = 1; x2 < TS - 1; x2++) {
-          var i3 = y2 * TS + x2;
-          if (!bad[i3]) continue;
-          next[i3 * 3] = d[i3 * 4];
-          next[i3 * 3 + 1] = d[i3 * 4 + 1];
-          next[i3 * 3 + 2] = d[i3 * 4 + 2];
-          var acc = [0, 0, 0], cnt2 = 0;
-          [i3 - TS, i3 + TS, i3 - 1, i3 + 1].forEach(function (j2) {
-            if (chroma(j2) > 5) return;
-            acc[0] += d[j2 * 4]; acc[1] += d[j2 * 4 + 1]; acc[2] += d[j2 * 4 + 2];
-            cnt2++;
-          });
-          if (cnt2) {
-            next[i3 * 3] = acc[0] / cnt2;
-            next[i3 * 3 + 1] = acc[1] / cnt2;
-            next[i3 * 3 + 2] = acc[2] / cnt2;
-          }
-        }
-      }
-      for (var y3 = 1; y3 < TS - 1; y3++) {
-        for (var x3 = 1; x3 < TS - 1; x3++) {
-          var i4 = y3 * TS + x3;
-          if (!bad[i4]) continue;
-          for (var ch2 = 0; ch2 < 3; ch2++) d[i4 * 4 + ch2] = next[i4 * 3 + ch2];
-        }
-      }
-    }
-    ctx.putImageData(imageData, 0, 0);
-    var tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.flipY = origTex.flipY;
-    tex.wrapS = origTex.wrapS;
-    tex.wrapT = origTex.wrapT;
-    return tex;
-  }
-
   /* The lamp meshes and the body-paint mesh of one built car. */
   function lampParts(group) {
     var lampMeshes = [], paintMesh = null;
@@ -761,8 +649,19 @@
       m.material.dispose();
       m.material = parts.paint.material;
     });
-    parts.paint.material.emissive.setRGB(1, 0.021, 0.021);
-    parts.paint.material.onBeforeCompile = shaderFn;   /* the same shape on the body around it */
+    var paint = parts.paint.material;
+    paint.emissive.setRGB(1, 0.021, 0.021);
+    /* The same shape on the body around it. The bay's fill rides a uniform
+       (js/workshop-lighting.js), never this material's emissive, which the
+       lamps and the brake signal own; the handle hangs on the material and
+       is re-attached at every compile. The cache key keeps the shader
+       shape's distinction, as the bare onBeforeCompile source did. */
+    var fill = paint.userData.paintFill = { value: 0 };
+    paint.onBeforeCompile = function (shader, renderer) {
+      shaderFn(shader, renderer);
+      shader.uniforms.uPaintFill = fill;
+    };
+    paint.customProgramCacheKey = function () { return 'sedanLamp:' + shaderFn.toString(); };
   }
 
   /* Waits for the async jpeg colormap, then runs done(tex). Gives up
@@ -813,84 +712,6 @@
     'vec3 env = mix(road, sky, smoothstep(-0.06, 0.12, ray.y) * smoothstep(0.0, 0.12, dot(eye, normal)));'
   ].join('\n') + '\n';
 
-  function playerPaint(shader) {
-    lampShader(shader);
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <output_fragment>', reflection +
-        'float rim = 1.0 - smoothstep(0.0, 0.32, abs(ray.y - 0.16));\n' +
-        /* The roof, hood and boot catch the sky face-on too, as the other
-           cars' paint does; the flanks and the glass are left as they were. */
-        'float shine = 0.1 * smoothstep(0.0, 0.3, ray.y);\n' +
-        'outgoingLight = mix(outgoingLight * (0.60 + 0.34 * ray.y), env, coat + shine + 0.052 * rim * smoothstep(-0.18, 0.12, vLampPos.y));\n' +
-        '#include <output_fragment>')
-      /* Filmic tone mapping washes bright reds toward white. Set the lens
-         colour after it, retaining the existing idle/brake emissive signal. */
-      .replace('#include <tonemapping_fragment>', [
-        '#include <tonemapping_fragment>',
-        'float brake = smoothstep(1.0, 3.0, emissive.r);',
-        'float inset = 1.0 - smoothstep(-0.045, 0.0, lampD);',
-        'float bar = 1.0 - smoothstep(0.012, 0.04, abs(vLampPos.y - 0.065));',
-        'vec3 lens = mix(vec3(0.22, 0.002, 0.005), vec3(1.0, 0.005, 0.002), brake);',
-        'lens *= 0.45 + 0.55 * inset;',
-        'lens += vec3(0.24, 0.044, 0.018) * bar * inset * (0.18 + brake);',
-        'gl_FragColor.rgb = mix(gl_FragColor.rgb, lens, lampLens);'
-      ].join('\n'));
-  }
-
-  function playerGlass(shader) {
-    shader.vertexShader = 'varying vec3 vBodyPos;\n' +
-      shader.vertexShader.replace('#include <begin_vertex>',
-        '#include <begin_vertex>\nvBodyPos = position;');
-    shader.fragmentShader = 'varying vec3 vBodyPos;\n' +
-      shader.fragmentShader.replace('#include <output_fragment>', reflection + [
-        'float glass = smoothstep(0.15, 0.24, vBodyPos.y);',
-        'vec3 tint = outgoingLight * vec3(0.12, 0.2, 0.26);',
-        'float rear = smoothstep(0.45, 0.75, vBodyPos.z);',
-        'float curve = vBodyPos.y + 0.18 * vBodyPos.x * vBodyPos.x;',
-        'float band = smoothstep(0.26, 0.59, curve);',
-        'float seal = 1.0 - smoothstep(0.54, 0.69, abs(vBodyPos.x));',
-        'vec3 pane = mix(tint, env, 0.06 + 1.45 * coat);',
-        'pane *= mix(vec3(1.0), vec3(1.25, 1.06, 0.87) * (0.22 + band) * (0.4 + 0.6 * seal), rear);',
-        'float wire = abs(fract(curve * 22.0) - 0.5);',
-        /* Fade heater wires before they alias in chase view. */
-        'float detail = 1.0 - smoothstep(0.01, 0.034, fwidth(curve));',
-        'pane *= 1.0 - 0.32 * rear * seal * detail * (1.0 - smoothstep(0.03, 0.13, wire));',
-        'float pillar = 1.0 - smoothstep(0.042, 0.055, abs(vBodyPos.z - 0.13));',
-        'float rearPost = abs(vBodyPos.z + 0.97 * vBodyPos.y - 1.23);',
-        'pillar = max(pillar, (1.0 - smoothstep(0.06, 0.085, rearPost)) * (1.0 - seal));',
-        'pane *= 1.0 - 0.88 * pillar;',
-        'outgoingLight = mix(outgoingLight, pane, glass);',
-        '#include <output_fragment>'
-      ].join('\n'));
-  }
-
-  /* Waits for the async jpeg colormap, then gives the lamp meshes their
-   * clean shape and swaps the whole car onto the inpainted colormap so the
-   * footprint blend matches the surrounding paint. Keeps the stock lamps
-   * when the colormap never arrives. */
-  function refineRearLamps(group) {
-    var parts = lampParts(group);
-    if (!parts) return;
-    pollColormap(parts, function (origTex) {
-      if (origTex.userData.lampFixCopy) return;   /* already refined */
-      shareLampPaint(parts, playerPaint);
-      swapToInpainted(group, parts, origTex);
-      /* Player car only: the paint material takes the seam-cleaned copy.
-         The lamps share that material (one skin), and the copy differs
-         from the inpainted colormap only at glass-seal bleed texels
-         inside the paint footprint, so the lens and brake lights are
-         unchanged. */
-      var entry = lampFixCache[origTex.uuid];
-      if (!entry) return;
-      if (!entry.seamTex) {
-        entry.seamTex = paintSeamColormap(entry.tex, parts.paint);
-        entry.seamTex.userData.lampFixCopy = true;
-      }
-      parts.paint.material.map = entry.seamTex;
-      parts.paint.material.needsUpdate = true;
-    });
-  }
-
   /* lampShader for a car whose paint geometry was moved into car space
    * (refineSharedLamps below): subtract the offset again so the lens
    * constants still land on the lamps. */
@@ -903,8 +724,8 @@
     };
   }
 
-  /* The same rear-lamp refinement as the player car, for the traffic and
-   * parked sedans built in vehicles.js. It runs at build time, not when
+  /* Rear-lamp refinement for the traffic and parked sedans built in
+   * vehicles.js, which still wear the scanned shell. It runs at build time, not when
    * the colormap arrives: world.js merges a parked car's same-material
    * meshes into one part right after the builder returns, and only a lamp
    * that already shares the body paint joins that part (the world
@@ -1222,254 +1043,288 @@
     return pool;
   }
 
-  /* Trace the packed shell once. The seams sit on the fixed panel edges
-   * just outside the detachable lid. Keep the surround out of the plate
-   * group so garage lettering only replaces the two plate faces. */
-  var rearTrimGeometry;
-  function rearTrim(model) {
-    if (rearTrimGeometry) return rearTrimGeometry;
-    var positions = [];
-    function append(geometry) {
-      var source = geometry.index ? geometry.toNonIndexed() : geometry;
-      var xyz = source.attributes.position.array;
-      for (var i = 0; i < xyz.length; i++) positions.push(xyz[i]);
-    }
-    function seam(points) {
-      var curve = new THREE.CatmullRomCurve3(points);
-      append(new THREE.TubeGeometry(curve, points.length * 2, 0.007, 6, false));
-    }
-    function rear(x, y) {
-      var hit = surfaceProbe(model, x, y, 3, -1);
-      return new THREE.Vector3(x, y, hit.z + 0.003);
-    }
-    var bumper = [], lid = [];
-    for (var i = -12; i <= 12; i++) {
-      bumper.push(rear(i * 0.06, 0.705));
-      lid.push(rear(i * 0.037, 0.785));
-    }
-    [-1, 1].forEach(function (side) {
-      var x = side * 0.48;
-      var edge = [rear(x, 0.81), rear(x, 0.94)];
-      x = side * 0.505;
-      edge.push(rear(x, 1.02));
-      for (var j = 0; j <= 9; j++) {
-        var ray = new THREE.Raycaster(new THREE.Vector3(x, 2, 2.095 - j * 0.05),
-          new THREE.Vector3(0, -1, 0));
-        var point = ray.intersectObject(model, true)[0].point;
-        point.y += 0.003;
-        edge.push(point);
+  /* Geometry that hugs the body: a plane whose vertices are projected onto
+   * the scanned shell with rays along its normal, so lamps, grille and
+   * plate follow the curved fascia instead of floating off it like boards.
+   * Rays that miss (the element reaches past the body) tuck the vertex
+   * behind the surface, where the body hides it. The shell is identical for
+   * every instance, so the projected geometry is cached per size. */
+  var decalCache = {};
+  var RAY = 0.6;      /* m each side of a piece that its rays search */
+  /* only the triangles of `mesh` that reach into `box` (world), sharing its
+     corners: a ray that stays in the box hits the same, without testing the
+     whole shell */
+  function within(mesh, box) {
+    var pos = mesh.geometry.attributes.position, index = mesh.geometry.index;
+    var count = index ? index.count : pos.count, keep = [];
+    var tri = new THREE.Box3(), corner = new THREE.Vector3();
+    for (var i = 0; i < count; i += 3) {
+      tri.makeEmpty();
+      for (var k = i; k < i + 3; k++) {
+        tri.expandByPoint(corner.fromBufferAttribute(pos, index ? index.getX(k) : k)
+          .applyMatrix4(mesh.matrixWorld));
       }
-      lid = side < 0 ? edge.reverse().concat(lid) : lid.concat(edge);
-    });
-    seam(lid);
-    seam(bumper);
-
-    /* A bevelled lip stands proud of the lettering on the curved bumper. */
-    var rim = new THREE.Shape();
-    rim.moveTo(-0.31, -0.105);
-    rim.lineTo(0.31, -0.105);
-    rim.lineTo(0.34, 0.105);
-    rim.lineTo(-0.34, 0.105);
-    var well = new THREE.Path();
-    well.moveTo(-0.27, -0.085);
-    well.lineTo(-0.27, 0.085);
-    well.lineTo(0.27, 0.085);
-    well.lineTo(0.27, -0.085);
-    rim.holes.push(well);
-    var frame = new THREE.ExtrudeGeometry(rim, {
-      depth: 0.061, bevelThickness: 0.006, bevelSize: 0.006, bevelSegments: 1
-    });
-    append(frame.translate(0, 0.545, 2.195));
-    rearTrimGeometry = new THREE.BufferGeometry();
-    rearTrimGeometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    rearTrimGeometry.computeVertexNormals();
-    return rearTrimGeometry;
+      if (!tri.intersectsBox(box)) continue;
+      for (var j = i; j < i + 3; j++) keep.push(index ? index.getX(j) : j);
+    }
+    var part = new THREE.BufferGeometry();
+    part.setAttribute('position', pos);
+    part.setIndex(keep);
+    var out = new THREE.Mesh(part, mesh.material);
+    out.matrixWorld.copy(mesh.matrixWorld);
+    return out;
   }
 
-  /* Under the plate, a few corners of the rear bumper take their colour from
-   * a dark spot of the picture and look like a hole. Give them the plain
-   * paint of those around them. */
-  function mendBumper(paint) {
-    var p = paint.geometry.attributes.position, uv = paint.geometry.attributes.uv;
-    for (var i = 0; i < p.count; i++) {
-      if (p.getZ(i) > 2.19 && Math.abs(p.getX(i)) < 0.12 && p.getY(i) < -0.3 &&
-          uv.getX(i) < 0.05) {
-        uv.setXY(i, 0.8258, 0.3867);
-        uv.needsUpdate = true;
-      }
-    }
-  }
-
-  /* The scan's glass and trim meet the paint along its triangles: teeth at the
-   * foot of the side windows and ragged windscreen posts. Cut the window
-   * mesh along a straight belt line, give what is below it to the paint, and
-   * stand a straight painted post beside the windscreen. In the skin's
-   * coordinates: */
-  var BELT = 0.237;                /* foot of the windows */
-  var POST = [                     /* a windscreen post, foot and head */
-    [0.65, 0.23, -0.9], [0.48, 0.61, -0.255]
-  ];
-  var POST_RADIUS = 0.032;
-  var windowCuts = null;
-
-  function cutWindows(glass, paint) {
-    function read(geo) {
-      var a = geo.attributes, index = geo.index, list = [];
-      for (var i = 0, n = index ? index.count : a.position.count; i < n; i++) {
-        var v = index ? index.getX(i) : i;
-        list.push([a.position.getX(v), a.position.getY(v), a.position.getZ(v),
-          a.normal.getX(v), a.normal.getY(v), a.normal.getZ(v), a.uv.getX(v), a.uv.getY(v)]);
-      }
-      return list;
-    }
-    /* the part of a polygon where d >= 0; the rest goes to `others` */
-    function cut(poly, d, others) {
-      var inside = [], rest = [];
-      poly.forEach(function (b, i) {
-        var a = poly[(i + poly.length - 1) % poly.length], da = d(a), db = d(b);
-        if (da * db < 0) {
-          var t = da / (da - db);
-          var m = a.map(function (v, k) { return v + t * (b[k] - v); });
-          inside.push(m);
-          rest.push(m);
-        }
-        if (db >= 0) inside.push(b);
-        if (db <= 0) rest.push(b);
-      });
-      if (rest.length >= 3 && rest.some(function (p) { return d(p) < 0; })) others.push(rest);
-      return inside.some(function (p) { return d(p) > 0; }) ? inside : [];
-    }
-    var kept = read(glass), polys = [], painted = [];
-    for (var t = 0; t < kept.length; t += 3) polys.push(kept.slice(t, t + 3));
-    [-1, 1].forEach(function (side) {
-      function flank(p) { return side * p[0] - 0.52; }
-      var left = [];
-      polys.forEach(function (poly) {
-        var part = cut(poly, flank, left);
-        if (part.length) part = cut(part, function (p) { return BELT - p[1]; }, left);
-        if (part.length) painted.push(part);
-      });
-      polys = left;
-    });
-    /* a straight post each side of the windscreen */
-    var posts = [];
-    [-1, 1].forEach(function (side) {
-      var foot = new THREE.Vector3(side * POST[0][0], POST[0][1], POST[0][2]);
-      var along = new THREE.Vector3(side * POST[1][0], POST[1][1], POST[1][2]).sub(foot);
-      var bar = new THREE.CylinderGeometry(POST_RADIUS, POST_RADIUS, along.length(), 10)
-        .toNonIndexed();
-      bar.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(
-        new THREE.Vector3(0, 1, 0), along.clone().normalize()));
-      bar.translate(foot.x + along.x / 2, foot.y + along.y / 2, foot.z + along.z / 2);
-      posts = posts.concat(read(bar));
-      bar.dispose();
-    });
-    function fan(list) {
-      var out = [];
-      list.forEach(function (poly) {
-        for (var i = 2; i < poly.length; i++) out.push(poly[0], poly[i - 1], poly[i]);
-      });
-      return out;
-    }
-    function build(list) {
-      var geo = new THREE.BufferGeometry();
-      [['position', 0, 3], ['normal', 3, 3], ['uv', 6, 2]].forEach(function (a) {
-        var array = [];
-        list.forEach(function (v) { for (var i = 0; i < a[2]; i++) array.push(v[a[1] + i]); });
-        geo.setAttribute(a[0], new THREE.Float32BufferAttribute(array, a[2]));
-      });
-      return geo;
-    }
-    /* what moves to the paint takes the colour of a plain bit of door */
-    var skin = read(paint), plain = skin[0], near = Infinity;
-    skin.forEach(function (v) {
-      var far = Math.pow(Math.abs(v[0]) - 0.78, 2) + v[1] * v[1] + v[2] * v[2];
-      if (far < near) { near = far; plain = v; }
-    });
-    var moved = fan(painted).concat(posts).map(function (v) { return v.slice(0, 6).concat(plain[6], plain[7]); });
-    return { glass: build(fan(polys)), paint: build(skin.concat(moved)) };
-  }
-
-  /* The windscreen's foot is as ragged where it meets the bonnet. As on the
-   * road, a black plastic cowl lies over the join. Across the car: x, then
-   * [y, z] of its front edge, its ridge and its back edge, on the skin. */
-  var COWL = [
-    [0, [0.228, -1.09], [0.258, -1.02], [0.285, -0.94]],
-    [0.2, [0.228, -1.09], [0.255, -1.02], [0.280, -0.94]],
-    [0.4, [0.218, -1.10], [0.236, -1.03], [0.270, -0.94]],
-    [0.55, [0.200, -1.07], [0.232, -0.98], [0.262, -0.88]],
-    [0.67, [0.205, -0.96], [0.237, -0.89], [0.250, -0.84]]
-  ];
-  var cowlGeometry = null;
-
-  function cowl(paint) {
-    if (!cowlGeometry) {
-      var across = COWL.slice(1).reverse().map(function (c) {
-        return [-c[0], c[1], c[2], c[3]];
-      }).concat(COWL);
-      var at = [];
-      var point = function (i, j) { at.push(across[i][0], across[i][j][0], across[i][j][1]); };
-      for (var i = 0; i + 1 < across.length; i++) {
-        for (var j = 1; j < 3; j++) {
-          point(i, j); point(i, j + 1); point(i + 1, j + 1);
-          point(i, j); point(i + 1, j + 1); point(i + 1, j);
-        }
-      }
-      cowlGeometry = new THREE.BufferGeometry();
-      cowlGeometry.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
-      cowlGeometry.computeVertexNormals();
-    }
-    var mesh = new THREE.Mesh(cowlGeometry, standard({ color: 0x08090a, roughness: 0.85 }));
-    mesh.name = 'cowl';
-    mesh.position.copy(paint.position);
-    mesh.castShadow = mesh.receiveShadow = true;
-    paint.parent.add(mesh);
-  }
-
-  function cleanWindows(model) {
-    var glass, paint;
+  function conformPlane(key, w, h, segW, segH, cx, cy, cz, nx, nz, out, model, sig, sweep) {
+    var cacheKey = sig + '|' + key;
+    var cached = decalCache[cacheKey];
+    if (cached) return cached.clone();
+    var n = new THREE.Vector3(nx, 0, nz).normalize();
+    var up = new THREE.Vector3(0, 1, 0);
+    var right = new THREE.Vector3().crossVectors(up, n).normalize();
+    var geo = new THREE.PlaneGeometry(w, h, segW, segH);
+    var pos = geo.attributes.position;
+    var ray = new THREE.Raycaster();
+    var v = new THREE.Vector3(), dir = n.clone().negate();
+    var target = null;
     model.traverse(function (o) {
-      if (o.isMesh && o.name === 'body') glass = o;
-      if (o.isMesh && o.name === 'body-paint') paint = o;
+      if (!target && o.isMesh && o.name === 'body-paint') target = o;
     });
-    if (!glass || !paint) return;
-    windowCuts = windowCuts || cutWindows(glass.geometry, paint.geometry);
-    /* a copy each: the lamp and normal passes write into it */
-    glass.geometry = windowCuts.glass.clone();
-    paint.geometry = windowCuts.paint.clone();
-    cowl(paint);
+    /* where each corner lies flat, and the space its ray crosses */
+    var flat = [], reach = new THREE.Box3();
+    for (var i = 0; i < pos.count; i++) {
+      v.set(cx, cy, cz)
+        .addScaledVector(right, pos.getX(i))
+        .addScaledVector(up, pos.getY(i) + (sweep || 0) * pos.getX(i));
+      flat.push(v.clone());
+      reach.expandByPoint(v.clone().addScaledVector(n, RAY));
+      reach.expandByPoint(v.clone().addScaledVector(n, -RAY));
+    }
+    var shell = target && !target.children.length ? within(target, reach.expandByScalar(0.01)) : target || model;
+    for (i = 0; i < pos.count; i++) {
+      v.copy(flat[i]);
+      ray.set(v.clone().addScaledVector(n, RAY), dir);
+      ray.far = 2 * RAY;
+      var hits = ray.intersectObject(shell, true);
+      if (hits.length) {
+        v.copy(hits[0].point).addScaledVector(n, out);
+      } else {
+        v.addScaledVector(n, -0.04);
+      }
+      pos.setXYZ(i, v.x, v.y, v.z);
+    }
+    geo.computeVertexNormals();
+    decalCache[cacheKey] = geo;
+    return geo.clone();
+  }
+
+  /* The starter car's nose, seated on the probed body surface so nothing
+   * projects like a block: shaped lenses in dark inset housings with
+   * reflectors and amber indicators, a grille opening with dark slats, a
+   * lower intake and a recessed plate mount. Every piece is
+   * conformPlane geometry, hugging the fascia, so the lamps and the plate
+   * sit flush from the side. The lens meshes keep the names the damage rig
+   * breaks, and the lens material keeps the emissive contract updateLights
+   * drives. Returns the lenses, their material and the lamp anchors with
+   * the nose contour, which the full body redesign that follows starts
+   * from (also left on group.userData.nose). */
+  function buildNose(group, model, probe, size, hp) {
+    hp = hp || {};
+    var frontZ = -size.z / 2;
+    var lampY = probe.lampL.y;
+    var sig = size.x.toFixed(2) + 'x' + size.z.toFixed(2) + 'x' + size.height.toFixed(2);
+    function decal(key, w, h, segW, segH, material, name, p, out, sweep) {
+      var mesh = new THREE.Mesh(
+        conformPlane(key, w, h, segW, segH, p.x, p.y, p.z, p.nx, p.nz, out, model, sig, sweep),
+        material);
+      mesh.name = name;
+      mesh.userData.onBody = true;     /* dents with the paint under it */
+      material.polygonOffset = true;
+      material.polygonOffsetFactor = -2;
+      material.polygonOffsetUnits = -2;
+      group.add(mesh);
+      return mesh;
+    }
+    function at(x, y) {
+      var hit = surfaceProbe(model, x, y, frontZ - 0.6, 1);
+      return hit ? { x: x, y: y, z: hit.z, nx: hit.nx, nz: hit.nz }
+        : { x: x, y: y, z: frontZ, nx: 0, nz: -1 };
+    }
+    var dark = standard({ color: 0x101214, roughness: 0.5, metalness: 0.4 });
+    var black = standard({ color: 0x0b0c0e, roughness: 0.7, metalness: 0.2 });
+    var slat = standard({ color: 0x24272b, roughness: 0.4, metalness: 0.6 });
+    var silver = standard({ color: 0xcfd4d8, roughness: 0.25, metalness: 0.9 });
+
+    /* the lens face: a rounded rectangle with a reflector band, drawn once;
+       dark glass by day, warmed by its emissive at night */
+    var lensCanvas = document.createElement('canvas');
+    lensCanvas.width = 128;
+    lensCanvas.height = 64;
+    var lc = lensCanvas.getContext('2d');
+    lc.clearRect(0, 0, 128, 64);
+    var grad = lc.createLinearGradient(0, 0, 0, 64);
+    grad.addColorStop(0, '#cdd8de');
+    grad.addColorStop(0.55, '#9fb0ba');
+    grad.addColorStop(1, '#5f6f7a');
+    lc.fillStyle = grad;
+    lc.beginPath();
+    if (lc.roundRect) lc.roundRect(2, 2, 124, 60, 16);
+    else lc.rect(2, 2, 124, 60);
+    lc.fill();
+    /* the bowl's top lip shadows the glass: the lamp reads recessed */
+    lc.fillStyle = 'rgba(16,22,26,0.6)';
+    lc.fillRect(6, 4, 116, 11);
+    lc.fillStyle = '#dfe8ee';
+    lc.fillRect(10, 28, 108, 6);
+    lc.fillStyle = '#7d8f9a';
+    lc.fillRect(10, 40, 108, 3);
+    var lensTexture = new THREE.CanvasTexture(lensCanvas);
+    lensTexture.colorSpace = THREE.SRGBColorSpace;
+    var lensMaterial = standard({
+      map: lensTexture, transparent: true,
+      emissive: hp.emissiveColor === undefined ? 0xfff6dd : hp.emissiveColor,
+      emissiveMap: lensTexture, emissiveIntensity: 1.2,
+      roughness: 0.12, metalness: 0.3, depthWrite: false
+    });
+    var amber = standard({ color: 0xffa030, emissive: 0xff8c1a,
+      emissiveIntensity: 0.35, roughness: 0.3 });
+
+    var pockets = RC.models.starterBody.front;
+    var lamps = [-1, 1].map(function (side) {
+      var p = side < 0 ? probe.lampL : probe.lampR;
+      var tag = side < 0 ? 'L' : 'R';
+      /* the plane's own x runs with the car's -x on the nose */
+      var sweep = -side * pockets.lamp.sweep;
+      /* dark housing a little larger than the lens reads as the inset bowl */
+      decal('housing' + tag, 0.33, 0.124, 8, 3, dark, 'lamp-housing_' + tag, p, 0.002, sweep);
+      decal('reflector' + tag, 0.29, 0.09, 8, 3, silver, 'lamp-reflector_' + tag, p, 0.003, sweep);
+      var lens = decal('lens' + tag, 0.29, 0.085, 8, 3, lensMaterial, 'headlight_' + tag, p, 0.004, sweep);
+      /* the amber indicator at the outer edge of the housing */
+      var ex = p.x + side * 0.138;
+      var edge = { x: ex, y: p.y + pockets.lamp.sweep * 0.138, z: p.z, nx: p.nx, nz: p.nz };
+      decal('indicator' + tag, 0.035, 0.085, 1, 2, amber, 'lamp-indicator_' + tag, edge, 0.005, sweep);
+      return lens;
+    });
+
+    /* grille opening between the lamps, with dark slats */
+    var g = at(0, probe.plateY + pockets.grille.y - pockets.plate.y);
+    decal('grille', 0.51, 0.10, 12, 3, black, 'grille', g, 0.002);
+    for (var s = -1; s <= 1; s++) {
+      var sp = { x: 0, y: g.y + s * 0.03, z: g.z, nx: g.nx, nz: g.nz };
+      decal('slat' + s, 0.47, 0.012, 12, 1, slat, 'grille-slat', sp, 0.004);
+    }
+    /* lower intake in the bumper */
+    var intake = at(0, probe.plateY + pockets.intake.y - pockets.plate.y);
+    decal('intake', 0.92, 0.072, 16, 2, black, 'lower-intake', intake, 0.002);
+    /* the dark floor of the front plate's recess */
+    var mount = { x: 0, y: probe.plateY, z: probe.plateFrontZ, nx: 0, nz: -1 };
+    var floor = decal('mount', 0.47, 0.15, 6, 2, dark, 'plate-mount', mount, 0.002);
+    /* no depth offset of its own: with one it covers the plate from any side */
+    floor.material = dark.clone();
+    floor.material.polygonOffset = false;
+
+    /* anchors and contour for the full body redesign that follows */
+    var contour = [];
+    [-0.42, -0.30, -0.15, 0, 0.15, 0.30, 0.42].forEach(function (f) {
+      [lampY, size.height * 0.24].forEach(function (y) {
+        var p = at(f * size.x, y);
+        contour.push({ x: p.x, y: p.y, z: p.z });
+      });
+    });
+    var anchors = {
+      lamps: [-1, 1].map(function (side) {
+        var p = side < 0 ? probe.lampL : probe.lampR;
+        return { side: side,
+          point: new THREE.Vector3(p.x, p.y, p.z),
+          normal: new THREE.Vector3(p.nx, 0, p.nz) };
+      }),
+      plate: { y: probe.plateY, z: probe.plateFrontZ },
+      grille: { y: g.y, z: g.z },
+      contour: contour
+    };
+    group.userData.nose = anchors;
+    return { lamps: lamps, lensMaterial: lensMaterial, anchors: anchors };
+  }
+
+  /* The starter car's own paint and glass (geometry: models/starter-body.js). */
+  function paintShader(shader) {
+    shader.vertexShader = 'varying vec3 vBodyPos;\n' +
+      shader.vertexShader.replace('#include <begin_vertex>',
+        '#include <begin_vertex>\nvBodyPos = position;');
+    shader.fragmentShader = 'varying vec3 vBodyPos;\nuniform float uPaintFill;\n' +
+      shader.fragmentShader.replace('#include <emissivemap_fragment>',
+        '#include <emissivemap_fragment>\n' +
+        /* the drive-in bay's fill light (js/workshop-lighting.js) */
+        'float fillLum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));\n' +
+        'totalEmissiveRadiance += diffuseColor.rgb * (clamp(0.7 - 0.4 * fillLum, 0.3, 0.7) * uPaintFill);')
+      .replace('#include <output_fragment>', reflection +
+        'float rim = 1.0 - smoothstep(0.0, 0.32, abs(ray.y - 0.16));\n' +
+        /* the roof, bonnet and boot catch the sky face-on too */
+        'float shine = 0.1 * smoothstep(0.0, 0.3, ray.y);\n' +
+        'outgoingLight = mix(outgoingLight * (0.68 + 0.28 * ray.y), env, coat + shine + 0.052 * rim * smoothstep(-0.18, 0.12, vBodyPos.y));\n' +
+        '#include <output_fragment>');
+  }
+
+  function paintMaterial(color) {
+    /* both faces: the inside shows through an open door */
+    var paint = standard({ color: color, roughness: 0.3, metalness: 0.15, side: THREE.DoubleSide });
+    var fill = paint.userData.paintFill = { value: 0 };
+    paint.onBeforeCompile = function (shader) {
+      paintShader(shader);
+      shader.uniforms.uPaintFill = fill;
+    };
+    paint.customProgramCacheKey = function () { return 'starterPaint'; };
+    return paint;
+  }
+
+  function glassShader(shader) {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <output_fragment>', reflection + [
+      'float glass = 1.0 - step(0.33, vMapUv.x);',
+      'vec3 pane = mix(outgoingLight * vec3(0.12, 0.2, 0.26), env, 0.06 + 1.45 * coat);',
+      'outgoingLight = mix(outgoingLight, pane, glass);',
+      '#include <output_fragment>'
+    ].join('\n'));
+  }
+
+  /* glass, black trim and chrome side by side, picked by uv.x */
+  function glassMaterial() {
+    var map = new THREE.DataTexture(new Uint8Array([
+      150, 168, 180, 255, 10, 11, 13, 255, 205, 210, 216, 255]), 3, 1);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.needsUpdate = true;
+    var material = standard({ map: map, roughness: 0.15, metalness: 0.4, side: THREE.DoubleSide });
+    material.onBeforeCompile = glassShader;
+    /* see-through glass always, not only when somebody is inside:
+       the cabin fittings show through the pane */
+    if (RC.models.vehicleGlass) RC.models.vehicleGlass.apply(material, 'position');
+    return material;
+  }
+
+  /* Puts the authored body in the place of the packed model's scanned one. */
+  function fitBody(model, color) {
+    var shape = RC.models.starterBody.build();
+    model.traverse(function (o) {
+      if (!o.isMesh) return;
+      var geometry = o.name === 'body' ? shape.glass : o.name === 'body-paint' ? shape.paint :
+        o.name.indexOf('taillight') === 0 ? shape.lamps : null;
+      if (!geometry) return;
+      o.geometry = geometry;
+      o.position.set(0, 0, 0);
+      if (o.name === 'body') {
+        o.material = glassMaterial();
+        o.userData.onBody = true;        /* seals and seams dent with the paint */
+      }
+      if (o.name === 'body-paint') o.material = paintMaterial(color);
+    });
   }
 
   function packedSedan(options) {
     options = options || {};
     var color = options.color === undefined ? 0x9e2a2b : options.color;
     var model = RC.assets.buildModel('sedan', {});
-    cleanWindows(model);
-    /* Per-instance paint: the prep-split body-paint mesh carries the body
-     * panels (colormap texels neutralized to gray at prep time), so the
-     * requested color multiplies them with the photo shading preserved.
-     * Materials are created per buildModel call, so the tint never leaks
-     * into other instances; a jpeg colormap still loading keeps the color
-     * (the runtime builder only resets its own 0xcccccc sentinel). */
-    model.traverse(function (o) {
-      if (o.isMesh && o.name === 'body-paint') {
-        o.material.color.set(color);
-        o.material.roughness = 0.3;    /* a tight sun highlight, not chalk */
-        mendBumper(o);
-      }
-      if (o.isMesh && o.name === 'body') {
-        o.material.onBeforeCompile = playerGlass;
-        /* see-through glass always, not only when somebody is inside:
-           the cabin fittings show through the pane */
-        if (RC.models.vehicleGlass) RC.models.vehicleGlass.apply(o.material, 'position');
-      }
-    });
-    /* The packed body carries taillight faces of its own (split out at
-     * prep time so traffic brake lights work). They are part of the body
-     * shell, so they stay in place as the player car's taillights: taking
-     * them out leaves a hole. One merged mesh carries both sides (brake
-     * lights always fire together; one mesh keeps the body-paint split
-     * draw-neutral). Named and lit below. */
+    fitBody(model, color);
+    /* One mesh carries both tail lamps: brake lights always fire
+     * together. Named and lit below. */
     var modelLamps = [];
     model.traverse(function (o) {
       if (o.isMesh && o.name.indexOf('taillight') === 0) modelLamps.push(o);
@@ -1495,8 +1350,11 @@
       pivot.position.copy(holder.position);
       var spin = new THREE.Group();
       spin.name = d[0] + '-spin';
-      while (holder.children.length) spin.add(holder.children[0]);
-      pivot.add(spin);
+      /* the scanned wheel gives its size, and authored parts take its place */
+      var scanned = new THREE.Box3().setFromObject(holder).getSize(new THREE.Vector3());
+      var parts = RC.models.starterDetail.wheel(scanned.y / 2, d[3] === 'left' ? -1 : 1);
+      parts.spin.forEach(function (part) { spin.add(part); });
+      pivot.add(spin, parts.caliper);
       model.add(pivot);
       model.remove(holder);
       model.updateMatrixWorld(true);
@@ -1513,7 +1371,9 @@
     packedFinish(group);
     var size = group.userData.size;
     var frontZ = -size.z / 2;
-    var lampY = size.height * 0.42;
+    /* the body's heights, from where packedFinish put it on the road */
+    var body = RC.models.starterBody, lift = model.position.y;
+    var lampY = body.front.lamp.y + lift, plateY = body.front.plate.y + lift;
 
     /* Lamps and plates sit ON the body surface, found by probing the
      * model with rays along Z: the bounding-box extremes float in front
@@ -1524,7 +1384,7 @@
       'x' + size.height.toFixed(2)];
     if (!probe) {
       probe = probeCache[size.x.toFixed(2) + 'x' + size.z.toFixed(2) +
-        'x' + size.height.toFixed(2)] = measureProbe(model, size, lampY);
+        'x' + size.height.toFixed(2)] = measureProbe(model, size, lampY, plateY);
     }
 
     /* Headlights: emissive lamps plus two spotlights, parameters pinned by
@@ -1532,20 +1392,9 @@
      * is narrow and aimed down the road so the beam pools on the asphalt
      * instead of washing the signal heads hanging over it. */
     var hp = (RC.data && RC.data.atmosphere && RC.data.atmosphere.headlights) || {};
-    var lampMaterial = standard({
-      color: 0xfff4d6,
-      emissive: hp.emissiveColor === undefined ? 0xfff6dd : hp.emissiveColor,
-      emissiveIntensity: 1.2,
-      roughness: 0.2
-    });
-    var headlights = [-1, 1].map(function (side) {
-      var p = side < 0 ? probe.lampL : probe.lampR;
-      var lamp = box(group, 0.30, 0.13, 0.05, lampMaterial,
-        p.x + p.nx * 0.02, p.y, p.z + p.nz * 0.02,
-        side < 0 ? 'headlight_L' : 'headlight_R');
-      lamp.rotation.y = Math.atan2(p.nx, p.nz);
-      return lamp;
-    });
+    var nose = buildNose(group, model, probe, size, hp);
+    var lampMaterial = nose.lensMaterial;
+    var headlights = nose.lamps;
     var spots = [-1, 1].map(function (side) {
       var p = side < 0 ? probe.lampL : probe.lampR;
       var spot = new THREE.SpotLight(
@@ -1591,7 +1440,7 @@
     group.userData.updateLights();
 
     var tailMaterial = standard({
-      color: 0x8f0f18, emissive: 0xff1828, emissiveIntensity: 1.0, roughness: 0.25
+      color: 0x4a060c, emissive: 0x7a0a12, emissiveIntensity: 1.0, roughness: 0.15, metalness: 0.3
     });
     tailMaterial.side = THREE.DoubleSide;
     var taillights = modelLamps.map(function (lamp) {
@@ -1621,24 +1470,29 @@
     shadow.rotation.x = -Math.PI / 2;
     shadow.position.y = 0.04;
     shadow.renderOrder = 1;
+    shadow.userData.lodPersistent = true;   /* the far copy has none */
     group.add(shadow);
 
     var plates = new THREE.Group();
     plates.name = 'license_plates';
-    var plateMaterialForCar = plateMaterial(options.plate || 'RC 01', 0.44 / 0.28);
-    var frontPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.28), plateMaterialForCar);
+    var plateMaterialForCar = plateMaterial(options.plate || 'RC 01', 0.44 / 0.13);
+    /* flush on its recessed mount, offset in depth so it never flickers */
+    plateMaterialForCar.polygonOffset = true;
+    plateMaterialForCar.polygonOffsetFactor = -4;
+    plateMaterialForCar.polygonOffsetUnits = -4;
+    var frontPlate = new THREE.Mesh(conformPlane('plate', 0.44, 0.13, 4, 2,
+      0, probe.plateY, probe.plateFrontZ, 0, -1, 0.004, model,
+      size.x.toFixed(2) + 'x' + size.z.toFixed(2) + 'x' + size.height.toFixed(2)),
+      plateMaterialForCar);
     frontPlate.name = 'license_plate_front';
-    frontPlate.position.set(0, probe.plateY, probe.plateFrontZ - 0.01);
-    frontPlate.rotation.y = Math.PI;
+    frontPlate.userData.onBody = true;
     plates.add(frontPlate);
-    var trim = new THREE.Mesh(rearTrim(model), standard({ color: 0x30282a, roughness: 0.55 }));
-    trim.name = 'rear-panel-trim';
-    group.add(trim);
     if (RC.models.exhaustTips) RC.models.exhaustTips.fit(group);
     var rearPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.54, 0.17),
       plateMaterial(options.plate || 'RC 01', 0.54 / 0.17));
     rearPlate.name = 'license_plate_rear';
-    rearPlate.position.set(0, 0.545, 2.244);
+    rearPlate.position.set(0, body.plates.rear.y + lift,
+      body.plates.rear.z + 0.006 + model.position.z);
     plates.add(rearPlate);
     group.add(plates);
 
@@ -1647,9 +1501,41 @@
     group.userData.headlightSpots = spots;
     group.userData.taillights = taillights;
     group.userData.licensePlate = plates;
-    smoothPaintNormals(model);
-    refineRearLamps(group);
+    fitSignals(group, model, body.plates.rear);
     return group;
+  }
+
+  /* The lamps at the tail other than the red ones, and the plate's own.
+     userData.signals(reversing) lights them. The indicators stay dark: the
+     driver has no way to say where he will turn. */
+  function fitSignals(group, model, plate) {
+    var shape = RC.models.starterBody.build();
+    function lens(name, geometry, color, emissive) {
+      var mesh = new THREE.Mesh(geometry, standard({ color: color, emissive: emissive,
+        emissiveIntensity: 0, roughness: 0.15, metalness: 0.2, side: THREE.DoubleSide }));
+      mesh.name = name;
+      mesh.userData.onBody = true;
+      model.add(mesh);
+      return mesh;
+    }
+    var reverse = lens('lamp-reverse', shape.reverse, 0xd9dde2, 0xffffff);
+    lens('lamp-indicator_left', shape.indicatorLeft, 0xc96a10, 0xff8c1a);
+    lens('lamp-indicator_right', shape.indicatorRight, 0xc96a10, 0xff8c1a);
+    var reflectors = lens('reflectors', shape.reflectors, 0x8c0d12, 0xff2018);
+    reflectors.material.emissiveIntensity = 0.12;
+    var light = standard({ color: 0xcfd4da, emissive: 0xfff3dc, emissiveIntensity: 0 });
+    [-0.13, 0.13].forEach(function (x) {
+      var mesh = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.014, 0.016), light);
+      mesh.name = 'plate-light';
+      mesh.position.set(x, plate.y + 0.096, plate.z + 0.018);
+      /* on the body, not among the plates: those are all lettered */
+      mesh.userData.onBody = true;
+      model.add(mesh);
+    });
+    group.userData.signals = function (reversing) {
+      reverse.material.emissiveIntensity = reversing ? 0.9 : 0;
+      light.emissiveIntensity = headlightsAreOn() ? 1 : 0;
+    };
   }
 
   function sedan(options) {
@@ -1661,6 +1547,13 @@
    * sedans, applied at build time so parked-car merging carries it. */
   sedan.refineSharedLamps = refineSharedLamps;
   /* the painted windscreen post of each side, foot and head at +x */
-  sedan.windscreenPost = { ends: POST, radius: POST_RADIUS };
+  sedan.windscreenPost = RC.models.starterBody.post;
+  /* where the side windows sit, for rolling one down (vehicle-glass.js):
+     the belt line under them, the B-pillar behind the front pane, and the
+     windscreen post's foot and lean ahead of it */
+  sedan.glassLine = RC.models.starterBody.glassLine;
   sedan.fairFlanks = fairFlanks;
+  /* the shaped nose: lenses, housings, grille, intake and plate mount */
+  sedan.buildNose = buildNose;
+  sedan.conformPlane = conformPlane;
 }());

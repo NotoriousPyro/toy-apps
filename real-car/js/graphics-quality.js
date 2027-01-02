@@ -1,5 +1,6 @@
 /* Graphics preferences are ceilings in Auto and exact choices in Manual.
-   Only preferences persist. A slow scene never overwrites the user's choices. */
+   A profile (js/graphics-profiles.js) is exact too, and keeps the player's
+   changes to it apart from those. Only preferences persist. A slow scene never overwrites the user's choices. */
 window.RC = window.RC || {};
 RC.graphicsQuality = (function () {
   'use strict';
@@ -19,32 +20,80 @@ RC.graphicsQuality = (function () {
     [0.7,  0, 0, 0, 0, 0, 0, 0],
     [0.5,  0, 0, 0, 0, 0, 0, 0]
   ];
+  var profiles = RC.graphicsProfiles || {};
   var listeners = [], level = 0, startLevel = 0, preset = null;
   var settings = defaults(), effective, fps = null;
   var last = null, elapsed = 0, frames = 0, slow = 0, fast = 0, recovery = 8, probing = false;
+  /* session only: after the driver dropped the GL context, the extras that
+     can overload a marginal machine stay off until the player chooses a
+     profile again. The saved choice is never touched. */
+  var capped = false;
 
   var previous = 0, trial = null, rejected = 0, settle = 0;
+  /* ms: a frame this long counts only as one of a run of them, so that a
+     hitch or two says nothing; a longer gap than the other is no frame */
+  var LONG = 500, RUN = 3, BREAK = 10000;
+  var longs = 0;
+  /* the shadows coming and going shows: each time they had to go again, they
+     wait twice as long to come back, whatever the rest recovers in */
+  var shadowsBack = false, shadowWait = 0;
 
   function defaults() {
     return { mode: 'auto', scale: 1, shadows: 'high', mirrors: 'high',
       reflections: 'high', spill: 'high', particles: 'high', scenery: 'high', distance: 'high' };
   }
 
-  function merge(patch) {
+  function choose(into, patch) {
     if (!patch) return;
-    if (patch.mode === 'manual' || patch.mode === 'auto') settings.mode = patch.mode;
-    if (Number.isFinite(patch.scale)) settings.scale = Math.max(0.5, Math.min(1, patch.scale));
+    if (Number.isFinite(patch.scale)) into.scale = Math.max(0.5, Math.min(1, patch.scale));
     names.forEach(function (name) {
-      if (values.indexOf(patch[name]) >= 0) settings[name] = patch[name];
+      if (values.indexOf(patch[name]) >= 0) into[name] = patch[name];
     });
   }
 
-  function apply() {
-    var row = steps[settings.mode === 'manual' ? 0 : level];
-    effective = { mode: settings.mode, scale: Math.min(settings.scale, row[0]) };
-    names.forEach(function (name, i) {
-      effective[name] = values[Math.min(values.indexOf(settings[name]), row[i + 1])];
+  function isMode(mode) {
+    return mode === 'auto' || mode === 'manual' || Object.prototype.hasOwnProperty.call(profiles, mode);
+  }
+
+  function merge(saved) {
+    if (!saved) return;
+    if (isMode(saved.mode)) settings.mode = saved.mode;
+    choose(settings, saved);
+    Object.keys(profiles).forEach(function (name) {
+      if (!saved[name]) return;
+      settings[name] = {};
+      choose(settings[name], saved[name]);
     });
+  }
+
+  /* what the page shows as chosen, in the mode that is on */
+  function chosen() {
+    var profile = profiles[settings.mode];
+    if (!profile) return settings;
+    var view = Object.assign(defaults(), profile, settings[settings.mode]);
+    view.mode = settings.mode;
+    return view;
+  }
+
+  function apply() {
+    var want = chosen(), row = steps[want.mode === 'auto' ? level : 0];
+    effective = { mode: want.mode, scale: Math.min(want.scale, row[0]) };
+    names.forEach(function (name, i) {
+      effective[name] = values[Math.min(values.indexOf(want[name]), row[i + 1])];
+    });
+    /* what Ultra has above High, each with the feature it refines, which
+       keeps its off, low and high for everything else */
+    var ultra = want.mode === 'ultra';
+    effective.longRange = ultra && effective.distance === 'high' && effective.scenery === 'high';
+    effective.fineTextures = ultra && effective.scenery === 'high';
+    effective.fineShadows = ultra && effective.shadows === 'high';
+    effective.nativeClarity = ultra;
+    if (capped) {
+      effective.longRange = false;
+      effective.fineTextures = false;
+      effective.fineShadows = false;
+      effective.nativeClarity = false;
+    }
     listeners.forEach(function (fn) { fn(effective); });
   }
 
@@ -82,7 +131,10 @@ RC.graphicsQuality = (function () {
 
   function set(patch) {
     preset = null;
-    merge(patch);
+    capped = false;   /* an explicit choice retries the full profile */
+    if (isMode(patch.mode)) settings.mode = patch.mode;
+    var mode = settings.mode;
+    choose(profiles[mode] ? settings[mode] || (settings[mode] = {}) : settings, patch);
     try { window.localStorage.setItem(key, JSON.stringify(settings)); } catch (e) {}
     restart();
   }
@@ -91,19 +143,26 @@ RC.graphicsQuality = (function () {
     level = startLevel;
     recovery = 8;
     probing = false;
-    set(defaults());
+    shadowWait = 0;
+    shadowsBack = false;
+    settings = defaults();
+    set({});
   }
 
   function sample(now, active) {
-    if (!active) { if (trial) restart(); else clear(); return; }
+    if (!active) { longs = 0; if (trial) restart(); else clear(); return; }
     var dt = now - last;
-    if (last === null || dt <= 0 || dt > 500) {
+    if (last === null || dt <= 0 || dt > BREAK) {
       if (trial && last !== null) restart();
       clear();
       last = now;
       return;
     }
     last = now;
+    longs = dt > LONG ? longs + 1 : 0;
+    if (longs && longs < RUN) return;
+    /* the pixels asked for are not there yet: nothing to judge them by */
+    if (trial && RC.qualitySchedule && RC.qualitySchedule.waiting('ratio')) return;
     if (settle > 0) { settle -= dt; return; }
     elapsed += dt;
     frames++;
@@ -148,8 +207,13 @@ RC.graphicsQuality = (function () {
       level = next;
       // A failed recovery probe should not keep repeating in the same scene.
       if (probing) recovery = Math.min(32, recovery * 2);
+      if (shadowsBack && !steps[level][1]) {
+        shadowWait = Math.max(16, shadowWait * 2);
+        shadowsBack = false;
+      }
       probing = false;
-    } else if (fast >= recovery && level > 0) {
+    } else if (level > 0 && fast >= (returnsShadows() ? Math.max(recovery, shadowWait) : recovery)) {
+      if (returnsShadows()) shadowsBack = true;
       rejected = 0;
       level--;
       while (level && steps[level][0] < 1 && steps[level][0] >= settings.scale) level--;
@@ -162,13 +226,23 @@ RC.graphicsQuality = (function () {
     settle = 300;
   }
 
+  function returnsShadows() { return !steps[level][1] && !!steps[level - 1][1]; }
+
+  /* frames of the next ms say nothing of how fast the game runs */
+  function hold(ms) { settle = Math.max(settle, ms); }
+
   return {
-    init: init, sample: sample, set: set, reset: reset,
+    init: init, sample: sample, set: set, reset: reset, hold: hold,
+    /* the driver dropped the context: cap the extras for this session so the
+       restore comes back at a profile the machine can sustain */
+    degrade: function () { if (!capped) { capped = true; apply(); } },
+    /* re-notify every consumer, so GPU resources are rebuilt (context restore) */
+    refresh: function () { apply(); },
     onChange: function (fn) {
       listeners.push(fn);
       if (effective) fn(effective);
     },
-    get settings() { return settings; },
+    get settings() { return chosen(); },
     get effective() { return effective; },
     get fps() { return fps; },
     get preset() { return preset; },

@@ -74,9 +74,10 @@ RC.snowTracks = (function () {
   ].join('\n');
 
   function snowOn(m) {
-    if (!m || m.userData.roadSnow === m.onBeforeCompile) return;
+    if (!m) return;
     RC.snowCover.patch(m);
-    if (m.userData.snow !== m.onBeforeCompile) return;   /* takes none */
+    /* takes none, or has its lanes already */
+    if (!RC.snowCover.carries(m, '|snow') || RC.snowCover.carries(m, '|road')) return;
     var covered = m.onBeforeCompile, key = m.customProgramCacheKey;
     m.onBeforeCompile = function (shader, renderer) {
       covered.call(this, shader, renderer);
@@ -86,7 +87,6 @@ RC.snowTracks = (function () {
         shader.fragmentShader.replace(LAY, ROAD + '\n' + LAY);
     };
     m.customProgramCacheKey = function () { return key.call(this) + '|road'; };
-    m.userData.snow = m.userData.roadSnow = m.onBeforeCompile;
     m.needsUpdate = true;
   }
 

@@ -8,6 +8,7 @@ RC.flightGuide = (function () {
   'use strict';
 
   var SHOW_MS = 8000;
+  var HELI_UP = 4, PLANE_UP = 30;   /* m, where the flying tip comes */
   var told = {}, line = null;
 
   /* the key bound to an action, as it is printed on it */
@@ -31,7 +32,7 @@ RC.flightGuide = (function () {
     var turn = k.left + ' ' + k.right;
     if (kind === 'heli') {
       if (stage === 'board') return 'Hold ' + k.up + ' to lift off; let go to hover. All flying controls: Pause, Controls.';
-      if (stage === 'up') return k.power + ' forward, ' + k.slow + ' slow, ' + turn + ' bank, ' + k.yaw + ' swing the nose.';
+      if (stage === 'up') return k.power + ' forward, ' + k.slow + ' slow, ' + turn + ' bank, ' + k.yaw + ' pivot on the spot.';
       return 'To land: stop over the spot, then hold ' + k.down + ' gently.';
     }
     if (stage === 'board') {
@@ -46,8 +47,10 @@ RC.flightGuide = (function () {
   /* called each frame he flies, height m above the ground */
   function update(c, height) {
     var kind = c.kind === 'heli' ? 'heli' : c.mesh.userData.jet ? 'jet' : 'plane';
+    /* a helicopter can hover and pivot as soon as its skids are clear */
+    var up = kind === 'heli' ? HELI_UP : PLANE_UP;
     var stage = c.grounded ? (Math.abs(c.speed) < 1 ? 'board' : null) :
-      height > 20 && c.climb < -1 && height < 60 ? 'down' : height > 30 ? 'up' : null;
+      height > 20 && c.climb < -1 && height < 60 ? 'down' : height > up ? 'up' : null;
     if (!stage || told[kind + stage] || !RC.hudNotices) return;
     told[kind + stage] = true;
     var touch = !window.matchMedia('(hover:hover) and (pointer:fine)').matches;

@@ -1,11 +1,12 @@
 /* Real Car — js/models/structural-parts.js: the porch posts and piers of
- * the homes, one by one, and what they carry. A timber post splinters and
+ * the homes, and the supports of a street house's entrance (its userData.porch,
+ * from js/models/buildings.js), one by one, and what they carry. A timber post splinters and
  * leaves a jagged stump; a brick pier cracks off a course or two up and
  * comes down in bricks. What the post carried goes to the others, which
  * then break more easily; with enough of them gone the porch roof (or the
  * beam) tips and falls.
  *
- * RC.structuralParts.posts(home) -> [{ x, z, r, joules, gone }] in the
+ * RC.structuralParts.posts(home) -> [{ x, z, r, hung, joules, gone }] in the
  *   house's own frame: what stands, for whatever collides with it
  * .walls(home)            what stops a car there, if not one box, or null
  * .gone(home, i)          true once post i is broken
@@ -25,6 +26,10 @@ RC.structuralParts = (function () {
   /* posts as js/models/buildings.js puts them up, and the box of what
      tips when they go: [x0, x1, y0, y1, z0, z1]. */
   function plan(home) {
+    var porch = home.userData.porch;
+    if (porch) {
+      return { posts: porch.posts, roof: porch.roof, hinge: porch.hinge, tip: porch.tip, sink: porch.sink };
+    }
     var p = home.userData.plan, x = p.front.x, z = p.front.z;
     var F = home.userData.floorY, top = F + 2.9;
     function row(xs, at, r, y1, brick) {
@@ -75,7 +80,7 @@ RC.structuralParts = (function () {
   }
 
   function usable(home) {
-    return home && home.name === 'home' && home.userData.plan;
+    return home && (home.name === 'home' && home.userData.plan || home.name === 'house' && home.userData.porch);
   }
 
   /* how much of the porch each standing post carries, 1 as built */
@@ -146,7 +151,7 @@ RC.structuralParts = (function () {
 
   function breakPost(s, i, dir) {
     var home = s.home, post = s.posts[i];
-    var taken = RC.buildingDamage.fold(home, 'post' + i,
+    var taken = RC.buildingDamage.fold(home, 'post' + i, post.box ||
       [post.x - post.r - 0.06, post.x + post.r + 0.06, post.y0 - 0.02, post.y1 + 0.02,
         post.z - post.r - 0.06, post.z + post.r + 0.06]);
     if (!taken) return false;
@@ -154,19 +159,27 @@ RC.structuralParts = (function () {
     /* the timber is the last material met going up: trim, not pier */
     var high = taken.meshes.reduce(function (a, b) { return b.top > a.top ? b : a; });
     var low = taken.meshes.reduce(function (a, b) { return b.bottom < a.bottom ? b : a; });
-    var stump = post.brick ? 0.42 : 0.3, cut = post.y0 + stump;
-    var w = post.brick ? 0.62 : 0.17;
-    var foot = mesh(paint(length(w, post.y0, cut + (post.brick ? 0 : 0.18), 0, post.brick ? 0.09 : 0.3),
-      low.geometry), low.material, home);
-    foot.position.set(post.x, (post.y0 + cut + (post.brick ? 0 : 0.18)) / 2, post.z);
+    /* one hung on the wall comes off whole and leaves no stump */
+    var stump = post.hung ? 0 : post.brick ? 0.42 : 0.3, cut = post.y0 + stump;
+    var w = post.w || (post.brick ? 0.62 : 0.17);
     s.scraps = s.scraps || [];
-    s.scraps.push(foot);
+    if (!post.hung) {
+      var top = cut + (post.brick ? 0 : 0.18);
+      var foot = mesh(paint(length(w, post.y0, top, 0, post.brick ? 0.09 : 0.3), low.geometry), low.material, home);
+      foot.position.set(post.x, (post.y0 + top) / 2, post.z);
+      s.scraps.push(foot);
+    }
     home.updateWorldMatrix(true, false);
     var push = new THREE.Vector3(dir.x, 0, dir.z);
     if (push.lengthSq() < 1e-6) push.set(0, 0, -1);
     push.normalize();
-    var from = post.brick ? 1.14 : cut;
-    var shaft = mesh(paint(length(post.brick ? 0.34 : w, from, post.y1, 0.26, 0), high.geometry),
+    /* a street house's support has the wall right behind it: it falls outwards */
+    if (post.box) {
+      var out = new THREE.Vector3(0, 0, 1).applyQuaternion(home.getWorldQuaternion(new THREE.Quaternion()));
+      if (push.dot(out) < 0) push.addScaledVector(out, -2 * push.dot(out));
+    }
+    var from = post.brick ? post.y0 + 1.14 : cut;
+    var shaft = mesh(paint(length(post.brick && !post.w ? 0.34 : w, from, post.y1, 0.26, 0), high.geometry),
       high.material, RC.core.scene);
     taken.meshes.forEach(function (m) { m.geometry.dispose(); });
     shaft.position.copy(world(home, post.x, (from + post.y1) / 2, post.z));
@@ -292,7 +305,7 @@ RC.structuralParts = (function () {
       if (!usable(home)) return [];
       var s = stateOf(home);
       return s.posts.map(function (p, i) {
-        return { x: p.x, z: p.z, r: p.r, joules: resist(home, i), gone: !!s.gone[i] };
+        return { x: p.x, z: p.z, r: p.r, hung: !!p.hung, joules: resist(home, i), gone: !!s.gone[i] };
       });
     },
     walls: walls,

@@ -1,117 +1,86 @@
-/* Real Car — js/models/exhaust-flames.js: a highly tuned car spits short
- * jets of flame from its tailpipes on a hard upshift and when the throttle
- * is snapped shut. Stock and mildly tuned cars stay clean.
+/* Real Car — js/models/exhaust-flames.js: a highly tuned car spits pulses of
+ * flame from its tailpipes on a hard upshift and when the throttle is snapped
+ * shut after a hard pull. Stock and mildly tuned cars stay clean, cruising
+ * never pops and a wreck is quiet. The pulse itself is drawn by
+ * js/models/exhaust-plume.js from each outlet's own axis and bore.
  *
- * RC.models.exhaustFlames = { update(dt), burning() -> jets showing }
- * js/car.js calls update once per frame. It reads RC.tuningEngine.state and
- * hangs the jets on the 'exhaust-outlet' nodes of exhaust-tips.js, so they
- * move with the car. */
+ * RC.models.exhaustFlames = { update(dt), burning() -> outlets showing,
+ *   bursts() -> bursts started (the LAN counter), pulses() -> ignition
+ *   pulses fired, on(mesh) -> { pop, update, clear, burning } for a friend's
+ *   car on a LAN }
+ * js/car.js calls update once per frame. Intensity, duration and the uneven
+ * secondary bursts after a lift come from the recent load, the rpm, the
+ * fitted parts and the boost; each pulse, at its onset, calls
+ * RC.audio.exhaustPop(mesh, intensity, rpm) once when that exists. */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
 
 RC.models.exhaustFlames = (function () {
   'use strict';
 
-  var TUNED = 1.3;          /* full-boost pull at 4500 rpm, stock = 1 */
   var HARD = 0.8;           /* throttle that counts as hard driven */
   var SHIFT_RPM = 2800, LIFT_RPM = 3000;
   var REST = 0.45;          /* s at least between two bursts */
-  var POP = 0.09;           /* s one jet lasts */
-  var LENGTH = 0.6;         /* m, a full jet */
+  var MIN_TUNE = 1.05;      /* torque factor at 4500 rpm below which nothing pops */
+  var FULL_TUNE = 1.3;      /* …and at which a pulse is at full strength */
 
-  var seen = { shifts: 0, load: 0, rpm: 0 };
-  var car = null, jets = [], queue = [], age = 0, rest = 0, strength = 1, made = 0;
-  var shapes = null, pool = null;
+  var seen = { shifts: 0, load: 0, rpm: 0, hold: 0 };
+  var car = null, handle = null, queue = [], age = 0, rest = 0;
+  var made = 0, fired = 0, seed = 1;
 
-  /* a tongue of flame along +z: narrow at the mouth, full, then a point,
-     its colour fading out to nothing */
-  function tongue(radius, length, from, to, solid) {
-    var outline = [[0.45, 0], [1, 0.22], [0.8, 0.45], [0.35, 0.72], [0, 1]].map(function (q) {
-      return new THREE.Vector2(q[0] * radius, q[1] * length);
-    });
-    var g = new THREE.LatheGeometry(outline, 10).rotateX(Math.PI / 2);
-    var p = g.attributes.position, rgba = [];
-    var a = new THREE.Color(from), b = new THREE.Color(to), c = new THREE.Color();
-    for (var i = 0; i < p.count; i++) {
-      var t = Math.max(0, Math.min(1, p.getZ(i) / length));
-      c.copy(a).lerp(b, t);
-      rgba.push(c.r, c.g, c.b, solid * (1 - t));
+  function rand() {
+    seed = seed * 16807 % 2147483647;
+    return (seed - 1) / 2147483646;
+  }
+
+  /* how far this build is past stock, 0..1 */
+  function tune(engine) {
+    var t = engine.torque(4500, 1);
+    return Math.max(0, Math.min(1, (t - MIN_TUNE) / (FULL_TUNE - MIN_TUNE)));
+  }
+
+  /* 0..1 from the tune, the revs and the boost right now */
+  function intensity(engine, s) {
+    var rpm = Math.max(0, Math.min(1, (s.rpm - 2000) / 4000));
+    var boost = Math.max(0, Math.min(1, s.boost || 0));
+    return tune(engine) * Math.min(1, 0.45 + 0.35 * rpm + 0.3 * boost);
+  }
+
+  function duration(power) { return 0.07 + 0.09 * power; }
+
+  function pop(at, power) {
+    queue.push({ at: at, power: power, dur: duration(power), fired: false });
+  }
+
+  /* one sharp pulse on a shift; a lift adds uneven secondaries behind it */
+  function burst(power, lifted) {
+    made++;
+    rest = REST;
+    age = 0;
+    queue = [];
+    pop(0, power);
+    if (lifted) {
+      var n = 1 + Math.floor(power * 2.4 * rand()), at = 0;
+      for (var k = 0; k < n; k++) {
+        at += 0.05 + 0.2 * rand();
+        pop(at, power * (0.45 + 0.55 * rand()));
+      }
     }
-    g.setAttribute('color', new THREE.Float32BufferAttribute(rgba, 4));
-    return g;
   }
 
-  function build() {
-    function paint(blend) {
-      return new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false,
-        blending: blend, side: THREE.DoubleSide, fog: false, toneMapped: false });
-    }
-    shapes = [
-      /* solid enough to show against a sunlit road */
-      [tongue(0.11, LENGTH, 0xff8418, 0xd82000, 0.6), paint(THREE.NormalBlending)],
-      [tongue(0.065, LENGTH * 0.6, 0xfff3c0, 0xffa020, 1), paint(THREE.AdditiveBlending)],
-      [tongue(0.04, LENGTH * 0.25, 0xbcd4ff, 0x6080ff, 1), paint(THREE.AdditiveBlending)]
-    ];
-    pool = [glowDisc(0.65, 0xff8a30, 0.45), paint(THREE.AdditiveBlending)];
-  }
-
-  /* the warm glow on the road. Painted, not a light: one more light in the
-     scene rebuilds every shader and freezes the game */
-  function glowDisc(radius, colour, solid) {
-    var g = new THREE.CircleGeometry(radius, 20).rotateX(-Math.PI / 2);
-    var c = new THREE.Color(colour), rgba = [];
-    for (var i = 0; i < g.attributes.position.count; i++) {
-      rgba.push(c.r, c.g, c.b, i ? 0 : solid);     /* the first is the centre */
-    }
-    g.setAttribute('color', new THREE.Float32BufferAttribute(rgba, 4));
-    return g;
-  }
-
-  /* under one outlet; drop: how far the outlet is above the road */
-  function glow(drop) {
-    var mesh = new THREE.Mesh(pool[0], pool[1]);
-    mesh.name = 'exhaust-glow';
-    mesh.position.set(0, 0.1 - drop, 0.3);
-    mesh.raycast = function () {};
-    mesh.userData.weaponEffect = true;
-    return mesh;
-  }
-
-  function jet() {
-    var group = new THREE.Group();
-    shapes.forEach(function (s, i) {
-      var mesh = new THREE.Mesh(s[0], s[1]);
-      mesh.renderOrder = 2 + i;        /* the hot core over the orange */
-      mesh.raycast = function () {};
-      mesh.userData.weaponEffect = true;
-      group.add(mesh);
-    });
-    group.name = 'exhaust-flame';
-    return group;
+  function sound(mesh, power, rpm) {
+    if (RC.audio && RC.audio.exhaustPop) RC.audio.exhaustPop(mesh, power, rpm);
   }
 
   function out() {
-    jets.forEach(function (j) { j.visible = j.userData.glow.visible = false; });
-    queue.length = 0;
+    queue = [];
+    if (handle) handle.hide();
   }
 
   function fit(mesh) {
-    jets.forEach(function (j) {
-      [j, j.userData.glow].forEach(function (m) { if (m.parent) m.parent.remove(m); });
-    });
-    jets = [];
+    if (handle) handle.clear();
     car = mesh;
-    if (!shapes) build();
-    mesh.updateWorldMatrix(true, true);
-    var road = mesh.getWorldPosition(new THREE.Vector3()).y;
-    mesh.traverse(function (o) {
-      if (o.name !== 'exhaust-outlet') return;
-      var j = jet();
-      j.userData.glow = glow(o.getWorldPosition(new THREE.Vector3()).y - road);
-      j.visible = j.userData.glow.visible = false;
-      o.add(j, j.userData.glow);
-      jets.push(j);
-    });
+    handle = RC.models.exhaustPlume ? RC.models.exhaustPlume.mount(mesh) : null;
   }
 
   /* the car he drives with its engine running, or null */
@@ -122,95 +91,90 @@ RC.models.exhaustFlames = (function () {
     return mesh && RC.car.health.state(mesh) === 'ok' ? mesh : null;
   }
 
-  /* pops: seconds from now at which a jet shows */
-  function burst(pops, power) {
-    made++;
-    rest = REST;
-    age = 0;
-    strength = power;
-    queue = pops;
-  }
-
   function update(dt) {
     var engine = RC.tuningEngine;
     if (!engine) return;
     var s = engine.state, mesh = running();
-    var shifted = s.shifts !== seen.shifts && s.shift === 'up' && seen.load > HARD &&
-      seen.rpm > SHIFT_RPM;
-    var lifted = seen.load > HARD && s.load === 0 && seen.rpm > LIFT_RPM;
+    var shifted = s.shifts !== seen.shifts && s.shift === 'up' &&
+      seen.hold > HARD && seen.rpm > SHIFT_RPM;
+    var lifted = seen.hold > HARD && s.load === 0 && seen.rpm > LIFT_RPM;
     seen.shifts = s.shifts;
-    seen.load = s.load;
     seen.rpm = s.rpm;
+    seen.hold = Math.max(s.load, seen.hold - dt * 1.5);   /* the recent load */
     rest -= dt;
     if (!mesh) {
       out();
+      car = null;
       return;
     }
-    if ((shifted || lifted) && rest <= 0 && engine.torque(4500, 1) >= TUNED) {
-      if (mesh !== car) fit(mesh);
-      if (shifted) burst([0], 1);
-      else burst([0.03, 0.17, 0.33], 0.8);
+    var power = intensity(engine, s);
+    if ((shifted || lifted) && rest <= 0 && power > 0.05) {
+      if (mesh !== car || !handle) fit(mesh);
+      burst(power, lifted && !shifted);
     }
-    if (!queue.length) return;
+    if (!queue.length) {
+      if (handle && car === mesh) handle.hide();
+      return;
+    }
     if (mesh !== car) {
       out();
       return;
     }
     age += dt;
-    var since = -1;
-    queue.forEach(function (at) { if (age >= at && age < at + POP) since = age - at; });
-    if (age >= queue[queue.length - 1] + POP) {
-      out();
+    var active = null;
+    queue.forEach(function (p) {
+      if (!p.fired && age >= p.at) {
+        p.fired = true;
+        fired++;                                     /* one ignition pulse */
+        sound(mesh, p.power, s.rpm);
+      }
+      if (age >= p.at && age < p.at + p.dur) active = p;
+    });
+    var last = queue[queue.length - 1];
+    if (!active) {
+      if (age >= last.at + last.dur) out();
+      else if (handle) handle.hide();
       return;
     }
-    var on = since >= 0;
-    var size = on ? strength * (1 - 0.6 * since / POP) : 0;
-    jets.forEach(function (j) {
-      j.visible = j.userData.glow.visible = on;
-      if (!on) return;
-      j.scale.set(0.8 + 0.4 * Math.random(), 0.8 + 0.4 * Math.random(),
-        size * (0.8 + 0.4 * Math.random()));
-      j.rotation.z = Math.random() * 6.3;
-    });
+    if (!handle) fit(mesh);
+    if (!handle) return;
+    var speed = RC.car && RC.car.state ? Math.abs(RC.car.state.speed || 0) : 0;
+    handle.light((age - active.at) / active.dur, active.power,
+      Math.min(0.3, speed * 0.015));
   }
 
-  /* one burst at a time on another car's pipes: a friend's, on a LAN */
+  /* one pulse at a time on another car's pipes: a friend's, on a LAN */
   function on(mesh) {
-    if (!shapes) build();
-    mesh.updateWorldMatrix(true, true);
-    var road = mesh.getWorldPosition(new THREE.Vector3()).y, own = [], left = 0;
-    var outlets = [];
-    mesh.traverse(function (o) { if (o.name === 'exhaust-outlet') outlets.push(o); });
-    outlets.forEach(function (o) {
-      var j = jet();
-      j.userData.glow = glow(o.getWorldPosition(new THREE.Vector3()).y - road);
-      j.visible = j.userData.glow.visible = false;
-      o.add(j, j.userData.glow);
-      own.push(j);
-    });
-    function show(v) {
-      own.forEach(function (j) { j.visible = j.userData.glow.visible = v; });
-    }
+    var handle = RC.models.exhaustPlume ? RC.models.exhaustPlume.mount(mesh) : null;
+    var left = 0, power = 0.8, dur = duration(0.8), running = false;
     return {
-      pop: function () { left = POP; },
+      pop: function (intensity) {
+        power = Math.max(0, Math.min(1, intensity == null ? 0.8 : intensity));
+        dur = duration(power);
+        left = dur;
+        running = true;
+        fired++;
+        sound(mesh, power);                          /* rpm unknown remotely */
+        if (handle) handle.light(0, power, 0);
+      },
       update: function (dt) {
-        if (!left) return;
-        if (left < 0) { left = 0; return show(false); }
-        show(true);
-        own.forEach(function (j) { j.rotation.z = Math.random() * 6.3; });
+        if (!running) return;
+        if (left < 0) { running = false; left = 0; if (handle) handle.hide(); return; }
         /* shown for one frame at least, however long the frame */
         left -= dt;
         if (left <= 0) left = -1e-9;
+        else if (handle) handle.light(1 - left / dur, power, 0);
       },
-      clear: function () { left = 0; show(false); },
-      burning: function () { return own.filter(function (j) { return j.visible; }).length; }
+      clear: function () { running = false; left = 0; if (handle) handle.hide(); },
+      burning: function () { return handle ? handle.burning() : 0; }
     };
   }
 
   return {
     on: on,
     bursts: function () { return made; },
+    pulses: function () { return fired; },
     update: update,
-    burning: function () { return jets.filter(function (j) { return j.visible; }).length; }
+    burning: function () { return handle ? handle.burning() : 0; }
   };
 })();

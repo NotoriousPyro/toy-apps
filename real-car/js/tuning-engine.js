@@ -4,11 +4,19 @@
  * slowly; the pressure it makes is held down by the wastegate and is lost
  * at once when the throttle shuts, as for the moment of a gear change.
  * Bigger stages spool later, slower and longer and pull harder at the top. Boost heats the intake air and costs pull unless an
- * intercooler carries the heat off. A stock car gives exactly 1.
+ * intercooler carries the heat off. Long hard running under heavy boost
+ * also soaks the engine itself; past a point that takes some of the boost
+ * away until it cools, which a bigger radiator and an oil cooler hold off.
+ * Nothing is damaged. A stock car gives exactly 1.
  *
  * RC.tuningEngine = {
  *   use(parts)      the driven car's { slot: partId } (js/garage.js)
- *   step(dt, rpm, load, gear) -> factor on the stock pull (js/car.js)
+ *   step(dt, rpm, load, gear, shiftTime, speed) -> factor on the stock pull
+ *                   (js/car.js); shiftTime: s the box takes for a change;
+ *                   speed: m/s, the air through the coolers
+ *   hardRun(parts, seconds, speed) -> { heat (0..1), lost (0..1 of the
+ *                   boost), recovery (s) } after that long flat out from cold
+ *   cooling(parts)  share of that heat its radiator and oil cooler leave
  *   torque(rpm, boost, parts) -> the same factor for any parts, cold
  *   curve(parts)    [{ rpm, torque, boost }] at full throttle, for previews
  *   airflow(rpm, load, boost) -> 0..1, what the intake draws
@@ -16,6 +24,7 @@
  *   state           live { parts, rpm, load, gear, boost (0..1, the pressure), bar,
  *                   rotor (0..1 of top speed), flow (0..1, intake air),
  *                   valve (pressure stored at the last closing), heat (0..1),
+ *                   soak (0..1, the engine's own heat),
  *                   turbo, shifts, shift ('up'|'down'|null, the last one),
  *                   releases } — shifts and releases only count up, so
  *                   sounds and effects see each one by comparing
@@ -63,14 +72,22 @@ RC.tuningEngine = (function () {
   /* Share of the charge heat each cooler lets through. */
   var COOLING = { 'intercooler-sports': 0.5, 'intercooler-race': 0.2 };
   var HEAT_TAU = 12, HEAT_FADE = 0.35;
+  /* the engine's own heat. HEAVY: the boost gain that soaks it fully;
+     SHARE: of that heat each cooling part lets through; AIR: how much of it
+     the wind takes at AIR_FULL m/s; RISE and FALL: s to build and to shed;
+     FROM: the heat the engine takes without loss; FADE: of the boost gain
+     lost when fully soaked */
+  var HEAVY = 0.5, RISE_TAU = 25, FALL_TAU_SOAK = 30, AIR = 0.3, AIR_FULL = 30, RECOVER_AIR = 20;
+  var SOAK_FROM = 0.35, SOAK_FADE = 0.4;
+  var SHARE = { 'radiator-sports': 0.7, 'oilcooler-sports': 0.75, 'oilcooler-race': 0.6 };
   var FALL_TAU = 0.12, FILL_TAU = 0.06;  /* s, pressure in the intake pipes */
   /* rotor speed at which the wastegate holds full pressure; above it the
      rotor and the air still gain with the revs */
   var REG = 0.85;
-  var SHIFT_CUT = 0.18;      /* s the throttle is shut for a gear change */
+  var SHIFT_CUT = 0.18;      /* s the throttle is shut for a change, if not told */
   var STAGES = { 'turbo-stage-1': 1, 'turbo-stage-2': 2, 'turbo-stage-3': 3 };
 
-  var state = { rpm: 700, load: 0, gear: 1, boost: 0, bar: 0, heat: 0, turbo: false,
+  var state = { rpm: 700, load: 0, gear: 1, boost: 0, bar: 0, heat: 0, soak: 0, turbo: false,
     rotor: 0, flow: 0, valve: 0, shifts: 0, shift: null, releases: 0 };
   var fitted = {}, built = '{}', cut = 0;
 
@@ -100,14 +117,44 @@ RC.tuningEngine = (function () {
     return s * s * (3 - 2 * s);
   }
 
-  function torque(rpm, boost, parts, heat) {
+  /* share of the engine's heat the cooling parts leave in it */
+  function cooling(parts) {
+    return (SHARE[parts.radiator] || 1) * (SHARE[parts.oilcooler] || 1);
+  }
+
+  /* what the engine is heading for at this boost and road speed */
+  function soakAt(parts, t, boost, speed) {
+    var wind = 1 - AIR * clamp(speed / AIR_FULL, 0, 1);
+    return boost * Math.min(1, t.gain / HEAVY) * cooling(parts) * wind;
+  }
+
+  /* s in which the engine sheds heat, quicker with cooling and wind */
+  function shedTau(parts, speed) {
+    return FALL_TAU_SOAK * cooling(parts) / (1 + speed / RECOVER_AIR);
+  }
+
+  function soakLoss(soak) {
+    return SOAK_FADE * clamp((soak - SOAK_FROM) / (1 - SOAK_FROM), 0, 1);
+  }
+
+  function hardRun(parts, seconds, speed) {
+    var t = turboOf(parts);
+    var heat = t ? soakAt(parts, t, 1, speed) * (1 - Math.exp(-seconds / RISE_TAU)) : 0;
+    return { heat: heat, lost: soakLoss(heat),
+      recovery: heat > SOAK_FROM ? shedTau(parts, speed) * Math.log(heat / SOAK_FROM) : 0 };
+  }
+
+  function torque(rpm, boost, parts, heat, soak) {
     parts = parts || fitted;
     var sum = 1;
     for (var slot in parts) {
       if (CURVES[parts[slot]]) sum += at(CURVES[parts[slot]], rpm);
     }
     var t = turboOf(parts);
-    if (t) sum += t.gain * boost * (1 - HEAT_FADE * (heat || 0)) - t.off * (1 - boost);
+    if (t) {
+      sum += t.gain * boost * (1 - HEAT_FADE * (heat || 0)) * (1 - soakLoss(soak || 0)) -
+        t.off * (1 - boost);
+    }
     return sum;
   }
 
@@ -134,18 +181,18 @@ RC.tuningEngine = (function () {
     fitted = parts || {};
     state.parts = fitted;
     var now = JSON.stringify(fitted);
-    if (now !== built) { still(); state.heat = 0; built = now; }
+    if (now !== built) { still(); state.heat = state.soak = 0; built = now; }
     state.turbo = !!fitted.turbo;
   }
 
-  function step(dt, rpm, load, gear) {
+  function step(dt, rpm, load, gear, shiftTime, speed) {
     var t = turboOf(fitted);
     var lifted = state.load > 0.5 && load <= 0;
     var shifted = gear !== state.gear;
     if (shifted) {
       state.shift = gear > state.gear ? 'up' : 'down';
       state.shifts++;
-      cut = SHIFT_CUT;
+      cut = shiftTime || SHIFT_CUT;
     }
     if (lifted || shifted) state.valve = state.boost;
     if (lifted && state.valve > 0.3) state.releases++;
@@ -166,20 +213,23 @@ RC.tuningEngine = (function () {
       var cool = COOLING[fitted.intercooler];
       var hot = state.boost * (cool === undefined ? 1 : cool);
       state.heat += (hot - state.heat) * (1 - Math.exp(-dt / HEAT_TAU));
+      var target = soakAt(fitted, t, state.boost, speed || 0);
+      var lag = target > state.soak ? RISE_TAU : shedTau(fitted, speed || 0);
+      state.soak += (target - state.soak) * (1 - Math.exp(-dt / lag));
       state.bar = state.boost * t.bar;
     }
-    return torque(rpm, state.boost, fitted, state.heat);
+    return torque(rpm, state.boost, fitted, state.heat, state.soak);
   }
 
   function reset() {
     still();
     state.rpm = 700;
-    state.load = state.heat = 0;
+    state.load = state.heat = state.soak = 0;
     state.gear = 1;
     state.shift = null;
   }
 
   return { state: state, use: use, step: step, torque: function (rpm, boost, parts) {
     return torque(rpm, boost, parts);
-  }, curve: curve, airflow: airflow, reset: reset };
+  }, curve: curve, hardRun: hardRun, cooling: cooling, airflow: airflow, reset: reset };
 })();

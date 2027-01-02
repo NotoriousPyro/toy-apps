@@ -4,6 +4,7 @@ RC.emergencyLighting = (function () {
   'use strict';
   var beams = [], mounts = new WeakMap(), range = 19, budget = 2;
   var nearest, second, nearD, nextD;
+  var lent = false;           /* the second lamp is someone else's for now */
   var forward = new THREE.Vector3(), side = new THREE.Vector3();
 
   function init(scene) {
@@ -17,20 +18,19 @@ RC.emergencyLighting = (function () {
       scene.add(lamp, lamp.target);
       beams.push(lamp);
     }
-    /* A hidden lamp costs no lighting pass at all. app.js builds the
-       shaders for every number of lamps while loading (eachCount), so
-       changing it in play, by hand or by itself, only swaps programs. */
+    /* A hidden lamp costs no lighting pass at all, but a change in their
+       number needs other shaders for all that is lit, and what has joined
+       the town since loading may not have them yet: the game would stand
+       still while they are built. So in play a lamp over the budget only
+       goes dark; lamps leave and return while he is not driving. */
     if (RC.effectsQuality) RC.effectsQuality.onChange(function (q) {
       budget = q.spill === 2 ? beams.length : q.spill;
-      show(budget);
+      if (!RC.app || RC.app.getState() !== 'play') show(budget);
     });
   }
 
   function show(count) {
-    beams.forEach(function (lamp, n) {
-      lamp.visible = n < count;
-      if (n >= count) lamp.intensity = 0;
-    });
+    beams.forEach(function (lamp, n) { lamp.visible = n < count; });
   }
 
   /* Run work() with the scene lit as by each number of lamps that is not
@@ -54,7 +54,31 @@ RC.emergencyLighting = (function () {
   }
 
   function clear() {
-    for (var i = 0; i < beams.length; i++) beams[i].intensity = 0;
+    for (var i = 0; i < beams.length; i++) if (!lent || i !== 1) beams[i].intensity = 0;
+  }
+
+  /* The second lamp for another light (warhead-light.js), which sets all of
+     it but its place in the scene; null where there is none to spare. The
+     roof lamps set theirs afresh every frame they use it. */
+  function borrow() {
+    if (budget < 2 || beams.length < 2) return null;
+    lent = true;
+    var lamp = beams[1];
+    lamp.userData.own = lamp.userData.own || { angle: lamp.angle, penumbra: lamp.penumbra, decay: lamp.decay };
+    return lamp;
+  }
+
+  function giveBack() {
+    if (!lent) return;
+    lent = false;
+    Object.assign(beams[1], beams[1].userData.own);
+  }
+
+  /* Play stops: the lamps go out, and what the budget took or gave back
+     while he drove is done now. */
+  function rest() {
+    clear();
+    show(budget);
   }
 
   /* The packed vehicle and its distant twin share the same lamp materials. */
@@ -117,8 +141,8 @@ RC.emergencyLighting = (function () {
   }
 
   function update() {
-    if (!budget) return;
     clear();
+    if (!budget) return;
     nearest = second = null;
     nearD = nextD = 46 * 46;
     var p = RC.player.state, fleet = RC.traffic.vehicles, blocks = RC.police.roadblocks;
@@ -131,7 +155,7 @@ RC.emergencyLighting = (function () {
     var phase = RC.daycycle.phase;
     var dark = (phase.from === 'night' ? 1 - phase.blend : 0) +
       (phase.to === 'night' ? phase.blend : 0);
-    var two = beams.length > 1 && budget > 1;
+    var two = beams.length > 1 && budget > 1 && !lent;
     var split = second && nextD < nearD + 180;
     var sign = two && !split ? -1 :
       emitter(nearest).name.indexOf('red') >= 0 ? -1 : 1;
@@ -143,6 +167,6 @@ RC.emergencyLighting = (function () {
     }
   }
 
-  return { init: init, clear: clear, update: update, eachCount: eachCount, withCount: withCount,
+  return { init: init, borrow: borrow, giveBack: giveBack, rest: rest, update: update, eachCount: eachCount, withCount: withCount,
     get count() { return beams.length; } };
 })();

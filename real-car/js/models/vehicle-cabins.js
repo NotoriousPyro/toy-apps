@@ -4,24 +4,30 @@
  *
  * RC.vehicleCabins = {
  *   fit(model, kind)   model is a roadCars.build(kind): clears its glass,
- *                      puts a cabin behind it and a crew on the seats
+ *                      puts a cab behind a lorry's and returns its seats
+ *                      (models/vehicle-crew.js)
  *   update()           once a frame: who sits in what
+ *   board(mesh)        seats the crew of a vehicle outside the traffic
  * }
  * Needs three.js and models/road-cars.js, sedan-parts.js. */
 window.RC = window.RC || {};
 RC.vehicleCabins = (function () {
   'use strict';
 
+  var SEATING = 2;           /* ms of a frame of play for seating crews */
   var SEEN = '0.4';          /* how much of a pane is left over the cabin */
   var KINDS = {
-    van: { shirt: 0x4a6072, seat: [0.485, 0.05], crew: 1 },
-    cruiser: { shirt: 0x17233d, seat: [0.485, 0.05], crew: 2 },
+    sedan: { seat: [0.485, 0.05], role: 'civilian', crew: 1 },
+    hatch: { seat: [0.485, 0.05], role: 'civilian', crew: 1 },
+    coupe: { seat: [0.485, 0.05], role: 'civilian', crew: 1 },
+    estate: { seat: [0.485, 0.05], role: 'civilian', crew: 1 },
+    van: { seat: [0.485, 0.05], role: 'courier', crew: 1 },
+    cruiser: { seat: [0.485, 0.05], role: 'officer', crew: 2 },
     /* the cabs: height and place of the seat, of the dash */
-    ambulance: { shirt: 0x2f6b4a, seat: [0.95, -0.9], dash: -1.5, wide: 0.46, crew: 2 },
-    firetruck: { shirt: 0x8a6a1f, seat: [1.28, -2.05], dash: -2.85, wide: 0.55, crew: 2 }
+    ambulance: { seat: [0.95, -0.9], dash: -1.5, wide: 0.46, role: 'paramedic', crew: 2 },
+    firetruck: { seat: [1.28, -2.05], dash: -2.85, wide: 0.55, role: 'firefighter', crew: 2 }
   };
-  var shapes = {}, cloth = null, fitted = [], next = 0;
-  var left = null;           /* the crew of the car he sits in */
+  var shapes = {}, cloth = null, next = 0, made = 0;
 
   /* the road cars keep their windows in two corners of their atlas */
   function clearGlass(shader, thin) {
@@ -87,7 +93,64 @@ RC.vehicleCabins = (function () {
     return m;
   }
 
-  /* somebody sitting, the origin on the seat under him, facing -Z */
+  function cab(k) {
+    var y = k.seat[0], z = k.seat[1], w = k.wide, dark = 0x191e24, seat = 0x59606b;
+    var list = [
+      [w * 3.8, 0.06, z - k.dash + 0.5, 0, y - 0.42, (z + k.dash) / 2 + 0.2, dark],
+      [w * 3.8, 0.75, 0.08, 0, y - 0.05, z + 0.42, dark],
+      [w * 3.6, 0.22, 0.26, 0, y + 0.08, k.dash, dark],
+      [0.05, 0.05, 0.3, -w, y + 0.2, z - 0.55, dark, 0.5]
+    ];
+    /* a round wheel, its rim where the driver's hands are */
+    var wheel = RC.models.driveByArm.WHEEL;
+    for (var n = 0; n < 28; n++) {
+      var a = n / 28 * Math.PI * 2, up = Math.sin(a) * wheel.r;
+      list.push([0.04, 0.04, 0.035, -w + Math.cos(a) * wheel.r,
+        y + wheel.y + up * Math.cos(wheel.tilt), z + wheel.z + up * Math.sin(wheel.tilt), dark]);
+    }
+    [-w, w].forEach(function (x) {
+      list.push([0.46, 0.12, 0.46, x, y - 0.08, z, seat],
+        [0.46, 0.62, 0.11, x, y + 0.27, z + 0.24, seat, 0.12],
+        [0.26, 0.16, 0.11, x, y + 0.68, z + 0.29, seat, 0.12]);
+    });
+    return list;
+  }
+
+  function fit(model, kind) {
+    var k = KINDS[kind], body = k && model.getObjectByName('body');
+    if (!body) return;
+    model.userData.cabinKind = kind;
+    see(body.material);
+    var x = k.wide || 0.4;
+    if (k.dash !== undefined) model.add(mesh('cab-' + kind, function () { return cab(k); }, 'cab-interior'));
+    var crew = [], first = made++;
+    for (var i = 0; RC.models.vehicleCrew && i < k.crew; i++) {
+      var one = RC.models.vehicleCrew.seat(k.role, first % 2 ^ i, !i);
+      one.position.set(i ? x : -x, k.seat[0], k.seat[1]);
+      model.add(one);
+      crew.push(one);
+    }
+    return crew;
+  }
+
+  function seats(crew, on) {
+    var built = false;
+    if (!RC.models.vehicleCrew) return built;
+    for (var i = 0; i < crew.length; i++) built = RC.models.vehicleCrew.show(crew[i], on) || built;
+    return built;
+  }
+
+  /* the car he drives shows him himself (drive-by-arm.js): whoever sat in it
+     is out of it for good */
+  function taken() {
+    var ps = RC.player && RC.player.state;
+    if (!ps || ps.mode !== 'driving') return null;
+    var mesh = (ps.car && ps.car.mesh) || (RC.car && RC.car.mesh);
+    if (mesh && mesh.crew && RC.models.vehicleCrew) mesh.crew.forEach(RC.models.vehicleCrew.vacate);
+    return mesh;
+  }
+
+  /* the pilot: somebody sitting, the origin on the seat under him, facing -Z */
   function sitter(shirt) {
     var skin = 0xb98265, hair = 0x2a1d14, legs = 0x252a33;
     return [
@@ -101,56 +164,6 @@ RC.vehicleCabins = (function () {
       [0.07, 0.07, 0.09, 0.2, 0.27, -0.36, skin],
       [0.34, 0.14, 0.44, 0, 0.03, -0.2, legs]
     ];
-  }
-
-  function cab(k) {
-    var y = k.seat[0], z = k.seat[1], w = k.wide, dark = 0x191e24, seat = 0x59606b;
-    var list = [
-      [w * 3.8, 0.06, z - k.dash + 0.5, 0, y - 0.42, (z + k.dash) / 2 + 0.2, dark],
-      [w * 3.8, 0.75, 0.08, 0, y - 0.05, z + 0.42, dark],
-      [w * 3.6, 0.22, 0.26, 0, y + 0.08, k.dash, dark],
-      [0.34, 0.04, 0.04, -w, y + 0.24, z - 0.42, dark],
-      [0.34, 0.04, 0.04, -w, y + 0.34, z - 0.47, dark],
-      [0.04, 0.14, 0.04, -w - 0.17, y + 0.29, z - 0.45, dark],
-      [0.04, 0.14, 0.04, -w + 0.17, y + 0.29, z - 0.45, dark],
-      [0.05, 0.05, 0.3, -w, y + 0.2, z - 0.55, dark, 0.5]
-    ];
-    [-w, w].forEach(function (x) {
-      list.push([0.46, 0.12, 0.46, x, y - 0.08, z, seat],
-        [0.46, 0.62, 0.11, x, y + 0.27, z + 0.24, seat, 0.12],
-        [0.26, 0.16, 0.11, x, y + 0.68, z + 0.29, seat, 0.12]);
-    });
-    return list;
-  }
-
-  function fit(model, kind) {
-    var k = KINDS[kind], body = k && model.getObjectByName('body');
-    if (!body) return;
-    see(body.material);
-    var x = k.wide || 0.4;
-    if (k.dash !== undefined) model.add(mesh('cab-' + kind, function () { return cab(k); }, 'cab-interior'));
-    else if (RC.models.sedanParts && RC.models.sedanParts.cabin) model.add(RC.models.sedanParts.cabin(model));
-    var crew = [];
-    for (var i = 0; i < k.crew; i++) {
-      var one = mesh('crew-' + kind, function () { return sitter(k.shirt); }, 'cabin-crew');
-      one.position.set(i ? x : -x, k.seat[0], k.seat[1]);
-      one.visible = false;
-      model.add(one);
-      crew.push(one);
-    }
-    return crew;
-  }
-
-  function seat(crew, on) {
-    for (var i = 0; i < crew.length; i++) crew[i].visible = on;
-  }
-
-  /* the car he drives shows him himself (drive-by-arm.js), not a crew */
-  function occupy(crew) {
-    if (left && left !== crew) left = null;
-    if (!crew) return;
-    left = crew;
-    seat(crew, false);
   }
 
   /* a pilot, made the first time somebody flies the thing */
@@ -167,19 +180,22 @@ RC.vehicleCabins = (function () {
   }
 
   function update() {
-    var traffic = RC.traffic && RC.traffic.vehicles, mine = null, i, v;
-    if (RC.car && RC.car.contactVehicles && RC.player && RC.player.state.mode === 'driving') {
-      var own = RC.car.contactVehicles()[0];
-      if (own && own.own) mine = own.mesh;
-    }
-    /* few change in a frame: look at a handful each time */
+    var traffic = RC.traffic && RC.traffic.vehicles, mine = taken(), i, v;
+    /* few change in a frame: look at a handful each time. Seating a crew for
+       the first time builds it, so building shares the frame's spare time:
+       at the start of a drive one crew a frame, not a town's at once. Looking
+       costs nothing, so who has got out is hidden as soon as ever */
     if (traffic && traffic.length) {
-      for (i = 0; i < Math.min(8, traffic.length); i++) {
-        v = traffic[next++ % traffic.length];
-        if (v.mesh && v.mesh !== mine && v.mesh.crew) seat(v.mesh.crew, !v.parked && !v.dead && !v.driverOut && !v.officerDown);
-      }
+      var look = function (until) {
+        var left = Math.min(8, traffic.length), built = false;
+        do {
+          v = traffic[next++ % traffic.length];
+          if (v.mesh && v.mesh !== mine && v.mesh.crew) built = seats(v.mesh.crew, !v.parked && !v.dead && !v.driverOut && !v.officerDown) || built;
+        } while (--left && !(built && until && performance.now() >= until));
+      };
+      if (RC.frameBudget) RC.frameBudget.run(SEATING, look);
+      else look();
     }
-    occupy(mine && mine.crew || null);
     var flying = RC.flight && RC.flight.craft;
     if (RC.flight && RC.flight.crafts) {
       RC.flight.crafts().forEach(function (c) {
@@ -189,5 +205,10 @@ RC.vehicleCabins = (function () {
     }
   }
 
-  return { fit: fit, update: update };
+  /* everybody aboard, for a vehicle that is not in the traffic */
+  function board(mesh) {
+    if (mesh.crew) seats(mesh.crew, true);
+  }
+
+  return { fit: fit, update: update, board: board };
 })();

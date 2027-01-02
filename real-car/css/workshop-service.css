@@ -1,0 +1,79 @@
+/* Real Car — css/workshop-service.css: the illustrated service, plate and
+ * paint views (js/workshop-service.js). The condition card reads as a
+ * workshop job sheet: a ruled header, the car under a studio light, and
+ * figures on precise dividers. Same dark metal as css/workshop.css. */
+
+/* the condition card in the right pane (a drawer on a phone) */
+.ws-svc-card { display: flex; flex-direction: column; gap: 8px; border: 1px solid #2e353f;
+  background: linear-gradient(180deg, #1a1e24, #121519); padding: 10px 12px; border-radius: 2px; }
+.ws-svc-card > .ws-caption { margin: 0 0 2px; padding-bottom: 5px; color: #cfd6de;
+  border-bottom: 2px solid #ffc94d; letter-spacing: 0.14em; }
+.ws-svc-top { display: flex; align-items: center; gap: 12px; }
+.ws-svc-condition { font-size: 34px; font-weight: 700; line-height: 1; color: #fff;
+  font-variant-numeric: tabular-nums; min-width: 96px; }
+.ws-svc-bar { flex: 1; height: 6px; border-radius: 0; background: #232a33;
+  border: 1px solid #333b46; overflow: hidden; }
+.ws-svc-bar-fill { height: 100%; width: 100%; border-radius: 0;
+  background: linear-gradient(90deg, #f5b01e, #ffd479); transition: width 0.25s; }
+.ws-svc-low .ws-svc-bar-fill { background: linear-gradient(90deg, #c4552f, #ff8f6a); }
+/* the car under the bay's studio light, on a ruled diagram field */
+.ws-svc-art { position: relative; margin: 2px 0; color: #cfd6de; border: 1px solid #2e353f;
+  background: radial-gradient(ellipse at 50% 18%, #242c36, #101318 75%); padding: 10px 8px 6px; }
+.ws-svc-car svg, .ws-svc-marks svg { display: block; width: 100%; height: auto; }
+.ws-svc-marks { position: absolute; left: 8px; right: 8px; top: 10px; bottom: 6px; pointer-events: none; }
+.ws-svc-scratches path { stroke: #c4552f; stroke-width: 0.5; stroke-linecap: round;
+  fill: none; opacity: 0.9; }
+/* the sheet's figures, each on its own rule */
+.ws-svc-wear, .ws-svc-repair { display: block; border-top: 1px solid #262d36; padding: 6px 0 2px;
+  font-variant-numeric: tabular-nums; }
+.ws-svc-wear { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;
+  color: #9aa3ad; }
+.ws-svc-repair { font-size: 15px; font-weight: 700; color: #ffd479; text-align: right; }
+.ws-svc-repair-off { color: #9aa3ad; font-weight: 600; }
+
+/* the plate preview, the same cream and bold text as the car's plate, with
+ * its two screws: it is mounted on the job sheet like the car's own plate */
+.ws-services .ws-plate { flex: 1 1 100%; }
+.ws-plate .ws-ico { display: none; }
+.ws-services .ws-plate .ws-btn { white-space: normal; flex: 0 0 76px; min-height: 40px; padding: 4px 8px; }
+.ws-plate #garage-plate-input { flex: 1; width: 0; min-width: 0; letter-spacing: 0.04em; font-size: 14px; padding: 8px 6px; }
+.ws-svc-plate { display: flex; align-items: center; color: #111;
+  background: radial-gradient(circle at 9px 50%, #a89f8c 2px, rgba(0, 0, 0, 0) 2.6px),
+    radial-gradient(circle at calc(100% - 9px) 50%, #a89f8c 2px, rgba(0, 0, 0, 0) 2.6px), #f4f1e8;
+  border: 2px solid #222; border-radius: 3px; padding: 6px 14px; min-width: 96px;
+  min-height: 34px; justify-content: center; }
+.ws-svc-plate-text { font-size: 15px; font-weight: 700; letter-spacing: 0.08em;
+  text-transform: uppercase; white-space: nowrap; }
+.ws-svc-plate-empty .ws-svc-plate-text { color: #8a8578; }
+/* the typing field stays dark metal; the cream plate look is the preview's */
+#garage-plate-input.ws-svc-input { background: #14171c; color: #eef1f4;
+  border: 1px solid #3d4652; border-radius: 2px; }
+
+/* a respray swatch as a painted panel under the bay lights */
+#garage-paint .ws-swatch.ws-svc-swatch { border-top-width: 0; padding: 6px 4px 5px;
+  min-height: 96px; display: flex; flex-direction: column; align-items: center;
+  justify-content: flex-start; gap: 3px; overflow: visible; }
+.ws-svc-swatch-art { display: block; width: 100%; line-height: 0; }
+.ws-svc-swatch-art svg { width: 100%; height: auto; display: block; }
+.ws-svc-swatch-name { font-size: 10px; line-height: 12px; letter-spacing: 0.04em;
+  text-transform: uppercase; color: #eef1f4; }
+.ws-svc-tag { min-height: 14px; font-size: 9px; padding: 0 6px; }
+.ws-svc-tag:empty { visibility: hidden; }
+.ws-svc-current { color: #9fd8ff; border-color: #3d6a8a; background: rgba(90, 160, 220, 0.12); }
+.ws-svc-trying { color: #ffd479; border-color: #8a6d2a; background: rgba(245, 176, 30, 0.14); }
+.ws-svc-swatch.ws-svc-on { border-color: #ffb627; }
+
+/* a phone held sideways: compact cards, the pane stays a drawer */
+@media (max-height: 520px) {
+  .ws-svc-condition { font-size: 24px; min-width: 72px; }
+  .ws-svc-card { gap: 5px; padding: 7px 9px; }
+  .ws-svc-plate { min-width: 92px; min-height: 28px; padding: 4px 12px; }
+  #garage-paint .ws-swatch.ws-svc-swatch { min-height: 74px; }
+}
+/* narrow: the condition card rides in the compare drawer, the plate
+   preview wraps under the input */
+@media (max-width: 700px) {
+  .ws-svc-plate { padding: 5px 12px; }
+  .ws-svc-condition { font-size: 26px; min-width: 80px; }
+  #garage-paint .ws-swatch.ws-svc-swatch { min-height: 84px; }
+}

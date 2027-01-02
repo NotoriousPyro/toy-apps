@@ -1,0 +1,34 @@
+/* Real Car — setting up a race gearbox: a plot and a ruled list of figures
+   on dark metal, what differs from the car now in amber. */
+.wt-head { display: flex; flex-direction: column; gap: 2px; padding: 6px 9px; border: 1px solid #2e353f;
+  border-left: 3px solid #ffc94d; background: #171b21; font-size: 13px; border-radius: 2px; }
+.wt-head small { color: #b9c1ca; font-variant-numeric: tabular-nums; }
+.wt-chart { display: block; width: 100%; margin: 8px 0 2px; touch-action: none; cursor: crosshair; }
+.wt-row { display: flex; align-items: center; gap: 6px; padding: 3px 0 3px 9px; margin: 0;
+  border: 0; border-bottom: 1px solid #262d36; border-left: 3px solid transparent;
+  font-size: 13px; font-variant-numeric: tabular-nums; }
+.wt-row:hover { background: #1c222a; }
+.wt-changed { border-left-color: #ffc94d; background: rgba(255, 201, 77, 0.06); }
+.wt-name { flex: 1; color: #d5dae0; }
+.wt-value { min-width: 68px; text-align: right; }
+.wt-changed .wt-value { color: #ffc54d; font-weight: bold; }
+.wt-row .ws-btn { min-height: 28px; min-width: 30px; padding: 2px 8px; justify-content: center; }
+#gearing-shifts { margin-top: 8px; }
+.wt-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 2px; }
+/* on a screen too low for all of the readout, what applies the gears stays */
+#tuning-live .wt-buttons { position: sticky; bottom: 0; background: #12151a; padding: 2px 0; }
+.wt-buttons .ws-btn { min-height: 32px; padding: 4px 12px; }
+.wt-key { display: flex; gap: 14px; margin: 0 0 3px; font-size: 12px; }
+.wg-now { color: #6fc3ff; }
+.wg-next { color: #ffc54d; }
+/* SHORT_SCREEN of js/workshop-gearing-chart.js: higher, the buttons fall out of sight */
+@media (max-height: 700px) {
+  .wt-head { flex-direction: row; flex-wrap: wrap; gap: 0 8px; padding: 3px 7px; font-size: 12px; }
+  .wt-chart { margin: 4px 0 0; }
+  .wt-key, #tuning-live .wg-read { font-size: 11px; line-height: 1.25; }
+  .ws-split > #tuning-live { max-height: 77%; }
+  .wt-row { padding: 1px 0 1px 7px; font-size: 12px; }
+  .wt-row .ws-btn { min-height: 26px; min-width: 28px; }
+  .wt-buttons { flex-wrap: nowrap; gap: 4px; margin: 4px 0; }
+  .wt-buttons .ws-btn { padding: 3px 6px; font-size: 11px; letter-spacing: 0; white-space: nowrap; }
+}

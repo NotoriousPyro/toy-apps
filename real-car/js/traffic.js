@@ -90,16 +90,7 @@
  *   narrow country road (8 m) the car ahead stops and pulls over about a
  *   meter toward the edge and the siren vehicle squeezes past close —
  *   the road leaves no more room (maker choice, stands in the goal).
- * - Hardware vehicle batching: on a real GPU (RC.core.weak === false)
- *   the packed vans' and sedans' body, wheels and contact shadow draw
- *   through one shared InstancedMesh per part across the fleet (sedan
- *   body-paint batches key by paint colour and lamp intensity). Only
- *   parts inside the drawing camera's frustum are batched, at render
- *   time; the rest keep their own culled draws. Each vehicle keeps its
- *   own meshes and they stay visible between frames — only inside the
- *   render call are batched parts hidden and the batches shown, so
- *   shots and scene walks are unchanged. Taillights and burnt-out
- *   vehicles keep their own draws. Weak mode never enters this path.
+ * - The draws of like cars are shared in js/car-lod.js, not here.
  * - Speeds per road class (calmed): city ~12 m/s, country
  *   ~18, highway ~24, ramps ~11, slower through intersections.
  *
@@ -167,13 +158,6 @@ RC.traffic = (function () {
   var MIN_SPAWN_DIST_CAR = 12;
   var VIEW_SPHERE_R = 4;
   var viewPos = null, viewFrustum = null, viewMatrix = null, viewSphere = null;
-  /* Hardware vehicle batching state (see the block above init). */
-  var vehicleBatches = {};   /* batch key -> { mesh, capacity, shown, warmed } */
-  var vehicleEntries = [];   /* { v, kind, parts: [{ mesh, mat, visible, batched, paint }] } */
-  var batchWrapInstalled = false;
-  var batchFrustum = null, batchProjMatrix = null, batchSphere = null;
-  var VAN_PART_NAME = /^(body|contact-shadow|wheel-(front|back)-(left|right))$/;
-  var SEDAN_PART_NAME = /^(body|body-paint|contact-shadow|wheel-(front|back)-(left|right))$/;
 
   /* Physical road checks see active vehicles, retained wrecks and cars
      without a driver. Dead
@@ -439,11 +423,14 @@ RC.traffic = (function () {
     v.mesh.rotation.y = Math.atan2(-f.x, -f.z) + (v.knockYaw || 0) - (v.steerYaw || 0);
     settle(v);
     /* tyre spray on a wet road, throttled per car */
-    if (RC.wetRoads && v.speed > 3) {
+    var wheels = v.mesh.userData.wheels;
+    if (RC.wetRoads && wheels && v.speed > 3) {
       v.sprayT = (v.sprayT || 0) - 1;
       if (v.sprayT <= 0) {
         v.sprayT = 6;
-        RC.wetRoads.spray(v.x, v.mesh.position.y, v.z, Math.abs(v.speed), v.mesh.rotation.y);
+        v.sprayAt = v.sprayAt || wheels.map(function (w) { return w.position; });
+        RC.wetRoads.spray({ x: v.x, y: v.mesh.position.y, z: v.z, heading: v.mesh.rotation.y },
+          v.sprayAt, v.speed);
       }
     }
     return s;
@@ -825,7 +812,9 @@ RC.traffic = (function () {
     var speed = Math.abs(v.speed || 0);
     var yawRateInst = dt > 0 ? dyaw / dt : 0;
     v.yawRateLP += (yawRateInst - v.yawRateLP) * Math.min(1, dt * WHEEL_YAW_LP);
-    var target = v.body ? v.body.wheel : speed > 0.5 ?
+    /* a guest's copy is told where the host's wheels point; the host's
+       own car has a number on the wire too, but works it out itself */
+    var target = v.body ? v.body.wheel : v.netWheel !== undefined ? v.netWheel : speed > 0.5 ?
       Math.atan2(v.wheelBase * v.yawRateLP, Math.max(speed, 3)) : 0;
     if (target > WHEEL_STEER_MAX) target = WHEEL_STEER_MAX;
     else if (target < -WHEEL_STEER_MAX) target = -WHEEL_STEER_MAX;
@@ -1696,9 +1685,7 @@ RC.traffic = (function () {
       v.swerveTarget = v.swerve;
       if (!placeVehicle(v)) v.dead = true;
       spinWheels(v, dt);
-      var near = playerPos();
-      if (near && Math.hypot(v.x - near.x, v.z - near.z) > FAR_DESPAWN &&
-          farFromFriends(v.x, v.z, FAR_DESPAWN)) v.dead = true;
+      if (leftBehind(v)) v.dead = true;
       return;
     }
     /* a pursuing cruiser on its way round something drives its own line */
@@ -2710,8 +2697,17 @@ RC.traffic = (function () {
     var accelerating = v.speed > prev + 0.01;
     var braking = v.speed < prev - 0.01 || (v.speed < 0.5 && !accelerating);
     v.prevSpeed = v.speed;
+    showBraking(v, braking);
+  }
+
+  function showBraking(v, braking) {
     if (v.braking === braking) return;
     v.braking = braking;
+    lightBrakes(v, braking);
+  }
+
+  /* v is a car by its mesh: { mesh } */
+  function lightBrakes(v, braking) {
     var lamps = brakeLampMeshes(v);
     for (var i = 0; i < lamps.length; i++) {
       var m = lamps[i].material;
@@ -2802,6 +2798,9 @@ RC.traffic = (function () {
       if (v.mesh.parent) v.mesh.parent.remove(v.mesh);
       /* Each vehicle owns its geometry and materials. Packed textures
          are shared across the fleet and stay in the asset cache. */
+      if (RC.models && RC.models.firetruckCabin && typeof RC.models.firetruckCabin.dispose === 'function') {
+        RC.models.firetruckCabin.dispose(v.mesh);
+      }
       v.mesh.traverse(function (o) {
         if (o.name === 'crashDent') return;   /* shared decal assets */
         if (o.geometry) o.geometry.dispose();
@@ -3125,298 +3124,6 @@ RC.traffic = (function () {
     });
   }
 
-  /* ---------- hardware-side vehicle batching ----------
-   * On a real GPU every traffic van draws its body, four wheels and
-   * contact shadow as six separate calls, and every sedan its body,
-   * body-paint, four wheels and contact shadow as seven. The packed
-   * parts are byte-identical across the fleet, so one InstancedMesh
-   * per part draws every batched vehicle at once. Each vehicle keeps
-   * its own meshes and they stay visible between frames — only inside
-   * the render call are the batched parts hidden and the shared
-   * batches shown, so shots, rays and every system that walks the
-   * scene find the car exactly as before. A vehicle whose part
-   * material changes (a burnt-out car wears charred clones) leaves
-   * the batch and keeps its own draws; one that leaves the fleet list
-   * (despawned or taken by the player) is unbatched the same frame.
-   * Taillights are never batched: each vehicle's brake glow is its
-   * own material. A sedan's body-paint wears the car's own paint tint
-   * and shares its material with the taillight, which the brake
-   * system writes per car, so those batches key by paint colour,
-   * current lamp intensity and colormap, and the batch mirrors the
-   * intensity every frame. Weak mode never enters any of this — the
-   * far-detail twins own the vehicles there. */
-
-  function hardwareGPU() {
-    return !!(RC.core && RC.core.weak === false);
-  }
-
-  function visibleChain(o) {
-    for (var p = o; p; p = p.parent) {
-      if (!p.visible) return false;
-    }
-    return true;
-  }
-
-  /* The colormap image can arrive after the first cars are registered:
-     the key carries it, so a part moves to a textured batch then. */
-  function partKey(p) {
-    var m = p.mesh.material;
-    return p.mesh.name + '|' + (m && m.map ? m.map.uuid.slice(0, 8) : '');
-  }
-
-  /* body-paint keys by paint colour, current lamp intensity and
-     colormap; every other part is fleet-identical */
-  function sedanPartKey(p) {
-    var m = p.mesh.material;
-    if (p.mesh.name !== 'body-paint' || !m) return partKey(p);
-    var intensity = m.emissiveIntensity;
-    if (intensity === undefined) intensity = 1;
-    return 'body-paint|' + (m.color ? m.color.getHexString() : '') + '|' +
-      Math.round(intensity * 100) / 100 + '|' + (m.map ? m.map.uuid.slice(0, 8) : '');
-  }
-
-  /* what each batchable kind looks like: packed part layout, batch
-     name prefix and the per-part key rule */
-  var BATCH_KINDS = {
-    van: {
-      regex: VAN_PART_NAME, count: 6, prefix: 'traffic-van-',
-      key: partKey
-    },
-    sedan: {
-      regex: SEDAN_PART_NAME, count: 7, prefix: 'traffic-sedan-',
-      key: sedanPartKey
-    }
-  };
-
-  function makeBatch(key, kindId, mesh) {
-    var kind = BATCH_KINDS[kindId];
-    var src = mesh.material;
-    var mat = src.clone();
-    /* the lamp shader and its cache key must survive the clone */
-    if (src.onBeforeCompile) mat.onBeforeCompile = src.onBeforeCompile;
-    if (src.customProgramCacheKey) mat.customProgramCacheKey = src.customProgramCacheKey;
-    var inst = new THREE.InstancedMesh(mesh.geometry.clone(), mat, 32);
-    inst.name = kind.prefix + key.slice(kindId.length + 1).replace(/\|/g, '-') + '-batch';
-    /* render-only proxy: scene rays find each vehicle's own meshes */
-    inst.raycast = function () {};
-    inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    /* matrices are rewritten every frame; a batch bounding sphere
-       would either cull visible vehicles or draw the whole map */
-    inst.frustumCulled = false;
-    inst.castShadow = mesh.castShadow;
-    inst.receiveShadow = mesh.receiveShadow;
-    inst.renderOrder = mesh.renderOrder;
-    inst.count = 0;
-    inst.visible = false;
-    scene.add(inst);
-    var b = { mesh: inst, capacity: 32, shown: false, warmed: false };
-    vehicleBatches[key] = b;
-    return b;
-  }
-
-  function growBatch(b) {
-    var old = b.mesh;
-    var mesh = new THREE.InstancedMesh(old.geometry, old.material, b.capacity * 2);
-    mesh.name = old.name;
-    mesh.raycast = function () {};
-    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    mesh.frustumCulled = false;
-    mesh.castShadow = old.castShadow;
-    mesh.receiveShadow = old.receiveShadow;
-    mesh.renderOrder = old.renderOrder;
-    mesh.count = old.count;
-    mesh.instanceMatrix.array.set(old.instanceMatrix.array.subarray(0, old.count * 16));
-    mesh.visible = old.visible;
-    scene.add(mesh);
-    scene.remove(old);
-    if (typeof old.dispose === 'function') old.dispose();
-    b.mesh = mesh;
-    b.capacity *= 2;
-  }
-
-  function entryFor(v) {
-    for (var i = 0; i < vehicleEntries.length; i++) {
-      if (vehicleEntries[i].v === v) return vehicleEntries[i];
-    }
-    return null;
-  }
-
-  /* a batch draws one shape: each body has its own */
-  function bodyKey(v) {
-    var body = v.mesh.userData.variant;
-    return body && body !== 'sedan' ? '|' + body : '';
-  }
-
-  function registerVehicle(v, kindId) {
-    var kind = BATCH_KINDS[kindId];
-    var meshes = [];
-    v.mesh.traverse(function (o) {
-      if (o.isMesh && !o.damageBase && kind.regex.test(o.name || '')) meshes.push(o);
-    });
-    if (meshes.length !== kind.count) return;
-    var e = { v: v, kind: kindId, parts: [] };
-    for (var i = 0; i < meshes.length; i++) {
-      var p = { mesh: meshes[i], mat: meshes[i].material,
-        visible: meshes[i].visible, batched: true,
-        paint: meshes[i].name === 'body-paint' };
-      e.parts.push(p);
-      /* create the batch now so its program warms up behind the menu */
-      var key = kindId + '|' + kind.key(p) + bodyKey(v);
-      if (!vehicleBatches[key]) makeBatch(key, kindId, p.mesh);
-    }
-    vehicleEntries.push(e);
-    installBatchWrap();
-  }
-
-  function unbatchEntry(e) {
-    for (var i = 0; i < e.parts.length; i++) {
-      var p = e.parts[i];
-      if (p.batched) {
-        p.mesh.visible = p.visible;
-        p.batched = false;
-      }
-    }
-  }
-
-  function clearVehicleBatches() {
-    for (var i = 0; i < vehicleEntries.length; i++) unbatchEntry(vehicleEntries[i]);
-    vehicleEntries.length = 0;
-    for (var key in vehicleBatches) {
-      vehicleBatches[key].mesh.count = 0;
-      vehicleBatches[key].mesh.visible = false;
-    }
-  }
-
-  /* Once per frame, after every vehicle has its final pose: drop
-   * vehicles that left the fleet, unbatch parts whose material changed,
-   * register new vehicles and refresh their world matrices. The
-   * instance matrices themselves are written at render time, where the
-   * camera is known. */
-  function syncVehicleBatches() {
-    if (!hardwareGPU() || !scene) return;
-    var i, j, e, p, v, kindId;
-    for (i = vehicleEntries.length - 1; i >= 0; i--) {
-      e = vehicleEntries[i];
-      if (e.v.dead || !e.v.mesh || !e.v.mesh.parent ||
-          (vehicles.indexOf(e.v) < 0 && wrecks.indexOf(e.v) < 0)) {
-        unbatchEntry(e);
-        vehicleEntries.splice(i, 1);
-        continue;
-      }
-      /* a burnt-out car wears charred material clones: its parts keep
-         their own draws from then on */
-      for (j = 0; j < e.parts.length; j++) {
-        p = e.parts[j];
-        if (p.batched && (p.mesh.damageBase || p.mesh.material !== p.mat ||
-            e.v.mesh.userData.damaged)) {
-          p.mesh.visible = p.visible;
-          p.batched = false;
-        }
-      }
-    }
-    for (i = 0; i < vehicles.length; i++) {
-      v = vehicles[i];
-      if (v.dead || !v.mesh || !v.mesh.parent || entryFor(v) || v.mesh.userData.damaged) continue;
-      kindId = v.type === 'van' ? 'van' : v.type === 'sedan' ? 'sedan' : null;
-      if (kindId) registerVehicle(v, kindId);
-    }
-    for (i = 0; i < vehicleEntries.length; i++) {
-      vehicleEntries[i].v.mesh.updateMatrixWorld(true);
-    }
-  }
-
-  /* Render time, camera known: write one instance per batched part
-   * inside the drawing camera's frustum and hide that part, so the
-   * shared batch draws it instead. A part outside the frustum is left
-   * visible and untouched — the renderer culls it from the main pass
-   * and still draws it into the shadow map exactly as before. Vehicles
-   * under a hidden root (card vignettes) stay out entirely. Between
-   * renders every vehicle is back to its own meshes, so shots and scene
-   * walks see the old tree. */
-  function renderVehicleBatches(camera) {
-    if (!batchFrustum) {
-      batchFrustum = new THREE.Frustum();
-      batchProjMatrix = new THREE.Matrix4();
-      batchSphere = new THREE.Sphere();
-    }
-    camera.updateMatrixWorld();
-    batchProjMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    batchFrustum.setFromProjectionMatrix(batchProjMatrix);
-    var i, j, key, e, p, b, kind;
-    for (key in vehicleBatches) {
-      vehicleBatches[key].mesh.count = 0;
-      vehicleBatches[key].shown = false;
-    }
-    for (i = 0; i < vehicleEntries.length; i++) {
-      e = vehicleEntries[i];
-      kind = BATCH_KINDS[e.kind];
-      for (j = 0; j < e.parts.length; j++) {
-        p = e.parts[j];
-        if (!p.batched) continue;
-        /* same tests the renderer itself applies per object: an
-           invisible ancestor prunes the subtree, layers cull per object */
-        if (!visibleChain(p.mesh) || !p.mesh.layers.test(camera.layers)) continue;
-        if (!p.mesh.geometry.boundingSphere) p.mesh.geometry.computeBoundingSphere();
-        batchSphere.copy(p.mesh.geometry.boundingSphere).applyMatrix4(p.mesh.matrixWorld);
-        if (!batchFrustum.intersectsSphere(batchSphere)) continue;
-        /* the key is recomputed every frame: a braking car or an
-           arrived colormap routes its paint to another batch */
-        key = e.kind + '|' + kind.key(p) + bodyKey(e.v);
-        b = vehicleBatches[key] || makeBatch(key, e.kind, p.mesh);
-        if (b.mesh.count >= b.capacity) growBatch(b);
-        b.mesh.setMatrixAt(b.mesh.count++, p.mesh.matrixWorld);
-        p.mesh.visible = false;
-        b.shown = true;
-        /* the lamps are switched on the car's own material; the shared
-           batch mirrors it (cars in one batch agree on it) */
-        if (p.mesh.material.emissive) b.mesh.material.emissiveIntensity = p.mesh.material.emissiveIntensity;
-      }
-    }
-    for (key in vehicleBatches) {
-      b = vehicleBatches[key];
-      /* The instanced shaders are built on the first draw. Do that at once,
-         behind the menu, with a vehicle of size zero, not when the first
-         one comes into view in play (a 0.1 s freeze). */
-      if (!b.warmed) {
-        b.warmed = true;
-        if (!b.mesh.count) {
-          b.mesh.setMatrixAt(b.mesh.count++, new THREE.Matrix4().makeScale(0, 0, 0));
-          b.shown = true;
-        }
-      }
-      b.mesh.instanceMatrix.needsUpdate = true;
-      b.mesh.visible = b.shown && b.mesh.count > 0;
-    }
-  }
-
-  function restoreVehicleBatches() {
-    var i, j, key;
-    for (i = 0; i < vehicleEntries.length; i++) {
-      var e = vehicleEntries[i];
-      for (j = 0; j < e.parts.length; j++) {
-        var p = e.parts[j];
-        if (p.batched) p.mesh.visible = p.visible;
-      }
-    }
-    for (key in vehicleBatches) vehicleBatches[key].mesh.visible = false;
-  }
-
-  function installBatchWrap() {
-    if (batchWrapInstalled || !RC.core || !RC.core.renderer) return;
-    var r = RC.core.renderer;
-    var orig = r.render.bind(r);
-    r.render = function (s, camera) {
-      var on = vehicleEntries.length > 0 && hardwareGPU() && !!camera;
-      if (on) renderVehicleBatches(camera);
-      try {
-        orig(s, camera);
-      } finally {
-        if (on) restoreVehicleBatches();
-      }
-    };
-    batchWrapInstalled = true;
-  }
-
   function init(s) {
     scene = s || null;
     buildGraphData();
@@ -3425,7 +3132,6 @@ RC.traffic = (function () {
 
   function reset() {
     if (RC.trafficDetours) RC.trafficDetours.reset();
-    clearVehicleBatches();
     for (var i = 0; i < vehicles.length; i++) removeVehicle(vehicles[i]);
     /* keep the same array objects: the exported references must stay
        live across resets */
@@ -3482,7 +3188,11 @@ RC.traffic = (function () {
     for (i = 0; i < vehicles.length; i++) {
       if (!vehicles[i].dead && !directOwned(vehicles[i]) && !vehicles[i].dead) {
         var v = vehicles[i];
-        if (v === RC.vehicleEntry.vehicle && !v.skid) continue;
+        /* nor one whose driver was pulled out: it stands until left far behind */
+        if ((v === RC.vehicleEntry.vehicle || v.pulled) && !v.skid) {
+          if (v.pulled && leftBehind(v)) v.dead = true;
+          continue;
+        }
         standing = RC.trafficDetours ? RC.trafficDetours.obstacles(v, left, vehicles) : left;
         var sweep = v.type === 'cruiser' && !v.skid && RC.police && RC.police.driveCruiser;
         if (sweep) sweep(v, dt, updateVehicle);
@@ -3523,7 +3233,6 @@ RC.traffic = (function () {
        are recycled (cheap when at target: three count passes) */
     maintain();
     updateSiren();
-    syncVehicleBatches();
   }
 
   function indicate(v) {
@@ -3544,16 +3253,20 @@ RC.traffic = (function () {
     var k = Math.min(1, dt * 12);
     rows.forEach(function (r) {
       var c = have[r.id];
+      /* rows sent before the town heard that we drive it off */
+      if (!c && RC.lanTrafficEntry && RC.lanTrafficEntry.mine(r.id)) return;
       if (!c) {
         var mesh = buildMesh(r.type, r.colour);
         if (scene) scene.add(mesh);
         mesh.userData.net = r.id;
+        if (RC.lanVehicleCondition) RC.lanVehicleCondition.dress(mesh);
         c = { net: r.id, mesh: mesh, type: r.type, x: r.x, z: r.z, h: r.h, speed: 0, area: 'lan',
           emergency: r.type === 'ambulance' || r.type === 'firetruck', phase: 0.5,
           swerve: 0, swerveTarget: 0, age: 0, progress: 0, dead: false };
         vehicles.push(c);
       }
       delete have[r.id];
+      if (RC.lanVehicleCrew) RC.lanVehicleCrew.dress(c, r.crew);
       if (c.over) return;                /* lies where vehicle-roll.js has it */
       var jump = Math.hypot(r.x - c.x, r.z - c.z) > 8;
       var x = jump ? r.x : c.x + (r.x - c.x) * k, z = jump ? r.z : c.z + (r.z - c.z) * k;
@@ -3567,9 +3280,11 @@ RC.traffic = (function () {
          the same x, z and heading */
       rideKerb(c);
       c.mesh.userData.sirenActive = r.siren;
+      c.netWheel = r.wheel;
       spinWheels(c, dt);
       flashLights(c);
       updateLights(c);
+      showBraking(c, r.braking);
       c.indicatorIntent = r.signal;
       indicate(c);
       if (r.over && RC.vehicleRoll) c.over = RC.vehicleRoll.topple(c.mesh, r.over);
@@ -3582,7 +3297,12 @@ RC.traffic = (function () {
     }
     if (RC.models && RC.models.trafficIndicators) RC.models.trafficIndicators.sweep();
     updateSiren();
-    syncVehicleBatches();
+  }
+
+  function leftBehind(v) {
+    var near = playerPos();
+    return !!near && Math.hypot(v.x - near.x, v.z - near.z) > FAR_DESPAWN &&
+      farFromFriends(v.x, v.z, FAR_DESPAWN);
   }
 
   /* far from the host and from every friend */
@@ -3606,6 +3326,7 @@ RC.traffic = (function () {
     redirectTurn: redirectTurn,
     recover: recover,
     dentRear: dentRear,
+    lightBrakes: lightBrakes,
     removeVehicle: removeVehicle
   };
 })();

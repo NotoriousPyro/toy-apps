@@ -18,6 +18,7 @@ RC.models.shops = (function () {
     root.userData.size = { x: 10, z: 8, height: 4.8 };
     root.userData.doorSide = '+z';
     root.userData.entrance = new THREE.Vector3(3.35, 0, 4.12);
+    if (RC.businessParts) RC.businessParts.attach(root, 'cash-and-carry');
 
     function matte(color) { return new THREE.MeshLambertMaterial({ color: color }); }
     var trim = matte(0x214637), cream = matte(0xe0c89d), sill = matte(0x73746a);

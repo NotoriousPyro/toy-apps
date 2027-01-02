@@ -234,7 +234,7 @@ RC.ammoCaches = (function () {
     var lan = RC.lan, last = SPOTS.length - 1;
     lan.define('cachetake', { valid: function (id) { return whole(id, last) ? id : null; } });
     lan.define('cachegone', { valid: function (d) {
-      return Array.isArray(d) && d.length === 2 && whole(d[0], last) && whole(d[1], 4) ? d : null;
+      return Array.isArray(d) && d.length === 2 && whole(d[0], last) && whole(d[1], Math.max(4, (lan.capacity || 0) + 1)) ? d : null;
     } });
     lan.on('cachetake', function (id, from) {
       if (lan.role !== 'host') return;

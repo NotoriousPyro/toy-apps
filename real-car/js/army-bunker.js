@@ -1,11 +1,21 @@
 /* Real Car — the old army bunker in the south-west: its doors, key card,
- * guards and alarm. The place itself is models/army-bunker.js.
+ * guards and alarm. The place itself is models/army-bunker.js, how it breaks
+ * models/bunker-structure.js.
  *
  * RC.armyBunker = {
  *   init(scene)      puts it into the world, once; reset() at every round
  *   update(dt)       every frame of play
  *   action(pos)      what the enter key does there: { text, hint, run } or null
  *   inside(pos)      under its roof, for camera, police and light
+ *   blast(point, radius, joules)  an explosion at a world point; true if
+ *                    something broke. reset() mends it
+ *   carHit(at, normal, joules)    a car striking the site: at is the contact
+ *                    in the world, stepped out of the overlap along normal
+ *                    (which points towards the car), joules what the crash
+ *                    absorbed. Bounded wear where it hit and the mark of it
+ *                    on the surface; the steel doors take no wear from a
+ *                    bumper, so the gate keeps working. True when it left
+ *                    something that mends
  *   lampsAt(pos)     the lamps that light somebody there, in the world, or null
  *   found            he has been in once; kept in the save. Until then no
  *                    map may show it: ask place(), null before
@@ -35,6 +45,10 @@ RC.armyBunker = (function () {
   var FORGET = 9;                /* s without a sight of him */
   var HITS = 8, HEAL = 5;        /* hits he stands, s until one is forgotten */
   var APART = 0.8;               /* s: shots closer together count as one hit */
+  var CAR_REACH = 2.2;           /* m about a car's contact: one bumper, not a face */
+  var CAR_MOST = 60000;          /* J a wheel puts into concrete in one blow, however fast */
+  var CAR_MARK = 15000;          /* J below which a touch leaves nothing */
+  var MARKS = 10;                /* impact marks kept before the oldest goes */
   var LOOKS = [
     { model: 0, coat: 0x4d5638, trousers: 0x454d33, skin: 0xe8b98a },
     { model: 1, coat: 0x525b3c, trousers: 0x4a5237, skin: 0x8d5a3b },
@@ -53,6 +67,7 @@ RC.armyBunker = (function () {
   var ROUNDS = [['far', 'end'], ['command', 'desk'], ['bunks', 'quarters', 'west', 'stores'], ['vault']];
 
   var site = null, parts = null, yard = [], guards = [], spawnAt = 0;
+  var structure = null, wreck = [], rubble = [], whole = [], dressing = {}, marks = [];
   var doors = {}, card = false, alarm = false, siren = null, calm = 0, clock = 0;
   var hits = 0, healed = 0, cursor = 0, hintEl = null, here = false;
 
@@ -73,6 +88,22 @@ RC.armyBunker = (function () {
 
   function inside(pos) { return !!roomAt(pos); }
 
+  /* For world/indoor-visibility.js: under the mound the town shows only
+     through the two outer doors. The porches stand open to the trenches, and
+     anything broken may have left a hole: there it is all drawn. */
+  function shelter(eye) {
+    var room = roomAt(eye);
+    if (!room || /porch/i.test(room.name) || !(eye.y > 0 && eye.y < room.h)) return null;
+    if (wreck.length || doors.front.broken || doors.back.broken) return null;
+    var openings = ['front', 'back'].filter(function (name) { return doors[name].share > 0; })
+      .map(function (name) {
+        var b = doors[name].part.box;
+        return new THREE.Box3(new THREE.Vector3(X + b.x - b.hx, 0, Z + b.z - b.hz),
+          new THREE.Vector3(X + b.x + b.hx, 2.4, Z + b.z + b.hz));
+      });
+    return { building: site, keep: [], openings: openings };
+  }
+
   /* ---- the site and what leads to it ---- */
 
   function init(scene) {
@@ -82,7 +113,18 @@ RC.armyBunker = (function () {
     site = M.build();
     site.position.set(X, 0, Z);
     parts = site.userData;
+    parts.mend = restore;
+    /* the boxes a car can strike know whose they are (car.js) */
+    parts.solids.concat(parts.leaves).forEach(function (b) { b.bunker = true; });
     root.add(site);
+    structure = RC.models.bunkerStructure.create(parts.structure, function (x, z, x2, z2) {
+      return !parts.walls.some(function (w) { return M.crosses(x, z, x2, z2, w); });
+    });
+    /* what is torn open wears the same grain as the concrete about it */
+    [['out', 'bunker-front'], ['in', 'bunker-rooms']].forEach(function (d) {
+      dressing[d[0]] = site.getObjectByName(d[1]).material.clone();
+      dressing[d[0]].side = THREE.DoubleSide;
+    });
 
     root.add(M.track([[-303, 250], [-330, 256], [-362, 282], [-385, 318], [-397, 360], [-401, 410],
       [-406, 452], [-420, 470], [-436, 467], [-440, 456]]));
@@ -134,7 +176,7 @@ RC.armyBunker = (function () {
     var p = local(RC.player.state.pos), changed = false;
     Object.keys(doors).forEach(function (name) {
       var d = doors[name], b = d.part.box, was = d.share;
-      if (d.open ? d.share >= 1 : d.share <= 0) return;
+      if (d.broken || (d.open ? d.share >= 1 : d.share <= 0)) return;
       /* never onto him: it waits until he has stepped aside */
       if (!d.open && Math.abs(p.x - b.x) < b.hx + 0.35 && Math.abs(p.z - b.z) < b.hz + 0.4) return;
       d.share = Math.max(0, Math.min(1, d.share + (d.open ? dt : -dt) / d.time));
@@ -146,11 +188,277 @@ RC.armyBunker = (function () {
     if (changed) block();
   }
 
-  /* what stops people now: the walls, the furniture and the doors not open */
+  /* ---- damage ---- */
+
+  /* Take away all that is drawn inside any of these boxes of the site, each
+     [x0, x1, y0, y1, z0, z1]: the face that broke, and whatever hung on it. */
+  function strip(boxes) {
+    parts.inside.children.concat(site.getObjectByName('bunker-front')).forEach(function (mesh) {
+      var geo = mesh.isMesh && mesh.geometry, index = geo && geo.index;
+      if (!index) return;
+      var at = geo.attributes.position, hit = false;
+      function within(box, v) {
+        return at.getX(v) >= box[0] && at.getX(v) <= box[1] && at.getY(v) >= box[2] && at.getY(v) <= box[3] &&
+          at.getZ(v) >= box[4] && at.getZ(v) <= box[5];
+      }
+      var was = index.array.slice();
+      for (var i = 0; i < index.count; i += 3) {
+        var a = index.getX(i);
+        var b = index.getX(i + 1), c = index.getX(i + 2);
+        if (!boxes.some(function (box) { return within(box, a) && within(box, b) && within(box, c); })) continue;
+        index.setX(i + 1, a);
+        index.setX(i + 2, a);
+        hit = true;
+      }
+      if (!hit) return;
+      index.needsUpdate = true;
+      whole.push(function () { index.array.set(was); index.needsUpdate = true; });
+    });
+  }
+
+  /* the ground over a fallen slab goes down with it */
+  function sink(slab) {
+    var at = parts.mound.geometry.attributes.position, was = at.array.slice();
+    for (var i = 0; i < at.count; i++) {
+      if (at.getX(i) > slab.x0 - 1 && at.getX(i) < slab.x1 + 1 && at.getZ(i) > slab.z0 - 1 &&
+          at.getZ(i) < slab.z1 + 1) at.setY(i, Math.max(0, at.getY(i) - 0.9));
+    }
+    at.needsUpdate = true;
+    whole.push(function () { at.array.set(was); at.needsUpdate = true; });
+  }
+
+  /* What is left of the broken walls and roofs, drawn again where the lining
+     beside one has broken since. */
+  function redraw() {
+    wreck.forEach(function (w) {
+      var beside = w.piece.kind === 'wall' ? structure.beside(w.piece) : [];
+      if (w.mesh && String(beside) === w.beside) return;
+      if (w.mesh) discard(w.mesh);
+      w.beside = String(beside);
+      w.mesh = RC.models.bunkerStructure.draw(w.piece, w.piece.out ? dressing.out : dressing.in, beside);
+      site.add(w.mesh);
+    });
+  }
+
+  function discard(mesh) {
+    site.remove(mesh);
+    mesh.geometry.dispose();
+  }
+
+  /* the player, or a friend in a LAN game, is in or beside this box */
+  function stoodUnder(box) {
+    var friends = RC.lan && RC.lan.id && RC.lanMotion ? RC.lan.peers.map(function (id) { return RC.lanMotion.player(id); }) : [];
+    return [RC.player.state.pos].concat(friends).some(function (at) {
+      if (!at) return false;
+      var p = local(at);
+      return Math.abs(p.x - box.x) <= box.hx + 0.4 && Math.abs(p.z - box.z) <= box.hz + 0.4;
+    });
+  }
+
+  /* m from a point to a stretch, in the plan */
+  function segmentDistance(px, pz, ax, az, bx, bz) {
+    var dx = bx - ax, dz = bz - az, long = dx * dx + dz * dz;
+    var t = long ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / long)) : 0;
+    return Math.hypot(px - ax - dx * t, pz - az - dz * t);
+  }
+
+  /* a mark on a part that breaks goes with it */
+  function unmark(piece) {
+    if (!marks.length || piece.kind === 'roof') return;
+    marks = marks.filter(function (m) {
+      var on = piece.kind === 'wall'
+        ? segmentDistance(m.x, m.z, piece.a[0], piece.a[1], piece.b[0], piece.b[1]) < 0.45
+        : Math.abs(m.x - piece.x) < piece.hx + 0.3 && Math.abs(m.z - piece.z) < piece.hz + 0.3;
+      if (on) m.mesh.removeFromParent();
+      return !on;
+    });
+  }
+
+  /* open: the roofs that leave no rubble, by their places in parts.structure,
+     where a host has said; else those somebody stands under. Adds to `left`. */
+  function shatter(piece, open, left) {
+    unmark(piece);
+    var T = 0.32;      /* m either side of a face: what hangs on it, pipes and coping too */
+    var SLOPED = 1.5;  /* m: how much higher than its lowest end a trench wall may reach */
+    if (piece.kind === 'door') {
+      var d = doors[piece.name];
+      d.broken = d.open = true;
+      d.share = 1;
+      /* torn from its rail, it lies where it stood */
+      d.part.leaf.rotateX(-Math.PI / 2);
+      d.part.leaf.position.y = 0.12;
+      return;
+    }
+    if (piece.kind === 'wall') {
+      strip([[Math.min(piece.a[0], piece.b[0]) - T, Math.max(piece.a[0], piece.b[0]) + T, piece.y0 - 0.02,
+        piece.y1 + (piece.out ? SLOPED : 0.02), Math.min(piece.a[1], piece.b[1]) - T, Math.max(piece.a[1], piece.b[1]) + T]]);
+    } else {
+      /* lamps and pipes hang up to this far under it */
+      strip([[piece.x0 - 0.02, piece.x1 + 0.02, piece.y - 0.02, piece.y + 0.02, piece.z0 - 0.02, piece.z1 + 0.02],
+        [piece.x0 + 0.02, piece.x1 - 0.02, piece.y - 0.75, piece.y, piece.z0 + 0.02, piece.z1 - 0.02]]);
+      sink(piece);
+      var box = { x: (piece.x0 + piece.x1) / 2, z: (piece.z0 + piece.z1) / 2,
+        hx: (piece.x1 - piece.x0) / 2, hz: (piece.z1 - piece.z0) / 2 };
+      var i = parts.structure.indexOf(piece);
+      /* never shut in where somebody stands */
+      if (open ? open.indexOf(i) >= 0 : stoodUnder(box)) left.push(i);
+      else rubble.push(box);
+    }
+    wreck.push({ piece: piece });
+  }
+
+  /* returns the roofs it left open, for shatter() on another screen */
+  function blast(point, radius, joules, open) {
+    var left = [];
+    if (!structure) return left;
+    var p = local(point);
+    var broke = structure.strike({ x: p.x, y: point.y, z: p.z }, radius, joules);
+    if (broke.wore && RC.buildingRestoration) RC.buildingRestoration.touch(site);
+    broken(broke, point, open, left);
+    return left;
+  }
+
+  /* what a blow broke: torn open, its debris, and the site drawn again */
+  function broken(broke, point, open, left) {
+    broke.forEach(function (piece) {
+      shatter(piece, open, left);
+      if (!RC.impactDebris) return;
+      var at = piece.kind === 'wall' ? world((piece.a[0] + piece.b[0]) / 2, (piece.a[1] + piece.b[1]) / 2) :
+        world(piece.kind === 'door' ? piece.x : (piece.x0 + piece.x1) / 2,
+          piece.kind === 'door' ? piece.z : (piece.z0 + piece.z1) / 2);
+      at.y = piece.kind === 'roof' ? piece.y - 0.3 : 1.2;
+      var push = at.clone().sub(point).setY(0).normalize();
+      RC.impactDebris.emit('masonry', at, push, 14);
+    });
+    if (broke.length) {
+      redraw();
+      block();
+    }
+  }
+
+  /* ---- a car's blow ---- */
+
+  var markGeo = null, markMat = null, markRay = null;
+
+  /* the same scuff a car leaves on a house wall (assets/wall-impact.js),
+     on an unlit plane: the rooms here are drawn unlit too */
+  function markMaterial() {
+    if (markMat || !RC.wallImpact) return markMat;
+    markGeo = new THREE.PlaneGeometry(1, 1);
+    markMat = new THREE.MeshBasicMaterial({ map: RC.wallImpact.plaster.texture(), transparent: true,
+      depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+    markMat.color.setHex(0xaaaaaa);
+    return markMat;
+  }
+
+  /* the face the car struck: cast from out in front, along the way it pushed */
+  function struckSurface(at, normal) {
+    if (!markRay) markRay = new THREE.Raycaster();
+    markRay.set(new THREE.Vector3(at.x + normal.x * 2.5, at.y, at.z + normal.z * 2.5),
+      new THREE.Vector3(-normal.x, 0, -normal.z).normalize());
+    markRay.near = 0;
+    markRay.far = 5;
+    var hits = markRay.intersectObject(site, true);
+    for (var i = 0; i < hits.length; i++) {
+      if (hits[i].object.name === 'bunker-mark' || hits[i].object.name === 'bunker-net') continue;
+      return hits[i];
+    }
+    return null;
+  }
+
+  function onDoor(h) { return h.object.name === 'bunker-door'; }
+
+  /* the mark of one blow on the surface it struck, seeded by the blow so
+     every screen draws the same */
+  function mark(h, at, normal, joules) {
+    var mat = markMaterial();
+    if (!mat || !h || !h.face) return false;
+    var q = new THREE.Quaternion();
+    site.getWorldQuaternion(q).invert();
+    var n = h.face.normal.clone().transformDirection(h.object.matrixWorld);
+    if (n.x * normal.x + n.z * normal.z < 0) n.negate();   /* towards the car */
+    n.applyQuaternion(q);
+    var seed = Math.abs(Math.round((at.x * 31 + at.z * 17 + joules * 0.01) * 100));
+    var size = 0.45 + Math.min(1, joules / CAR_MOST) * 0.75;
+    var mesh = new THREE.Mesh(markGeo, mat);
+    mesh.name = 'bunker-mark';
+    mesh.position.copy(site.worldToLocal(h.point.clone())).addScaledVector(n, 0.02);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+    mesh.rotateZ((seed % 100) / 100 * Math.PI * 2);
+    mesh.scale.set(size, size * 0.55, 1);
+    mesh.renderOrder = 1;
+    site.add(mesh);
+    /* on a sliding door it goes where the door goes */
+    if (onDoor(h)) h.object.attach(mesh);
+    marks.push({ mesh: mesh, x: mesh.position.x, z: mesh.position.z });
+    if (marks.length > MARKS) marks.shift().mesh.removeFromParent();
+    return true;
+  }
+
+  /* A car against the site: the blow wears what it strikes, bounded to one
+     bumper's worth, and leaves its mark on the surface. The steel doors are
+     spared the wear, so the gate keeps working. True when it left something
+     that mends. */
+  function carHit(at, normal, joules) {
+    if (!structure || !site || !(joules >= CAR_MARK)) return false;
+    var long = Math.hypot(normal.x, normal.z) || 1;
+    normal = { x: normal.x / long, z: normal.z / long };
+    var h = struckSurface(at, normal);
+    /* the blow lands on the face itself, not out in the overlap */
+    var spot = h ? h.point.clone().addScaledVector(new THREE.Vector3(normal.x, 0, normal.z), 0.12) :
+      new THREE.Vector3(at.x, at.y, at.z);
+    var p = local(spot);
+    var broke = structure.strike({ x: p.x, y: spot.y, z: p.z }, CAR_REACH,
+      Math.min(joules, CAR_MOST), function (part) { return part.kind === 'door'; });
+    var marked = !!broke.near && mark(h, at, normal, joules);
+    if (!broke.wore && !marked) return false;
+    if (RC.buildingRestoration) RC.buildingRestoration.touch(site);
+    broken(broke, spot, undefined, []);
+    if (RC.impactDebris && h && !broke.length) {
+      /* dust and chips off the face, when nothing tore open */
+      RC.impactDebris.emit(onDoor(h) ? 'metal' : 'masonry', h.point, new THREE.Vector3(normal.x, 0.25, normal.z),
+        Math.min(20, Math.sqrt(joules / 750)));
+    }
+    return true;
+  }
+
+  /* left alone long enough (building-restoration.js): whole, its doors shut.
+     False when nothing of it was worn or broken. */
+  function restore() {
+    if (!structure.worn() && !marks.length) return false;
+    openDoors().forEach(function (name) {
+      doors[name].open = false;
+      if (api.onDoor) api.onDoor(name, false);
+    });
+    mend();
+    return true;
+  }
+
+  function mend() {
+    while (whole.length) whole.pop()();
+    marks.forEach(function (m) { m.mesh.removeFromParent(); });
+    marks = [];
+    wreck.forEach(function (w) { discard(w.mesh); });
+    wreck = [];
+    rubble = [];
+    Object.keys(doors).forEach(function (name) {
+      var d = doors[name];
+      if (!d.broken) return;
+      d.open = d.broken = false;
+      d.share = 0;
+      d.part.leaf.rotation.x = 0;
+      d.part.leaf.position.y = 0;
+    });
+    structure.reset();
+    block();
+  }
+
+  /* what stops people now: the walls, the furniture, the doors not open and
+     what has come down */
   function block() {
-    parts.blocks = parts.solids.concat(Object.keys(doors).filter(function (n) { return doors[n].share <= 0.8; })
+    parts.blocks = parts.solids.concat(rubble, Object.keys(doors).filter(function (n) { return doors[n].share <= 0.8; })
       .map(function (n) { return doors[n].part.box; }));
-    parts.sight = parts.walls.concat(Object.keys(doors).filter(function (n) { return doors[n].share <= 0.4; })
+    parts.sight = parts.walls.concat(rubble, Object.keys(doors).filter(function (n) { return doors[n].share <= 0.4; })
       .map(function (n) { return doors[n].part.box; }));
     parts.blockStamp = (parts.blockStamp || 0) + 1;
   }
@@ -177,6 +485,7 @@ RC.armyBunker = (function () {
     }
     function door(name, what) {
       var d = doors[name];
+      if (d.broken) return null;        /* it stands open for good */
       return offer(d.open ? 'Close' : 'Open', (d.open ? 'close ' : 'open ') + what, function () { press(name, !d.open); });
     }
     if (Math.abs(p.x) < 1.6 && Math.abs(p.z - 13.5) < 1.9) return door('front', 'the steel door');
@@ -253,6 +562,11 @@ RC.armyBunker = (function () {
     boots(m.root);
     m.root.traverse(function (o) { RC.player.lightFigure(o, g.lit, 'bunker-guard'); });
     return g;
+  }
+
+  /* every guard posted at once: for a city's server, which walks none */
+  function post() {
+    while (parts && guards.length < ROUNDS.length) guards.push(enlist(guards.length));
   }
 
   function dismiss() {
@@ -467,11 +781,13 @@ RC.armyBunker = (function () {
     if (!parts) return;
     Object.keys(doors).forEach(function (name) {
       var d = doors[name];
-      d.open = false;
+      d.open = d.broken = false;
       d.share = 0;
+      d.part.leaf.rotation.x = 0;
+      d.part.leaf.rotation.order = 'YXZ';
       d.part.leaf.position.set(d.part.home.x, 0, d.part.home.z);
     });
-    block();
+    mend();
     card = false;
     parts.card.visible = parts.warhead.visible = true;
     light();
@@ -505,13 +821,14 @@ RC.armyBunker = (function () {
 
   var api = {
     setDoor: setDoor, openDoors: openDoors, onDoor: null,
-    init: init, update: update, reset: reset, action: action, inside: inside, lampsAt: lampsAt,
-    place: place, raiseAlarm: raiseAlarm, vault: vault,
+    init: init, update: update, reset: reset, action: action, inside: inside, shelter: shelter, lampsAt: lampsAt,
+    blast: blast, carHit: carHit, mend: mend, place: place, raiseAlarm: raiseAlarm, vault: vault,
+    get site() { return site; },
     get found() { return !!saved().bunkerFound; },
     get alarm() { return alarm; },
     get hits() { return hits; },
     get guards() { return guards; },
-    relieve: dismiss
+    relieve: dismiss, post: post
   };
   return api;
 })();

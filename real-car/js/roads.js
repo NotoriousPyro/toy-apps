@@ -178,6 +178,103 @@ RC.roads = (function () {
     return mesh;
   }
 
+  /* is (x,z) inside the ring? (ray cast across the ring's edges) */
+  function pointInPoly(x, z, poly) {
+    var inside = false;
+    for (var i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      var xi = poly[i][0], zi = poly[i][1], xj = poly[j][0], zj = poly[j][1];
+      if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) inside = !inside;
+    }
+    return inside;
+  }
+
+  /* do the segments (a,b) and (c,d) cross? (collinear touches ignored:
+     the callers keep a margin, so a graze either way is covered) */
+  function segCross(ax, az, bx, bz, cx, cz, dx, dz) {
+    var d1 = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+    var d2 = (bx - ax) * (dz - az) - (bz - az) * (dx - ax);
+    var d3 = (dx - cx) * (az - cz) - (dz - cz) * (ax - cx);
+    var d4 = (dx - cx) * (bz - cz) - (dz - cz) * (bx - cx);
+    return ((d1 > 0) !== (d2 > 0)) && ((d3 > 0) !== (d4 > 0));
+  }
+
+  /* does the segment touch the ring: an end inside, or an edge crossed? */
+  function segTouchesPoly(ax, az, bx, bz, poly) {
+    if (pointInPoly(ax, az, poly) || pointInPoly(bx, bz, poly)) return true;
+    for (var i = 0, n = poly.length; i < n; i++) {
+      var c = poly[i], d = poly[(i + 1) % n];
+      if (segCross(ax, az, bx, bz, c[0], c[1], d[0], d[1])) return true;
+    }
+    return false;
+  }
+
+  /* Where a shoulder strip may run along an edge. The strip is the
+     lateral band [latA, latB] beside the centreline a + u*t + n*lat,
+     t from t0 to t1; the rings are pavement the gravel must stay off
+     (ramp arcs and straight ramp ribbons). Samples the band's cross
+     section along t, refines each pavement boundary by bisection, and
+     returns the remaining [start, end] spans, each kept CLEAR of the
+     pavement by MARGIN so no gravel end pokes onto the tarmac. */
+  var SHOULDER_STEP = 0.5, SHOULDER_MARGIN = 0.15;   /* m */
+  function shoulderSpans(ax, az, ux, uz, nx, nz, latA, latB, t0, t1, polys) {
+    var lo = Math.min(latA, latB), hi = Math.max(latA, latB);
+    /* only rings whose box can touch this strip are ever sampled */
+    var near = [];
+    for (var i = 0; i < polys.length; i++) {
+      var p = polys[i], tMin = Infinity, tMax = -Infinity, lMin = Infinity, lMax = -Infinity;
+      for (var k = 0; k < p.length; k++) {
+        var dx = p[k][0] - ax, dz = p[k][1] - az;
+        var tt = dx * ux + dz * uz, ll = dx * nx + dz * nz;
+        if (tt < tMin) tMin = tt;
+        if (tt > tMax) tMax = tt;
+        if (ll < lMin) lMin = ll;
+        if (ll > lMax) lMax = ll;
+      }
+      if (tMax < t0 - 1 || tMin > t1 + 1) continue;
+      if (lMax < lo - 1 || lMin > hi + 1) continue;
+      near.push({ poly: p, tMin: tMin, tMax: tMax });
+    }
+    if (!near.length) return t1 - t0 > 0.25 ? [[t0, t1]] : [];
+    function covered(t) {
+      var px = ax + ux * t, pz = az + uz * t;
+      var qx = px + nx * lo, qz = pz + nz * lo;
+      var rx = px + nx * hi, rz = pz + nz * hi;
+      for (var j = 0; j < near.length; j++) {
+        var np = near[j];
+        if (t < np.tMin - 1 || t > np.tMax + 1) continue;
+        if (segTouchesPoly(qx, qz, rx, rz, np.poly)) return true;
+      }
+      return false;
+    }
+    /* covered runs, each boundary refined to ~1 cm by bisection */
+    var runs = [], run = null, t = t0, prev = t0, prevHit = covered(t0);
+    if (prevHit) run = t0;
+    for (t = t0 + SHOULDER_STEP; t <= t1 + 1e-9; t += SHOULDER_STEP) {
+      var hit = covered(Math.min(t, t1));
+      if (hit !== prevHit) {
+        var lo2 = prev, hi2 = Math.min(t, t1);
+        for (var it = 0; it < 7; it++) {
+          var mid = (lo2 + hi2) / 2;
+          if (covered(mid) === prevHit) lo2 = mid; else hi2 = mid;
+        }
+        if (hit) run = hi2;
+        else { runs.push([run, hi2]); run = null; }
+        prevHit = hit;
+      }
+      prev = Math.min(t, t1);
+    }
+    if (run !== null) runs.push([run, t1]);
+    /* the complement, each span kept SHOULDER_MARGIN clear of pavement */
+    var out = [], from = t0;
+    for (var r = 0; r < runs.length; r++) {
+      var s = runs[r][0] - SHOULDER_MARGIN, e = runs[r][1] + SHOULDER_MARGIN;
+      if (s > from) out.push([from, Math.min(s, t1)]);
+      if (e > from) from = e;
+    }
+    if (from < t1) out.push([from, t1]);
+    return out.filter(function (sp) { return sp[1] - sp[0] > 0.25; });
+  }
+
   /* A sidewalk strip like boxAt, with its kerb dropped at the given
      places: t from the middle of the strip, half the level part. Local axes are the box's: z
      along the strip; roadX (+1 or -1) is the side the road is on. */
@@ -372,12 +469,14 @@ RC.roads = (function () {
     var hw = w / 2;
     var verts = [];
     var idx = [];
+    var rows = [];
     for (var i = 0; i <= segs; i++) {
       var sample = sampleRamp(path, path.len * i / segs);
       var px = sample.x, pz = sample.z;
       var nx = -sample.fz, nz = sample.fx;
       verts.push(px + nx * hw, y, pz + nz * hw);
       verts.push(px - nx * hw, y, pz - nz * hw);
+      rows.push([px + nx * hw, pz + nz * hw, px - nx * hw, pz - nz * hw]);
       if (i < segs) {
         var a0 = 2 * i;
         idx.push(a0, a0 + 2, a0 + 1, a0 + 1, a0 + 2, a0 + 3);
@@ -389,6 +488,10 @@ RC.roads = (function () {
     geo.computeVertexNormals();
     var mesh = new THREE.Mesh(geo, material);
     mesh.receiveShadow = true;
+    /* the ramp's two edges, [x, z, x, z] across, in order along it: for
+       paint and the centre line. The terrain cuts the mesh up afterwards
+       (world/road-mesh.js), so its vertices say nothing of the path. */
+    mesh.userData.rows = rows;
     return mesh;
   }
 
@@ -558,6 +661,145 @@ RC.roads = (function () {
         .filter(function (p) { return p && p.kerb; }) : [];
 
     var counts = { surfaces: 0, patches: 0, sidewalks: 0, shoulders: 0, rampArcs: 0, corners: 0 };
+    /* ramp chains: maximal walks of ramp edges, following the one-way
+       directions, from a non-ramp node through the ramp mid nodes to
+       the next non-ramp node. Built before the edge loop so the country
+       shoulders below can be split at the ramp pavement edge; rampPolys
+       holds each pavement's world XZ ring. */
+    var rampPolys = [];
+    var consumed = {};
+    function rampOut(id) {
+      var out = [];
+      for (var k = 0; k < edges.length; k++) {
+        var ek = edges[k];
+        if (ek.class !== 'ramp' || consumed[k]) continue;
+        if (ek.a === id) out.push({ idx: k, to: ek.b });
+        else if (ek.b === id && !ek.oneWay) out.push({ idx: k, to: ek.a });
+      }
+      return out;
+    }
+
+    var chains = [];
+    for (var id in nodes) {
+      if (isRampMid(id)) continue;
+      var outs = rampOut(id);
+      for (var oi = 0; oi < outs.length; oi++) {
+        if (consumed[outs[oi].idx]) continue;
+        var chain = [id];
+        var step = outs[oi];
+        while (step) {
+          consumed[step.idx] = true;
+          chain.push(step.to);
+          if (!isRampMid(step.to)) break;
+          var nexts = rampOut(step.to);
+          step = nexts.length ? nexts[0] : null;
+        }
+        if (chain.length >= 2) chains.push(chain);
+      }
+    }
+    /* stray ramp edges no walk reached: straight fallback chains */
+    for (i = 0; i < edges.length; i++) {
+      if (edges[i].class === 'ramp' && !consumed[i]) {
+        consumed[i] = true;
+        chains.push([edges[i].a, edges[i].b]);
+      }
+    }
+
+    function straightChain(chain) {
+      for (var c = 0; c + 1 < chain.length; c++) {
+        var ea = nodes[chain[c]], eb = nodes[chain[c + 1]];
+        if (!ea || !eb) continue;
+        var rw = widthOf('ramp');
+        var seg = ribbon(ea.x, ea.z, eb.x, eb.z, rw, SURFACE_Y, matFor('ramp'), 0);
+        if (seg) {
+          seg.userData = { kind: 'surface', edge: [chain[c], chain[c + 1]], class: 'ramp', width: rw };
+          group.add(seg);
+          counts.surfaces++;
+          var rdx = eb.x - ea.x, rdz = eb.z - ea.z, rl = Math.sqrt(rdx * rdx + rdz * rdz) || 1;
+          var rnx = -rdz / rl * rw / 2, rnz = rdx / rl * rw / 2;
+          rampPolys.push([[ea.x + rnx, ea.z + rnz], [eb.x + rnx, eb.z + rnz],
+            [eb.x - rnx, eb.z - rnz], [ea.x - rnx, ea.z - rnz]]);
+        }
+      }
+    }
+
+    for (var ci = 0; ci < chains.length; ci++) {
+      var ch = chains[ci];
+      if (ch.length < 3) { straightChain(ch); continue; }
+      var A = nodes[ch[0]];
+      var B = nodes[ch[ch.length - 1]];
+      if (!A || !B) { straightChain(ch); continue; }
+      /* circle through the endpoints and the mid farthest from the
+         chord; every mid must lie on it and inside the sweep */
+      var mids = ch.slice(1, ch.length - 1);
+      var M = mids[0];
+      var bestD = -1;
+      for (var mi = 0; mi < mids.length; mi++) {
+        var dd = distToLine(nodes[mids[mi]], A, B);
+        if (dd > bestD) { bestD = dd; M = nodes[mids[mi]]; }
+      }
+      var circle = circumcircle(A, M, B);
+      var thA = circle ? Math.atan2(A.z - circle.z, A.x - circle.x) : 0;
+      var thM = circle ? Math.atan2(M.z - circle.z, M.x - circle.x) : 0;
+      var thB = circle ? Math.atan2(B.z - circle.z, B.x - circle.x) : 0;
+      var sweep = circle ? angDiff(thM - thA) + angDiff(thB - thM) : 0;
+      var ok = !!circle && Math.abs(sweep) > 0.01;
+      if (ok) {
+        var s1 = angDiff(thM - thA);
+        if (s1 * sweep <= 0 || Math.abs(s1) > Math.abs(sweep) + 1e-9) ok = false;
+      }
+      if (ok) {
+        for (var mj = 0; mj < mids.length; mj++) {
+          var P = nodes[mids[mj]];
+          var dp = Math.sqrt((P.x - circle.x) * (P.x - circle.x) + (P.z - circle.z) * (P.z - circle.z));
+          var thP = Math.atan2(P.z - circle.z, P.x - circle.x);
+          var sp = angDiff(thP - thA);
+          if (Math.abs(dp - circle.r) > 0.75 || sp * sweep <= 0 || Math.abs(sp) > Math.abs(sweep) + 1e-9) {
+            ok = false;
+            break;
+          }
+        }
+      }
+      if (!ok) { straightChain(ch); continue; }
+
+      var path = rampPath(circle, thA, sweep);
+      var arc = arcRibbon(path, widthOf('ramp'), RAMP_Y, matFor('ramp'));
+      var chainEdges = [];
+      for (var ce = 0; ce + 1 < ch.length; ce++) chainEdges.push([ch[ce], ch[ce + 1]]);
+      /* oneWay: every edge of the chain is one-way in the walk direction */
+      var allOneWay = true;
+      for (var oi2 = 0; oi2 < chainEdges.length; oi2++) {
+        var ee = null;
+        for (var ej = 0; ej < edges.length; ej++) {
+          if (edges[ej].class === 'ramp' &&
+              ((edges[ej].a === chainEdges[oi2][0] && edges[ej].b === chainEdges[oi2][1]) ||
+               (edges[ej].a === chainEdges[oi2][1] && edges[ej].b === chainEdges[oi2][0]))) {
+            ee = edges[ej];
+            break;
+          }
+        }
+        if (!ee || !ee.oneWay) { allOneWay = false; break; }
+      }
+      arc.userData = {
+        kind: 'surface',
+        edges: chainEdges,
+        nodes: ch.slice(),
+        class: 'ramp',
+        width: widthOf('ramp'),
+        oneWay: allOneWay,
+        arc: { x: circle.x, z: circle.z, radius: circle.r },
+        rows: arc.userData.rows
+      };
+      group.add(arc);
+      counts.surfaces += chainEdges.length;
+      counts.rampArcs++;
+      /* the pavement ring: left edge along the path, right edge back */
+      var rows = arc.userData.rows, ring = [];
+      for (var ri = 0; ri < rows.length; ri++) ring.push([rows[ri][0], rows[ri][1]]);
+      for (var rj = rows.length - 1; rj >= 0; rj--) ring.push([rows[rj][2], rows[rj][3]]);
+      rampPolys.push(ring);
+    }
+
 
     /* surfaces, sidewalks, shoulders — non-ramp edges (ramps are
        drawn as arcs below) */
@@ -663,21 +905,30 @@ RC.roads = (function () {
       } else if (cls === 'country') {
         /* 1 m gravel shoulders at road level, stopped short of the
            junction patches like the sidewalks, so no shoulder strip
-           pokes onto the crossing road's pavement at corners. On
+           pokes onto the crossing road's pavement at corners. Ramp
+           arcs are pavement too: their approaches run along the country
+           road past the node and their bends cross the shoulders, and
+           on sloped ground the drape can lift gravel over tarmac, so
+           each side is split at the true pavement edge — the gravel
+           keeps its run outside the road and never lies on it. On
            elevated sections (the profile gives the edge a crest) the
            shoulders follow the crest and a verge skirt closes the
            embankment down to the terrain. */
         var trimSA = needsPatch(e.a) ? patchSide(e.a) / 2 : 0;
         var trimSB = needsPatch(e.b) ? patchSide(e.b) / 2 : 0;
-        var shLen = len - trimSA - trimSB;
-        if (shLen > 1) {
-          var saX = a.x + ux * trimSA, saZ = a.z + uz * trimSA;
-          var sbX = b.x - ux * trimSB, sbZ = b.z - uz * trimSB;
-          var profSeg = (RC.roadProfile && RC.roadProfile.ready) ?
-            RC.roadProfile.segmentFor(e.a, e.b) : null;
-          var hasBump = !!(profSeg && profSeg.bumpA !== 0 && RC.roadMesh);
-          for (var s2 = -1; s2 <= 1; s2 += 2) {
-            var off2 = (w / 2 + SHOULDER_W / 2) * s2;
+        /* as before: no stub when the junction patches take the whole edge */
+        if (len - trimSA - trimSB <= 1) continue;
+        var profSeg = (RC.roadProfile && RC.roadProfile.ready) ?
+          RC.roadProfile.segmentFor(e.a, e.b) : null;
+        var hasBump = !!(profSeg && profSeg.bumpA !== 0 && RC.roadMesh);
+        for (var s2 = -1; s2 <= 1; s2 += 2) {
+          var off2 = (w / 2 + SHOULDER_W / 2) * s2;
+          var spans = shoulderSpans(a.x, a.z, ux, uz, nx, nz,
+            s2 * w / 2, s2 * (w / 2 + SHOULDER_W), trimSA, len - trimSB, rampPolys);
+          for (var si = 0; si < spans.length; si++) {
+            var t0 = spans[si][0], t1 = spans[si][1];
+            var saX = a.x + ux * t0, saZ = a.z + uz * t0;
+            var sbX = a.x + ux * t1, sbZ = a.z + uz * t1;
             var sh = hasBump ?
               RC.roadMesh.profileStrip(saX, saZ, sbX, sbZ, SHOULDER_W, off2,
                 shoulderMat, e.a, e.b, SHOULDER_Y) :
@@ -768,130 +1019,6 @@ RC.roads = (function () {
       }
     }
 
-    /* ramp chains: maximal walks of ramp edges, following the one-way
-       directions, from a non-ramp node through the ramp mid nodes to
-       the next non-ramp node */
-    var consumed = {};
-    function rampOut(id) {
-      var out = [];
-      for (var k = 0; k < edges.length; k++) {
-        var ek = edges[k];
-        if (ek.class !== 'ramp' || consumed[k]) continue;
-        if (ek.a === id) out.push({ idx: k, to: ek.b });
-        else if (ek.b === id && !ek.oneWay) out.push({ idx: k, to: ek.a });
-      }
-      return out;
-    }
-
-    var chains = [];
-    for (var id in nodes) {
-      if (isRampMid(id)) continue;
-      var outs = rampOut(id);
-      for (var oi = 0; oi < outs.length; oi++) {
-        if (consumed[outs[oi].idx]) continue;
-        var chain = [id];
-        var step = outs[oi];
-        while (step) {
-          consumed[step.idx] = true;
-          chain.push(step.to);
-          if (!isRampMid(step.to)) break;
-          var nexts = rampOut(step.to);
-          step = nexts.length ? nexts[0] : null;
-        }
-        if (chain.length >= 2) chains.push(chain);
-      }
-    }
-    /* stray ramp edges no walk reached: straight fallback chains */
-    for (i = 0; i < edges.length; i++) {
-      if (edges[i].class === 'ramp' && !consumed[i]) {
-        consumed[i] = true;
-        chains.push([edges[i].a, edges[i].b]);
-      }
-    }
-
-    function straightChain(chain) {
-      for (var c = 0; c + 1 < chain.length; c++) {
-        var ea = nodes[chain[c]], eb = nodes[chain[c + 1]];
-        if (!ea || !eb) continue;
-        var seg = ribbon(ea.x, ea.z, eb.x, eb.z, widthOf('ramp'), SURFACE_Y, matFor('ramp'), 0);
-        if (seg) {
-          seg.userData = { kind: 'surface', edge: [chain[c], chain[c + 1]], class: 'ramp', width: widthOf('ramp') };
-          group.add(seg);
-          counts.surfaces++;
-        }
-      }
-    }
-
-    for (var ci = 0; ci < chains.length; ci++) {
-      var ch = chains[ci];
-      if (ch.length < 3) { straightChain(ch); continue; }
-      var A = nodes[ch[0]];
-      var B = nodes[ch[ch.length - 1]];
-      if (!A || !B) { straightChain(ch); continue; }
-      /* circle through the endpoints and the mid farthest from the
-         chord; every mid must lie on it and inside the sweep */
-      var mids = ch.slice(1, ch.length - 1);
-      var M = mids[0];
-      var bestD = -1;
-      for (var mi = 0; mi < mids.length; mi++) {
-        var dd = distToLine(nodes[mids[mi]], A, B);
-        if (dd > bestD) { bestD = dd; M = nodes[mids[mi]]; }
-      }
-      var circle = circumcircle(A, M, B);
-      var thA = circle ? Math.atan2(A.z - circle.z, A.x - circle.x) : 0;
-      var thM = circle ? Math.atan2(M.z - circle.z, M.x - circle.x) : 0;
-      var thB = circle ? Math.atan2(B.z - circle.z, B.x - circle.x) : 0;
-      var sweep = circle ? angDiff(thM - thA) + angDiff(thB - thM) : 0;
-      var ok = !!circle && Math.abs(sweep) > 0.01;
-      if (ok) {
-        var s1 = angDiff(thM - thA);
-        if (s1 * sweep <= 0 || Math.abs(s1) > Math.abs(sweep) + 1e-9) ok = false;
-      }
-      if (ok) {
-        for (var mj = 0; mj < mids.length; mj++) {
-          var P = nodes[mids[mj]];
-          var dp = Math.sqrt((P.x - circle.x) * (P.x - circle.x) + (P.z - circle.z) * (P.z - circle.z));
-          var thP = Math.atan2(P.z - circle.z, P.x - circle.x);
-          var sp = angDiff(thP - thA);
-          if (Math.abs(dp - circle.r) > 0.75 || sp * sweep <= 0 || Math.abs(sp) > Math.abs(sweep) + 1e-9) {
-            ok = false;
-            break;
-          }
-        }
-      }
-      if (!ok) { straightChain(ch); continue; }
-
-      var path = rampPath(circle, thA, sweep);
-      var arc = arcRibbon(path, widthOf('ramp'), RAMP_Y, matFor('ramp'));
-      var chainEdges = [];
-      for (var ce = 0; ce + 1 < ch.length; ce++) chainEdges.push([ch[ce], ch[ce + 1]]);
-      /* oneWay: every edge of the chain is one-way in the walk direction */
-      var allOneWay = true;
-      for (var oi2 = 0; oi2 < chainEdges.length; oi2++) {
-        var ee = null;
-        for (var ej = 0; ej < edges.length; ej++) {
-          if (edges[ej].class === 'ramp' &&
-              ((edges[ej].a === chainEdges[oi2][0] && edges[ej].b === chainEdges[oi2][1]) ||
-               (edges[ej].a === chainEdges[oi2][1] && edges[ej].b === chainEdges[oi2][0]))) {
-            ee = edges[ej];
-            break;
-          }
-        }
-        if (!ee || !ee.oneWay) { allOneWay = false; break; }
-      }
-      arc.userData = {
-        kind: 'surface',
-        edges: chainEdges,
-        nodes: ch.slice(),
-        class: 'ramp',
-        width: widthOf('ramp'),
-        oneWay: allOneWay,
-        arc: { x: circle.x, z: circle.z, radius: circle.r }
-      };
-      group.add(arc);
-      counts.surfaces += chainEdges.length;
-      counts.rampArcs++;
-    }
 
     /* intersection patches */
     for (var pid in nodes) {

@@ -1,0 +1,107 @@
+/* The Missions list in the trip map (js/mission-overview.js): compact
+ * rows over the planner's pane, the tracked one in its violet. */
+#trip-missions {
+  flex: none;
+  padding: 6px 10px;
+  border-bottom: 1px solid #395164;
+}
+#trip-missions .mo-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+#trip-missions .mo-head strong {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #9fb4c7;
+}
+#trip-missions .mo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 132px;
+  overflow: auto;
+}
+#trip-missions .mo-none {
+  font-size: 13px;
+  color: #9fb4c7;
+  padding: 2px 0;
+}
+.mo-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: #16283a;
+  border: 1px solid #24374a;
+  border-radius: 9px;
+  padding: 4px 6px;
+}
+.mo-row.mo-tracked {
+  border-color: #b388ff;
+  background: #1d2b44;
+}
+.mo-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  background: none;
+  border: 0;
+  color: white;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  padding: 2px;
+}
+.mo-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+.mo-status {
+  font-size: 12px;
+  line-height: 1.3;
+  color: #a8f4e8;
+  overflow-wrap: anywhere;
+}
+.mo-row.mo-tracked .mo-status {
+  color: #d7c4ff;
+}
+.mo-btn {
+  flex: none;
+  border: 0;
+  border-radius: 8px;
+  min-height: 36px;
+  padding: 0 10px;
+  font: 600 13px system-ui, sans-serif;
+  cursor: pointer;
+  color: #101d2c;
+  background: #b388ff;
+  touch-action: manipulation;
+}
+.mo-btn.mo-stop {
+  background: #24374a;
+  color: white;
+}
+.mo-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+/* the map's mission card carries the same rows */
+.satnav-pin-missions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0;
+}
+@media (max-width: 760px), (pointer: coarse) {
+  #trip-missions .mo-list {
+    max-height: 108px;
+  }
+  .mo-btn {
+    min-height: 44px;
+  }
+}

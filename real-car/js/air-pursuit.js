@@ -1,6 +1,7 @@
 /* The police helicopter of a four or five star search.
  *
- * RC.airPursuit = { update(dt), units(), reset(), quiet(), craft, sees() }
+ * RC.airPursuit = { update(dt), units(), reset(), quiet(), craft, sees(),
+ *                   flash() }
  *
  * A LAN guest flies none of its own: it draws the host's, from row().
  *
@@ -21,6 +22,7 @@ RC.airPursuit = (function () {
   var hull = HULL;
 
   var mesh = null, unit = null, pose = null, clock = 0, wait = 0, fall = 0, heard = null;
+  var dud = false;       /* taken by the warhead: silent, and no burst below */
   var told = null, toldRotor = null;  /* on a guest: the host's latest */
 
   function ground(x, z) { return RC.car.groundHeight(x, z); }
@@ -48,6 +50,7 @@ RC.airPursuit = (function () {
     mesh.rotation.set(0, pose.heading, 0);
     show();
     hull = HULL;
+    dud = false;
     unit = { air: true, mesh: mesh, aim: new THREE.Vector3(at.x, 0, at.z) };
     fall = 0;
   }
@@ -78,6 +81,7 @@ RC.airPursuit = (function () {
     var p = mesh.position;
     leave();
     wait = REPLACE;
+    if (dud) return;
     RC.blast.detonate({ x: p.x, y: p.y + 1, z: p.z }, { kind: 'rocket' });
   }
 
@@ -158,6 +162,15 @@ RC.airPursuit = (function () {
     if (hull <= 0) fall = 0.01;
   }
 
+  /* The warhead's flash: it comes down at once, its engine dead. */
+  function flash() {
+    if (!unit || unit.remote || dud || RC.cheats && RC.cheats.protectsVehicle(mesh)) return false;
+    dud = true;
+    damage(HULL);
+    mesh.userData.stopSound();
+    return true;
+  }
+
   /* one ring of an explosion, as blast-effects.js deals it out */
   function blast(at, radius, cars, reached) {
     if (!unit) return;
@@ -214,7 +227,7 @@ RC.airPursuit = (function () {
       fall += 9.81 * dt;
       mesh.position.y -= fall * dt;
       mesh.rotation.y += 3 * dt;
-      animate(dt, null);
+      if (!dud) animate(dt, null);
       if (mesh.position.y <= ground(mesh.position.x, mesh.position.z)) crash();
       return;
     }
@@ -242,7 +255,7 @@ RC.airPursuit = (function () {
   }
 
   return {
-    update: update, reset: reset, sees: sees, damage: damage, blast: blast, row: row, mirror: mirror, rotor: rotor, mirrorRotor: mirrorRotor,
+    update: update, reset: reset, sees: sees, damage: damage, blast: blast, row: row, mirror: mirror, rotor: rotor, mirrorRotor: mirrorRotor, flash: flash,
     /* a guest's copy sees nothing: the host's word on that comes by radar */
     units: function () {
       return unit && !unit.remote && !fall && RC.police.response().air ? [unit] : [];

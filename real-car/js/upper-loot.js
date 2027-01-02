@@ -53,6 +53,12 @@ RC.upperLoot = (function () {
   }
 
   function place(floor) {
+    var job = placing(floor), step;
+    do step = job.next(); while (!step.done);
+  }
+
+  /* the same, yielding between the tries: each casts many rays */
+  function* placing(floor) {
     var models = RC.models && RC.models.loot, data = floor.userData;
     if (!models) return;
     floor.updateMatrixWorld(true);
@@ -63,12 +69,12 @@ RC.upperLoot = (function () {
       if (rooms[s.room] || s.room === 'bath') continue;
       var item = ITEMS[(n + added) % ITEMS.length], object = models[item[0]]();
       var size = object.userData.size, found = null;
-      [[0.5, 0.5], [0.25, 0.5], [0.75, 0.5], [0.5, 0.25], [0.5, 0.75]].some(function (f) {
+      for (var f of [[0.5, 0.5], [0.25, 0.5], [0.75, 0.5], [0.5, 0.25], [0.5, 0.75]]) {
+        yield;
         var x = s.x0 + f[0] * (s.x1 - s.x0), z = s.z0 + f[1] * (s.z1 - s.z0);
         var y = clear(floor, list, x, z, s.top, size);
-        if (y !== null) found = [x, y, z];
-        return !!found;
-      });
+        if (y !== null) { found = [x, y, z]; break; }
+      }
       if (!found) continue;
       object.position.set(found[0], found[1], found[2]);
       object.name = 'valuable-' + item[0];
@@ -91,5 +97,5 @@ RC.upperLoot = (function () {
 
   function key(homeId, level) { return level ? homeId + '/' + level : homeId; }
 
-  return { place: place, supported: supported, key: key };
+  return { place: place, placing: placing, supported: supported, key: key };
 })();

@@ -294,6 +294,8 @@ RC.models.patientStretcher = (function () {
     function hangDoors(ambulance) {
       var z = bumper - 0.13, g = new THREE.Group();
       g.name = 'patient-doorway';
+      var fitted = RC.models.emergencySeats && RC.models.emergencySeats.of(ambulance);
+      var ownRoom = fitted && fitted.drawsCompartment;
       var wall = mat(0xe4e7e2, 0.8), floor = mat(0x5d6368, 0.75), white = mat(0xf1f3ee, 0.35, 0.1),
         glass = mat(0x1c262d, 0.15, 0.4), seat = mat(0x2f4f78, 0.7), green = mat(0x2f7d55, 0.6),
         lamp = mat(0xffffff, 0.5);
@@ -304,17 +306,21 @@ RC.models.patientStretcher = (function () {
       var front = -0.35, deep = z - front, mid = (z + front) / 2;
       box(room, 1.66, 0.04, deep, floor, 0, 0.60, mid);
       box(room, 1.66, 0.04, deep, wall, 0, 2.15, mid);
-      [-1, 1].forEach(function (side) { box(room, 0.03, 1.56, deep, wall, side * 0.83, 1.38, mid); });
+      [-1, 1].forEach(function (side) {
+        if (!ownRoom || side < 0) box(room, 0.03, 1.56, deep, wall, side * 0.83, 1.38, mid);
+      });
       box(room, 1.66, 1.56, 0.03, wall, 0, 1.38, front);
       box(room, 0.5, 0.36, 0.02, glass, 0, 1.62, front + 0.02);           /* to the cab */
       box(room, 0.24, 0.02, deep - 0.5, lamp, 0, 2.12, mid);
-      box(room, 0.30, 0.36, 1.7, seat, -0.66, 0.80, 0.95);                /* bench */
-      box(room, 0.09, 0.42, 1.7, seat, -0.77, 1.30, 0.95);
-      box(room, 0.28, 0.40, 1.9, white, 0.67, 1.88, 0.90);                /* lockers */
-      [0.3, 0.9, 1.5].forEach(function (d) { box(room, 0.012, 0.30, 0.02, steel, 0.52, 1.88, d); });
-      box(room, 0.16, 0.34, 0.36, blanket, 0.73, 1.34, 0.55);
-      box(room, 0.14, 0.28, 0.30, dark, 0.74, 1.36, 1.15);                /* monitor */
-      tube(room, 0.07, 0.5, 'y', green, 0.72, 0.90, 0.1);                 /* oxygen */
+      if (!ownRoom) {
+        box(room, 0.30, 0.36, 1.7, seat, -0.66, 0.80, 0.95);              /* bench */
+        box(room, 0.09, 0.42, 1.7, seat, -0.77, 1.30, 0.95);
+        box(room, 0.28, 0.40, 1.9, white, 0.67, 1.88, 0.90);              /* lockers */
+        [0.3, 0.9, 1.5].forEach(function (d) { box(room, 0.012, 0.30, 0.02, steel, 0.52, 1.88, d); });
+        box(room, 0.16, 0.34, 0.36, blanket, 0.73, 1.34, 0.55);
+        box(room, 0.14, 0.28, 0.30, dark, 0.74, 1.36, 1.15);              /* monitor */
+        tube(room, 0.07, 0.5, 'y', green, 0.72, 0.90, 0.1);               /* oxygen */
+      }
       tube(room, 0.015, deep - 0.6, 'z', steel, -0.3, 2.05, mid);
       box(room, 1.66, 0.05, 0.05, steel, 0, 0.60, z);
       var leaves = [-1, 1].map(function (side) {

@@ -315,6 +315,7 @@ window.RC = window.RC || {};
     data.civicDetail.windows = panes;
     data.size = { x: W, z: D, height: H };
     data.doorSide = '+z';
+    if (data.canopy) data.canopy.side = '+z';
     var plan = { commercial: true, floorY: F, front: { x: 0, z: D / 2 }, doors: [], windows: [],
       outline: [[-W / 2, D / 2], [W / 2, D / 2], [W / 2, -D / 2], [-W / 2, -D / 2]],
       stairs: layout(W, D, F, spec.storey, spec.floors.length) };
@@ -336,6 +337,10 @@ window.RC = window.RC || {};
       while (body.children.length) inner.add(body.children[0]);
       inner.rotation.y = -Math.PI / 2;
       body.add(inner);
+      /* what a level says of itself turns with it: a car stops at this too */
+      ['size', 'doorSide', 'canopy'].forEach(function (key) {
+        if (data[key]) body.userData[key] = data[key];
+      });
       /* the painted block gives way to real walls */
       var solid = null;
       inner.children.forEach(function (m) {

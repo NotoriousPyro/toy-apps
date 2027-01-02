@@ -3,13 +3,17 @@
  * support; this cuts that into panels, lays rafters and boards under them,
  * lets each go in turn and tumble, and batches them again once they lie.
  *
- * RC.roofDebris.cells(bounds)          boxes [x0,x1,y0,y1,z0,z1] to cut along
+ * RC.roofDebris.cells(bounds, across)  boxes [x0,x1,y0,y1,z0,z1] to cut along;
+ *                                      across: m, sections of walls that wide,
+ *                                      whole from bottom to top
  * RC.roofDebris.sheets(geo, place)     slopes and walls of a panel, apart
  * RC.roofDebris.timbers(bay, ys)       rafters and boards: [{ geo, flat }]
  * RC.roofDebris.wood()                 their material
- * RC.roofDebris.gather(parts, to)      which of them fall as one
+ * RC.roofDebris.gather(parts, to)      which of them fall as one (a generator)
  * RC.roofDebris.piece(g, floor, delay) the fall of group g, origin at its middle
  * RC.roofDebris.step(piece, t)         sets g for t s after the break; true: at rest
+ *                                      piece.spin0: rad/s it already turned
+ *                                      about its hinge
  * RC.roofDebris.batch(groups)          fewer groups holding the same things */
 window.RC = window.RC || {};
 RC.roofDebris = (function () {
@@ -26,11 +30,11 @@ RC.roofDebris = (function () {
     return timber || (timber = new THREE.MeshStandardMaterial({ color: 0x8a6440, roughness: 0.9 }));
   }
 
-  function cells(bounds) {
+  function cells(bounds, across) {
     var w = bounds.max.x - bounds.min.x, d = bounds.max.z - bounds.min.z;
-    var size = Math.max(PANEL, Math.sqrt(w * d / MOST));
+    var size = across || Math.max(PANEL, Math.sqrt(w * d / MOST));
     var nx = Math.max(1, Math.round(w / size)), nz = Math.max(1, Math.round(d / size));
-    var h = bounds.max.y - bounds.min.y, ny = h > 2.6 ? Math.round(h / 2) : 1;
+    var h = bounds.max.y - bounds.min.y, ny = h > 2.6 && !across ? Math.round(h / 2) : 1;
     if (nx * nz * ny < 2) return [];
     var list = [];
     for (var i = 0; i < nx; i++) {
@@ -154,22 +158,23 @@ RC.roofDebris = (function () {
   /* parts ({ mesh, geo }) as lists that fall as one: each its own while there
      are few, else neighbours together, so that a great hall draws no more
      than a house. to: the building's inverse world matrix */
-  function gather(parts, to) {
+  function* gather(parts, to) {
     if (parts.length <= BUSY) return parts.map(function (p) { return [p]; });
-    var at = parts.map(function (p) {
+    var at = [], ways = [], place = new THREE.Matrix4();
+    for (var i = 0; i < parts.length; i++) {
+      var p = parts[i];
       p.geo.computeBoundingBox();
-      return p.geo.boundingBox.getCenter(new THREE.Vector3()).applyMatrix4(p.mesh.matrixWorld).applyMatrix4(to);
-    });
-    /* only like lies with like: a pile of floor and wall would stay standing */
-    var place = new THREE.Matrix4(), ways = parts.map(function (p, i) {
+      at.push(p.geo.boundingBox.getCenter(new THREE.Vector3()).applyMatrix4(p.mesh.matrixWorld).applyMatrix4(to));
+      /* only like lies with like: a pile of floor and wall would stay standing */
       place.multiplyMatrices(to, p.mesh.matrixWorld);
       var tally = [0, 0, 0];
       for (var t = 0; t + 2 < p.geo.attributes.position.count; t += 3) tally[lie(p.geo, t, place)]++;
       /* and slopes only of one plane: two make a box of air that stands up */
       var n = facing({ children: [{ geometry: p.geo, matrix: place }] });
-      if (!n) return tally.indexOf(Math.max.apply(null, tally));
-      return [Math.round(n.x * 4), Math.round(n.y * 4), Math.round(n.z * 4), Math.round(n.dot(at[i]) / 0.8)].join(':');
-    });
+      ways.push(!n ? tally.indexOf(Math.max.apply(null, tally)) :
+        [Math.round(n.x * 4), Math.round(n.y * 4), Math.round(n.z * 4), Math.round(n.dot(at[i]) / 0.8)].join(':'));
+      yield;
+    }
     for (var size = PANEL; ; size *= 1.4) {
       var piles = new Map();
       at.forEach(function (c, i) {
@@ -204,9 +209,30 @@ RC.roofDebris = (function () {
 
   /* g stands where the piece was, turned as the building is; floor is the
      height it comes to rest on. */
+  /* A slope off a pitched roof, its box squared to the building, is half air
+     and would rest on that: g turns to lie along the sheet, and what it holds
+     turns back, so that nothing moves. */
+  function square(g, normal) {
+    var across = normal.toArray().map(Math.abs), thin = across.indexOf(Math.max.apply(null, across));
+    var axis = new THREE.Vector3().setComponent(thin, Math.sign(normal.getComponent(thin)));
+    var turn = new THREE.Quaternion().setFromUnitVectors(axis, normal);
+    var back = new THREE.Matrix4().makeRotationFromQuaternion(turn.clone().invert());
+    g.children.forEach(function (m) {
+      m.updateMatrix();
+      m.geometry.applyMatrix4(m.matrix).applyMatrix4(back);
+      m.position.set(0, 0, 0);
+      m.quaternion.identity();
+      m.scale.set(1, 1, 1);
+      m.updateMatrix();
+    });
+    g.quaternion.multiply(turn);
+    normal.copy(axis);
+  }
+
   function piece(g, floor, delay) {
     up = up || new THREE.Vector3(0, 1, 0);
     var normal = facing(g), box = new THREE.Box3();
+    if (normal) square(g, normal);
     g.children.forEach(function (m) {
       m.geometry.computeBoundingBox();
       box.union(m.geometry.boundingBox.clone().applyMatrix4(m.matrix));
@@ -249,7 +275,12 @@ RC.roofDebris = (function () {
          supported edge stays put. The same hinge then carries into the fall. */
       var waiting = s.delay > 0 ? Math.max(0, Math.min(1, t / s.delay)) : 1;
       var before = t < s.delay;
-      var angle = ((s.preTip || 0) + (s.preSag || 0) * 0.5) * (before ? waiting * waiting : 1 - k);
+      /* it goes on at the speed it brought, and sags further from there */
+      var brought = (s.spin0 || 0) * s.delay;
+      var most = Math.max((s.preTip || 0) + (s.preSag || 0) * 0.5, brought);
+      /* held along one side it swings as gravity pulls it, until it breaks */
+      if (s.pull) most = brought + s.pull * s.delay * s.delay / 2;
+      var angle = before ? brought * waiting + (most - brought) * waiting * waiting : most * (1 - k);
       hingeOffset = hingeOffset || new THREE.Vector3();
       hingeTurn = hingeTurn || new THREE.Quaternion();
       hingeOffset.subVectors(s.g.position, s.hinge).applyAxisAngle(s.hingeAxis, angle);

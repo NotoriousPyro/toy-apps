@@ -13,6 +13,8 @@
  *   doors      { front, vault, back }: { leaf, box, slide: [x, z] }; a leaf
  *              runs into the wall beside it, box is where it stands shut
  *   card, cardLight, beacons, warhead   the parts that change in play
+ *   structure  what can break, as bunker-structure.js takes it
+ *   mound      the earth over it all, which sinks where a roof falls
  *
  * Plan, all from ROOMS: a trench in the south side leads to the blast door
  * and a tunnel, across the hall lies the vault behind its own door, west the
@@ -62,6 +64,7 @@ RC.models.armyBunker = (function () {
     [-3.6, 4.5, -8.6, 3.2], [3.6, 4.5, -8.6, 3.2], [-3.6, 4.5, -12.8, 3.2], [3.6, 4.5, -12.8, 3.2],
     [13.3, 2.45, 4, 1]
   ];
+  var PIECE = 2.4;      /* m: the widest stretch of lining that breaks as one */
   var CORE = { x0: -13.5, z0: -16.5, x1: 14, z1: 16 };   /* under the flat top */
   var SLOPE = 8, TOP = 6.4;
   var WARM = [1, 0.9, 0.74], DARK = [0.055, 0.06, 0.06];
@@ -94,6 +97,37 @@ RC.models.armyBunker = (function () {
     if (t >= 1) return 0;
     var h = TOP * Math.cos(t * Math.PI / 2);
     return h + 0.5 * (1 - t) * (Math.sin(x * 0.31 + 1) * Math.cos(z * 0.27) + 0.4 * Math.sin(x * 0.9 + z * 0.7));
+  }
+
+  /* from v0 to v1 in equal parts no wider than a piece */
+  function cuts(v0, v1) {
+    var n = Math.max(1, Math.ceil((v1 - v0) / PIECE - 1e-6)), out = [];
+    for (var i = 0; i <= n; i++) out.push(v0 + (v1 - v0) * i / n);
+    return out;
+  }
+
+  /* a stretch of wall from a to b, seen from its open side, as the pieces it
+     is drawn and breaks in: [[from, to]]. Lower than a lintel it holds. */
+  function lining(list, a, b, y0, y1, n, out) {
+    var at = cuts(0, Math.hypot(b[0] - a[0], b[1] - a[1])), long = at[at.length - 1];
+    function point(u) { return [a[0] + (b[0] - a[0]) * u / long, a[1] + (b[1] - a[1]) * u / long]; }
+    return at.slice(1).map(function (u, i) {
+      var from = point(at[i]), to = point(u);
+      if (y1 - y0 >= 0.8) list.push({ kind: 'wall', a: from, b: to, y0: y0, y1: y1, n: n, out: out });
+      return [from, to];
+    });
+  }
+
+  function slabs(list, x0, z0, x1, z1, y) {
+    var xs = cuts(x0, x1), zs = cuts(z0, z1), out = [];
+    for (var i = 0; i + 1 < xs.length; i++) {
+      for (var k = 0; k + 1 < zs.length; k++) {
+        var slab = { kind: 'roof', x0: xs[i], x1: xs[i + 1], z0: zs[k], z1: zs[k + 1], y: y };
+        if (slab.x1 - slab.x0 > 0.9 && slab.z1 - slab.z0 > 0.9) list.push(slab);
+        out.push(slab);
+      }
+    }
+    return out;
   }
 
   function lines(list, step, low, high) {
@@ -504,15 +538,21 @@ RC.models.armyBunker = (function () {
 
   /* ---- rooms ---- */
 
-  function shell(s, plan) {
+  function shell(s, plan, structure) {
     var g = plan.grid, xs = plan.xs, zs = plan.zs, CELL = 0.8, DADO = 1.15;
     function wall(ax, az, bx, bz, y0, y1) {
+      var long = Math.hypot(bx - ax, bz - az);
+      lining(structure, [ax, az], [bx, bz], y0, y1, [(az - bz) / long, (bx - ax) / long], false);
       /* painted to breast height, as every barracks is */
-      var cuts = y0 < 0.01 ? [y0, 0.12, DADO, y1] : [y0, y1], d = [bx - ax, 0, bz - az];
-      for (var i = 0; i + 1 < cuts.length; i++) {
-        var color = cuts.length === 2 || i === 2 ? CONCRETE : i ? GREEN : BLACK;
-        s.face([ax, cuts[i], az], d, [0, cuts[i + 1] - cuts[i], 0], color, CELL);
-      }
+      var bands = y0 < 0.01 ? [y0, 0.12, DADO, y1] : [y0, y1];
+      var long = Math.hypot(bx - ax, bz - az);
+      lining(structure, [ax, az], [bx, bz], y0, y1, [(az - bz) / long, (bx - ax) / long], false).forEach(function (p) {
+        var d = [p[1][0] - p[0][0], 0, p[1][1] - p[0][1]];
+        for (var i = 0; i + 1 < bands.length; i++) {
+          var color = bands.length === 2 || i === 2 ? CONCRETE : i ? GREEN : BLACK;
+          s.face([p[0][0], bands[i], p[0][1]], d, [0, bands[i + 1] - bands[i], 0], color, CELL);
+        }
+      });
     }
     for (var i = 0; i < g.length; i++) {
       for (var k = 0; k < g[i].length; k++) {
@@ -520,7 +560,9 @@ RC.models.armyBunker = (function () {
         if (!Array.isArray(r) || !r[5]) continue;
         var x0 = xs[i], x1 = xs[i + 1], z0 = zs[k], z1 = zs[k + 1], h = r[5];
         s.face([x0, 0.012, z1], [x1 - x0, 0, 0], [0, 0, z0 - z1], FLOOR, CELL);
-        s.face([x0, h, z0], [x1 - x0, 0, 0], [0, 0, z1 - z0], CONCRETE, CELL);
+        slabs(structure, x0, z0, x1, z1, h).forEach(function (c) {
+          s.face([c.x0, h, c.z0], [c.x1 - c.x0, 0, 0], [0, 0, c.z1 - c.z0], CONCRETE, CELL);
+        });
         [[g[i][k - 1], x0, z0, x1, z0], [g[i][k + 1], x1, z1, x0, z1],
           [g[i - 1] && g[i - 1][k], x0, z1, x0, z0], [g[i + 1] && g[i + 1][k], x1, z0, x1, z1]].forEach(function (e) {
           if (e[0] === 'earth' || !e[0]) wall(e[1], e[2], e[3], e[4], 0, h);
@@ -712,7 +754,7 @@ RC.models.armyBunker = (function () {
 
   /* ---- outside ---- */
 
-  function mound(outer) {
+  function mound(outer, structure) {
     var ex = [-2.6, -1.7, 1.7, 2.6, 16.5, 15, CORE.x0, CORE.x1], ez = [17, 13.6, 2.1, 2.8, 5.2, 5.9, CORE.z0, CORE.z1];
     var xs = lines(ex, 1.6, CORE.x0 - SLOPE, CORE.x1 + SLOPE + 0.01), zs = lines(ez, 1.6, CORE.z0 - SLOPE, CORE.z1 + SLOPE + 0.01);
     var g = new THREE.BufferGeometry(), pos = [], uv = [], col = [], idx = [], nz = zs.length;
@@ -748,6 +790,7 @@ RC.models.armyBunker = (function () {
       ha += 0.14; hb += 0.14;
       if (Math.max(ha, hb) < 0.2) return;
       var first = outer.pos.length / 3, n = [-e[0], 0, -e[1]];
+      lining(structure, [ax, az], [bx, bz], from, Math.min(ha, hb), [n[0], n[2]], true);
       [[ax, from, az], [bx, from, bz], [bx, hb, bz], [ax, ha, az]].forEach(function (p) {
         outer.vertex(p, n, [(p[0] + p[2]) / 2.4, p[1] / 2.4], p[1] < 0.1 ? 0x6f7060 : CONCRETE);
       });
@@ -869,8 +912,8 @@ RC.models.armyBunker = (function () {
     var parts = { inside: new THREE.MeshBasicMaterial({ map: rough, vertexColors: true }),
       boards: new THREE.MeshBasicMaterial({ map: pictures, vertexColors: true }) };
 
-    var rooms = new Shape(light), board = new Shape(light);
-    shell(rooms, plan);
+    var rooms = new Shape(light), board = new Shape(light), structure = [];
+    shell(rooms, plan, structure);
     furnish(rooms, board, furniture);
     var inside = new THREE.Group();
     inside.name = 'bunker-inside';
@@ -918,7 +961,8 @@ RC.models.armyBunker = (function () {
     };
 
     var outer = new Shape();
-    site.add(mound(outer));
+    var hill = mound(outer, structure);
+    site.add(hill);
     topside(outer);
     var face = outer.mesh(new THREE.MeshLambertMaterial({ map: rough, vertexColors: true }), 'bunker-front');
     face.castShadow = face.receiveShadow = true;
@@ -933,6 +977,13 @@ RC.models.armyBunker = (function () {
     red.tube([9, top, -9], [9, top + 0.16, -9], 0.07, 0.05, 0xff2a1a, 8, { glow: 1.6 });
     site.add(red.mesh(new THREE.MeshBasicMaterial({ map: rough, vertexColors: true, fog: false }), 'bunker-mast-lamp'));
 
+    var HOLDS = { front: 240000, vault: 900000, back: 240000 };   /* J, steel */
+    Object.keys(doors).forEach(function (name) {
+      var b = doors[name].box;
+      structure.push({ kind: 'door', name: name, x: b.x, z: b.z, hx: b.hx, hz: b.hz,
+        y1: 2.4, holds: HOLDS[name] });
+    });
+
     var lamps = LAMPS.map(function (l) { return { p: [l[0], l[1], l[2]], power: l[3] }; });
     site.userData = {
       size: { x: CORE.x1 - CORE.x0 + 2 * SLOPE, z: CORE.z1 - CORE.z0 + 2 * SLOPE, height: TOP },
@@ -944,7 +995,7 @@ RC.models.armyBunker = (function () {
         return { name: r[0], x0: r[1], z0: r[2], x1: r[3], z1: r[4], h: r[5] };
       }),
       lamps: lamps, doors: doors, inside: inside, card: cardMesh, cardLight: cardLight,
-      beacons: beacons, warhead: bomb.group
+      beacons: beacons, warhead: bomb.group, structure: structure, mound: hill
     };
     return site;
   }

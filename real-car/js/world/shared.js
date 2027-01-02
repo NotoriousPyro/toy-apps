@@ -146,14 +146,10 @@ RC.worldParts.shared = function () {
     if (roadsGroup) {
       roadsGroup.traverse(function (o) {
         if (!o.isMesh || !o.userData || !o.userData.arc) return;
-        var pos = o.geometry && o.geometry.attributes && o.geometry.attributes.position;
-        if (!pos) return;
-        var prev = null;
-        for (var k = 0; k + 1 < pos.count; k += 2) {
-          /* arc ribbon vertices come in left/right pairs; the midpoint
-             of each pair is a centerline sample */
-          var x = (pos.getX(k) + pos.getX(k + 1)) / 2;
-          var z = (pos.getZ(k) + pos.getZ(k + 1)) / 2;
+        var prev = null, rows = o.userData.rows;
+        for (var k = 0; k < rows.length; k++) {
+          var x = (rows[k][0] + rows[k][2]) / 2;
+          var z = (rows[k][1] + rows[k][3]) / 2;
           if (prev) {
             segs.push({
               ax: prev.x, az: prev.z, bx: x, bz: z, cls: 'ramp',

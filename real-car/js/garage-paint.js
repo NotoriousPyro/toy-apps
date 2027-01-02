@@ -177,11 +177,14 @@ RC.garagePaint = (function () {
     view.buttons.forEach(function (b, i) {
       b.style.outline = SWATCHES[i].colour === trial.to ? '3px solid #ffd479' : 'none';
     });
+    if (RC.workshopService && RC.workshopService.markSwatches) {
+      RC.workshopService.markSwatches(trial.from, trial.to);
+    }
     var said = outcome(trial.mesh);
     view.outcome.textContent = said.text;
     view.outcome.style.color = said.spotted ? '#ff8f7a' : '#8fe39a';
     var money = RC.save.wallet(), short = money < PRICE;
-    view.price.textContent = 'Price $' + PRICE + ' - wallet $' + money;
+    view.price.textContent = 'Price $' + PRICE + ' - wallet $' + money.toLocaleString('en-US');
     var payText = short ? 'Not enough money' : 'Respray - $' + PRICE;
     if (hooks && hooks.label) hooks.label(view.pay, payText);
     else view.pay.textContent = payText;
@@ -211,6 +214,10 @@ RC.garagePaint = (function () {
       var hex = '#' + ('00000' + s.colour.toString(16)).slice(-6);
       b.className = 'ws-btn ws-swatch';
       b.style.borderTopColor = hex;
+      /* the illustrated painted panel, when the service module is loaded */
+      if (RC.workshopService && RC.workshopService.swatch) {
+        RC.workshopService.swatch(b, s.colour, s.name);
+      }
       b.addEventListener('click', function () { choose(s.colour); });
       grid.appendChild(b);
       return b;

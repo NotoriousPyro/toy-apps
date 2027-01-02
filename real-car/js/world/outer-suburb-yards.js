@@ -6,7 +6,8 @@
  * RC.outerSuburbYards = {
  *   yards     [{ id, kind, x0, x1, z0, z1, style }] one to a plot
  *   cars      the cars it adds to RC.data.parkedCars
- *   build()   a Group; userData.solids holds the fences and sheds
+ *   build()   a Group; userData.solids holds the fences,
+ *             userData.sheds the sheds' doors and rooms to place
  * }
  * The same town every time. Loads after outer-suburb.js and
  * data/parkedCars.js, before the world is built; needs three.js to build. */
@@ -213,14 +214,13 @@ RC.outerSuburbYards = (function () {
     }
   }
 
-  function shed(out, solids, x, z, r) {
+  /* a shed he can walk into (models/outbuilding-rooms.js), its door to the
+     house; sheds gets what places it */
+  function shed(sheds, x, z, r) {
     var wall = one(['#6f5a43', '#7b8388', '#5c6e59'], r);
-    out.box(2.4, 1.9, 1.8, x, 0.95, z, wall);
-    for (var s = -1.1; s <= 1.15; s += 0.22) out.box(0.03, 1.86, 0.02, x + s, 0.94, z - 0.91, '#463a2c');
-    out.box(2.75, 0.07, 2.2, x, 2.0, z, '#6d5747', 0, -0.1);
-    out.box(0.7, 1.55, 0.04, x - 0.4, 0.79, z - 0.93, '#3f3a33');
-    if (r() < 0.6) out.box(1.1, 0.05, 0.9, x + 0.5, 2.1, z + 0.2, '#35679a', 0.4, -0.1);   /* a tarp */
-    solids.push({ x: x, z: z, hx: 1.2, hz: 0.9 });
+    var tarp = r() < 0.6 ? [['#35679a', 1.1, 0.05, 0.9, -0.5, 2.37, -0.2]] : [];
+    sheds.push(RC.models.outbuildings.spec('shed', x, z, Math.PI, 2.4, 1.8,
+      { wall: wall, roof: '#6d5747', door: '#3f3a33', trim: '#463a2c' }, tarp));
   }
 
   /* pallets, timber, tyres and a ladder: work half done */
@@ -239,7 +239,7 @@ RC.outerSuburbYards = (function () {
 
   var GROUND = { neat: '#57803a', wash: '#7b7a52', repair: '#7d6e58', junk: '#716a55', grow: '#6a7440' };
 
-  function dress(out, solids, y, seed) {
+  function dress(out, solids, sheds, y, seed) {
     var r = random(seed), w = y.x1 - y.x0, d = y.z1 - y.z0, cx = (y.x0 + y.x1) / 2;
     /* the houses of the south row and the flats look north and west */
     function at(fx, fz) { return [y.x0 + fx * w, y.z0 + fz * d]; }
@@ -264,17 +264,17 @@ RC.outerSuburbYards = (function () {
       laundry(out, y.x0 + 1.2, y.x1 - 1.4, y.z0 + d * 0.55, r);
       p = at(0.72, 0.2); seating(out, Math.min(right, p[0]), p[1], r, false);
       bed(out, left, y.z1 - 1.5, 2.6, 1.1, r);
-      shed(out, solids, right, y.z1 - 1.7, r);
+      shed(sheds, right, y.z1 - 1.7, r);
     } else if (y.style === 'neat') {
       p = at(0.25, 0.22);
       out.box(3.4, 0.05, 2.8, left + 0.3, 0.035, p[1], '#b9b3a6');
       seating(out, left + 0.3, p[1], r, true);
       bed(out, right, y.z0 + d * 0.45, 1.4, 3.2, r);
       for (var f = y.x0 + 0.8; f < y.x1 - 0.6; f += 0.75) plant(out, f, 0, y.z1 - 0.7, 0.24 + r() * 0.14, r, true);
-      shed(out, solids, left, y.z1 - 2.4, r);
+      shed(sheds, left, y.z1 - 2.4, r);
     } else if (y.style === 'repair') {
       works(out, left + 0.4, y.z0 + d * 0.5, r);
-      shed(out, solids, right, y.z1 - 1.7, r);
+      shed(sheds, right, y.z1 - 1.7, r);
       out.patch(right - 0.6, y.z0 + 3, 3, 3.4, 0.022, '#63605a', r);
       chair(out, right - 0.4, y.z0 + 3, r() * 6, '#7d3f36');
       /* a trailer being mended */
@@ -289,7 +289,7 @@ RC.outerSuburbYards = (function () {
           p[0] + side * Math.cos(0.2), 0.34, p[1] - side * Math.sin(0.2), '#1c1d1f', 0.2);
       });
     } else if (y.style === 'junk') {
-      shed(out, solids, left, y.z1 - 1.6, r);
+      shed(sheds, left, y.z1 - 1.6, r);
       works(out, right - 1.4, y.z1 - 5, r);
       /* a sofa put out, and its cushion on the ground */
       solids.push({ x: right, z: y.z0 + 2.9, hx: 0.95, hz: 0.55 });
@@ -348,13 +348,14 @@ RC.outerSuburbYards = (function () {
     var root = new THREE.Group();
     root.name = 'outer-suburb-yards';
     var solids = root.userData.solids = [];
+    root.userData.sheds = [];
     var material = new THREE.MeshStandardMaterial({ vertexColors: true, map: grain(), roughness: 0.93,
       side: THREE.DoubleSide });
     var blocks = {};
     function block(name) { return blocks[name] || (blocks[name] = new Batch()); }
     YARDS.forEach(function (y, i) {
       var out = block(y.block), r = random(i * 97 + 3);
-      dress(out, solids, y, i * 31 + 7);
+      dress(out, solids, root.userData.sheds, y, i * 31 + 7);
       /* the fence to the next plot, and across the far end */
       if (y.block !== 'spare') {
         fence(out, solids, y.x0, y.z0 + 0.4, y.z1 - y.z0 - 0.4, false, r);

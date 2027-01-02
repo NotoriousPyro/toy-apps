@@ -1,13 +1,14 @@
 /* Real Car — guns and explosions between the players of a LAN game.
  *
- * A player sends where each pellet went from and to where; the host alone
- * says what it hit: friends, passers-by, police or cars, with no more shots
- * than the gun holds. The one hit loses health on his own ring, so he dies
+ * A player sends where each pellet went from, which way, and how far it got
+ * if something that stands still stopped it; the host alone says what it hit:
+ * friends, passers-by, police or cars, with no more shots than the gun holds. The one hit loses health on his own ring, so he dies
  * and comes back by the same rules as alone, and everybody sees him fall.
  *
  * RC.lanCombat = { init(), update(dt), fired(gun, shots), boom(kind, at),
  *                  blasted(at, radius, inner, outer, owner),
- *                  officer(seat, from, at), judge(seat, gun, from, dirs) } */
+ *                  officer(seat, from, at), judge(seat, gun, from, dirs) }
+ *   dirs   per pellet a unit vector, with `reach` in m if cover stopped it */
 window.RC = window.RC || {};
 RC.lanCombat = (function () {
   'use strict';
@@ -16,6 +17,9 @@ RC.lanCombat = (function () {
   var BOOMS = ['grenade', 'rocket', 'tnt', 'warhead'];
   var PISTOL = { interval: 250, mag: 12, reload: 1.2, damage: 12, range: 400, pellets: 1 };
   var RADIUS = 0.35, TALL = 1.8;
+  var AT = 8;                  /* m a shot may start from where its owner is */
+  var LATE = 0.3;              /* s his car may be ahead of the word of it */
+  var PAST = 0.5;              /* m beyond his cover that still counts */
   var SEDAN = { x: 1.9, z: 4.6, height: 1.45 };   /* a model that does not say */
 
   var clock = 0, mags = {}, dead = false, booms = {}, down = {};
@@ -76,6 +80,26 @@ RC.lanCombat = (function () {
     return t0 > 0 && t0 <= t1 ? t0 : null;
   }
 
+  /* What can be hit is somewhere a little else on the host than where the
+     shooter saw it, so it sets no limit. */
+  function moves(o) {
+    var traffic = RC.traffic;
+    function drawn(v) { return v.mesh === o; }
+    for (; o; o = o.parent) {
+      var tag = o.userData.weaponTarget;
+      if (tag === 'person' || tag === 'aircraft' || o.userData.lanGhost ||
+          RC.car && o === RC.car.mesh || traffic.vehicles.some(drawn) || traffic.wrecks.some(drawn)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /* m a pellet of this machine got before cover stopped it, or undefined */
+  function reached(s) {
+    return s.impact && !moves(s.impact.object) ? s.impact.point.distanceTo(s.origin) : undefined;
+  }
+
   /* friends' cars that have somebody at the wheel, [{ driver, mesh }] */
   function occupied() { return RC.lanVehicles ? RC.lanVehicles.occupied() : []; }
 
@@ -114,6 +138,10 @@ RC.lanCombat = (function () {
       /* the one arresting the host: shot, he falls as when the host does it */
       var cop = RC.arrest && RC.arrest.figure;
       if (cop) offer(body(o, d, cop.root.position), { walker: cop });
+      /* officers out of their cruisers are no passers-by: their own list */
+      ((RC.police && RC.police.footOfficers) || []).forEach(function (f) {
+        offer(body(o, d, f.root.position), { walker: f });
+      });
       [RC.traffic.vehicles, RC.traffic.wrecks].forEach(function (list) {
         list.forEach(function (v) { if (v.mesh) offer(box(o, d, v.mesh), { car: v.mesh }); });
       });
@@ -133,14 +161,16 @@ RC.lanCombat = (function () {
     if (!host() || GUNS.indexOf(gun) < 0) return false;
     var g = spec(gun), w = RC.lanMotion.player(seat);
     if (down[seat] || RC.lanWounds && RC.lanWounds.out(seat)) return false;
-    if (!w || dirs.length > g.pellets || Math.hypot(from.x - w.x, from.z - w.z) > 8 || !load(seat, gun)) {
+    var car = occupied().filter(function (c) { return c.driver === seat; })[0];
+    var off = AT + (car ? Math.hypot(car.vx || 0, car.vz || 0) * LATE : 0);
+    if (!w || dirs.length > g.pellets || Math.hypot(from.x - w.x, from.z - w.z) > off || !load(seat, gun)) {
       return false;
     }
     var dents = {};
     /* a shotgun pellet against a pistol bullet, and a sniper's */
     var power = g.pellets > 1 ? 0.4 : g.damage >= 40 ? 1.6 : 1;
     dirs.forEach(function (d) {
-      var hit = aim(seat, from, d, g.range);
+      var hit = aim(seat, from, d, d.reach === undefined ? g.range : Math.min(g.range, d.reach + PAST));
       if (!hit) return;
       if (hit.seat) {
         RC.lanWounds.hit(hit.seat, from, hit.at, power);
@@ -225,10 +255,16 @@ RC.lanCombat = (function () {
     if (!RC.lan.id || !shots.length) return;
     if (RC.lanArms) RC.lanArms.shot(gun, shots);
     var from = shots[0].origin;
-    if (host()) return judge(RC.lan.id, gun, from, shots.map(function (s) { return s.dir; }));
+    if (host()) {
+      return judge(RC.lan.id, gun, from, shots.map(function (s) {
+        return { x: s.dir.x, y: s.dir.y, z: s.dir.z, reach: reached(s) };
+      }));
+    }
     var d = [GUNS.indexOf(gun), Math.round(from.x * 100), Math.round(from.y * 100), Math.round(from.z * 100)];
     shots.forEach(function (s) {
-      d.push(Math.round(s.dir.x * 1000), Math.round(s.dir.y * 1000), Math.round(s.dir.z * 1000));
+      var far = reached(s);
+      d.push(Math.round(s.dir.x * 1000), Math.round(s.dir.y * 1000), Math.round(s.dir.z * 1000),
+        far === undefined ? 0 : Math.max(1, Math.min(1e6, Math.round(far * 100))));
     });
     RC.lan.send('gun', d);
   }
@@ -280,7 +316,7 @@ RC.lanCombat = (function () {
     var lan = RC.lan;
     if (RC.lanArms) RC.lanArms.init();
     lan.define('gun', { valid: function (d) {
-      return whole(d, 7, 4 + 3 * 8) && (d.length - 4) % 3 === 0 && d[0] >= 0 && d[0] < 4 ? d : null;
+      return whole(d, 8, 4 + 4 * 8) && (d.length - 4) % 4 === 0 && d[0] >= 0 && d[0] < 4 ? d : null;
     } });
     lan.define('wound', { valid: function (d) { return whole(d, 3, 3) && d[0] >= 0 && d[0] <= 200 ? d : null; } });
     lan.define('bang', { valid: function (d) { return whole(d, 4, 4) ? d : null; } });
@@ -291,10 +327,11 @@ RC.lanCombat = (function () {
     lan.on('gun', function (d, from) {
       if (!host()) return;
       var dirs = [];
-      for (var i = 4; i < d.length; i += 3) {
+      for (var i = 4; i < d.length; i += 4) {
         var v = { x: d[i] / 1000, y: d[i + 1] / 1000, z: d[i + 2] / 1000 };
         var long = Math.hypot(v.x, v.y, v.z) || 1;
-        dirs.push({ x: v.x / long, y: v.y / long, z: v.z / long });
+        dirs.push({ x: v.x / long, y: v.y / long, z: v.z / long,
+          reach: d[i + 3] > 0 ? d[i + 3] / 100 : undefined });
       }
       judge(from, GUNS[d[0]], { x: d[1] / 100, y: d[2] / 100, z: d[3] / 100 }, dirs);
     });

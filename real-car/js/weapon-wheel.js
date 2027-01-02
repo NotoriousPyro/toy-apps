@@ -34,7 +34,7 @@ RC.weaponWheel = (function () {
     if (long) {
       if (!w.carried(id)) {
         /* rounds found in a cache wait for the gun: say so */
-        var spare = w.ammo(id).reserve;
+        var spare = RC.extraWeapons.ammo(id).reserve;
         return { name: name, note: 'Not found: ' + long.where +
           (spare ? ' (' + spare + ' rounds kept)' : ''), owned: false };
       }

@@ -90,35 +90,12 @@ RC.arrest = (function () {
   }
 
   /* Packed cars have a single shell. Clip only the driver opening,
-     in door-local coordinates, on temporary copies of the body materials. */
+     in door-local coordinates, on temporary copies of the body materials.
+     Each door owns its copies. */
   function openCabin(root, materials, planes) {
-    var replaced = [];
-    root.traverse(function (o) {
-      if (!o.isMesh || !o.material.isMeshStandardMaterial || !/^body|glass|window/.test(o.name)) return;
-      replaced.push({ mesh: o, original: o.material });
-      var original = o.material;
-      /* Keep the clipped shader programs alive between uses. Each door
-         owns its copies, refreshed from the current vehicle every time. */
-      var index = replaced.length - 1;
-      var copy = materials[index];
-      if (!copy || copy.type !== original.type) {
-        if (copy) copy.dispose();
-        materials[index] = original.clone();
-      } else {
-        copy.copy(original);
-        copy.needsUpdate = true;
-      }
-      o.material = materials[index];
-      /* Keep the sedan's tail-lamp mask off the surrounding paint. */
-      o.material.onBeforeCompile = original.onBeforeCompile;
-      o.material.clippingPlanes = planes;
-      o.material.clipIntersection = true;
-    });
-    return function () {
-      replaced.forEach(function (item) {
-        item.mesh.material = item.original;
-      });
-    };
+    return RC.models.cutaway.open(root, function (o) {
+      return o.material.isMeshStandardMaterial && /^body|glass|window/.test(o.name);
+    }, planes, materials);
   }
 
   /* A steel push bumper with swept ends covers the rough leading edge

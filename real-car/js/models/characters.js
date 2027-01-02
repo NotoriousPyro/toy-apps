@@ -57,7 +57,7 @@ RC.models.characters = (function () {
 
   var PASSENGER_SEAT_X = 0.28; /* passenger seat local x: driver seat pre-offset -0.28 + car.js clone shift +0.56 */
   var SEATED_X = PASSENGER_SEAT_X; /* figure center: centered on the passenger cushion */
-  var SEATED_FLOOR_Y = 0.04;   /* cockpit floor pan top (cockpit.js frame) */
+  var SEATED_FLOOR_Y = 0.04;   /* its feet; the floor pan of cockpit.js frame lies footwell higher, its shoes out of the intro's sight under the dash */
   var SEATED_BACK_Z = 0.40;    /* backrest front face at seat height; the figure's back rests here */
   var SEATED_SCALE = 0.77;     /* the packed seated model is baked at standing proportions (1.8 m feet-to-head, seat contact 0.63 m above the feet); scaled to a seated adult so the feet reach the floor pan, the seat contact meets the cushion top (y 0.52) and the head clears the roof (underside y 1.525) */
 
@@ -803,6 +803,9 @@ RC.models.characters = (function () {
     var geo = skinned.geometry, pos = geo.attributes.position, hands = [], tips;
     var nrm = geo.attributes.normal;
     var gripR = 0, gripL = 0, fistL = 0, fistR = 0;
+    /* the left hand closed on a grip like the right one, only where a caller
+       asks for it (the drive-by's gun hand); everyone else keeps the curl */
+    var gripFullL = 0;
     function init() {
       tips = [];
       [body.left, body.right].forEach(function (arm, j) {
@@ -864,6 +867,25 @@ RC.models.characters = (function () {
           ny -= ny * gripR;
           nz += (ez / far - nz) * gripR;
         } else if (p.x > 0) fold += gripR * smoothstep(-0.055, 0.005, p.tip);
+        else if (p.x < 0 && gripFullL && !fistL && h.ring && p.tip > -WRIST) {
+          /* the left hand closed on a grip the way the right one is: the
+             ring was built mirrored (wristRing flips x by side), so only
+             the angle lookup mirrors - atan2(ex, ez) for the left */
+          var lcx = h.x + h.ring.middle.x, lcz = h.z + h.ring.middle.z;
+          var lex = p.x - lcx, lez = p.z - lcz, lfar = Math.hypot(lex, lez) || 1;
+          var lat16 = Math.atan2(lex, lez) * 8 / Math.PI + 16,
+            lk0 = Math.floor(lat16) % 16, lf = lat16 % 1;
+          var lalong = Math.min(1, (p.tip + WRIST) / WRIST);
+          var lwide = (h.ring.wide[lk0] * (1 - lf) + h.ring.wide[(lk0 + 1) % 16] * lf) *
+            (1 - 0.2 * lalong) * (1 - smoothstep(0, 0.03, p.tip));
+          var ltoPalm = smoothstep(0, 1, lalong);
+          x += (lcx + (h.x - lcx) * ltoPalm + lex / lfar * lwide - x) * gripFullL;
+          y += (h.y + WRIST * (1 - lalong) - y) * gripFullL;
+          z += (lcz + (h.z - lcz) * ltoPalm + lez / lfar * lwide - z) * gripFullL;
+          nx += (lex / lfar - nx) * gripFullL;
+          ny -= ny * gripFullL;
+          nz += (lez / lfar - nz) * gripFullL;
+        } else if (p.x < 0 && gripFullL && !fistL) fold += gripFullL * smoothstep(-0.055, 0.005, p.tip);
         nrm.setXYZ(p.i, nx, ny, nz);
         /* all below the wrist goes just inside the closed hand's mouth */
         if (k && h.ring && p.tip > -WRIST) {
@@ -884,15 +906,17 @@ RC.models.characters = (function () {
     if (name === 'driver') pose();
     return {
       fists: function (left, right) {
-        if (gripR || gripL || (left === fistL && right === fistR)) return;
+        if (gripR || gripL || gripFullL || (left === fistL && right === fistR)) return;
         fistL = left;
         fistR = right;
         pose();
       },
-      grip: function (right, left) {
-        if (right === gripR && left === gripL) return;
+      grip: function (right, left, full) {
+        full = full ? 1 : 0;
+        if (right === gripR && left === gripL && full === gripFullL) return;
         gripR = right;
         gripL = left;
+        gripFullL = full;
         fistR = 0;
         // Crew walkers cup the grip with the curled support hand.
         fistL = name === 'driver' ? 0 : left;

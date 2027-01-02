@@ -251,6 +251,8 @@ RC.world = (function () {
     return new THREE.CanvasTexture(map);
   }
 
+  var GROUND_TILE = 600;   /* m, what of the ground is drawn or left out together */
+
   function buildGround() {
     var mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
     if (RC.textures && RC.textures.grass) {
@@ -307,6 +309,7 @@ RC.world = (function () {
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
     ground.name = 'ground';
+    if (RC.roadMesh) RC.roadMesh.tiles(ground, GROUND_TILE);
     W.root.add(ground);
   }
 
@@ -435,6 +438,13 @@ RC.world = (function () {
     );
     sun.target.position.set(p.x, 0, p.z);
     sun.target.updateMatrixWorld();
+    /* On low the map is redrawn only every third draw (core.js frame),
+       so an unsnapped light re-quantizes every shadow edge at each
+       redraw and they swim; hold the light on the texel grid
+       (shadow-stability.js). High redraws every frame and Ultra snaps
+       in ultra-lighting.js, so neither needs it here. */
+    if (RC.shadowStability && RC.graphicsQuality && RC.graphicsQuality.effective &&
+        RC.graphicsQuality.effective.shadows === 'low') RC.shadowStability.snap(sun);
   }
 
   function followSky() {
@@ -552,10 +562,12 @@ RC.world = (function () {
         street.updateStreetlightBatch(camera);
         RC.sceneryQuality.before(camera);
         RC.blockBatches.before(camera);
+        RC.windowBatches.before(camera);
         if (camera === RC.camera.camera) RC.lotResources.update(camera);
       };
       W.scene.onAfterRender = function () {
         RC.blockBatches.after();
+        RC.windowBatches.after();
         RC.sceneryQuality.after();
       };
     }

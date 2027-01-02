@@ -80,7 +80,7 @@ RC.hudNotices = (function () {
     for (var i = 0; i < overlays.length; i++) if (!ownerHidden(overlays[i])) return true;
     return false;
   }
-  function sidePanel() { return panel('dealership-choice') || panel('garage-panel'); }
+  function sidePanel() { return panel('dealership-choice') || panel('garage-panel') || panel('fence-shop'); }
 
   function tutorialKey(el, text) {
     var id = el.id || '', n = norm(text), match;
@@ -90,6 +90,8 @@ RC.hudNotices = (function () {
       if (n.indexOf('launcher collected') === 0) return 'launcher-equip';
     }
     if (n === 'press esc to free the mouse') return 'mouse-free';
+    if (n.indexOf('hold right mouse to aim from the car') === 0) return 'drive-by-aim';
+    if (n.indexOf('hold aim to lean out') === 0) return 'drive-by-aim-touch';
     if (n === 'press h twice for the siren' || n === 'siren: more, then horn twice') return 'siren';
     if (n.indexOf('front door ·') === 0 || n.indexOf('front door -') === 0) return 'front-door';
     if (n === 'walk closer to a car') return 'walk-closer';
@@ -319,10 +321,10 @@ RC.hudNotices = (function () {
       var continuing = active && active.el === c.el && active.norm === c.norm;
       c.el.classList.add('hud-notice');
       c.el.classList.toggle('hud-notice-danger', c.priority === 0);
-      c.el.classList.toggle('hud-notice-aside', panel('dealership-choice'));
+      c.el.classList.toggle('hud-notice-aside', panel('dealership-choice') || panel('fence-shop'));
       c.suppressed = !!(c.tutorial && !c.managed && tutorials[c.tutorial] && !continuing) ||
         buttonDuplicate(c.el, c.text, c.priority) || full ||
-        /* the dealer's own line belongs with its list: price, key, refusals */
+        /* the shop's own line belongs with its list: price, key, refusals */
         side && c.priority !== 0 && !c.el.classList.contains('dealership-msg') ||
         c.el.id === 'warhead-line' && c.norm === 'stolen warhead with you';
     });

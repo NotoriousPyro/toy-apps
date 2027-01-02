@@ -98,9 +98,16 @@ RC.triageTent = (function () {
     return g;
   }
 
-  function fallen() {
+  /* asked every frame, so it is looked for only when it is not there */
+  var found = null;
+  function hospital() {
+    if (found && found.parent && found.parent.parent === RC.core.scene) return found;
     var world = RC.core.scene.getObjectByName('world');
-    var building = world && world.getObjectByName('hospital');
+    return (found = world && world.getObjectByName('hospital'));
+  }
+
+  function fallen() {
+    var building = hospital();
     var damage = RC.buildingDamage;
     return building && damage && damage.fallen(building) && entranceDown(building) ? building : null;
   }

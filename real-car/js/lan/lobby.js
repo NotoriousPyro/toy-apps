@@ -299,12 +299,12 @@ RC.lanLobby = (function () {
     var local = RC.lanLocal, state = local ? local.state : 'absent';
     var none = state === 'absent' || state === 'none';
     if (none) {
-      box.append(element('p', 'help', 'For LAN, one computer runs the Real Car server. ' +
+      box.append(element('p', 'help', 'For LAN, one computer runs the Real Car host program. ' +
         'Open the address it shows on every device, then choose Multiplayer and LAN there.'));
       if (state === 'absent') box.append(button('btn-lan-retry', 'Try again', '', function () { local.retry(); }));
     } else local.view(box, button);
     if (!local || !local.served) {
-      var get = element('a', 'lan-other', 'Get the server and read the guide');
+      var get = element('a', 'lan-other', 'Get the host program and read the guide');
       get.href = HOST_PAGE;
       get.target = '_blank';        /* the game stays open */
       get.rel = 'noopener';

@@ -234,6 +234,26 @@ RC.models.residentialDetail = (function () {
 
   /* ---- the barn: 20 x 12, the doors on -z ---- */
 
+  /* Every gap in the barn's walls as [x0, x1, y0, y1, z0, z1], for what is
+     seen out of it (world/indoor-visibility.js): the holes of the four walls,
+     the hay loft doors and the gap under the eaves. */
+  function barnOpenings(walls, hatch) {
+    var gaps = [];
+    walls.forEach(function (w, n) {
+      var at = n % 2 ? 1 : -1;                   /* front, back, +x, -x */
+      w[2].forEach(function (h) {
+        var door = h[2] === 0;
+        if (n < 2) gaps.push({ box: [h[0], h[1], h[2], h[3], at * 6, at * 6], door: door ? at : 0 });
+        else gaps.push({ box: [-at * 10, -at * 10, h[2], h[3], h[0], h[1]], door: 0 });
+      });
+    });
+    [-1, 1].forEach(function (s) {
+      gaps.push({ box: [hatch[0], hatch[1], hatch[2], hatch[3], s * 6, s * 6], door: 0 });
+      gaps.push({ box: [s * 10, s * 10, 5.35, 5.9, -6.55, 6.55], door: 0 });
+    });
+    return gaps;
+  }
+
   function barnLevel(band) {
     var g = new THREE.Group();
     var t = tools(g, band);
@@ -427,6 +447,7 @@ RC.models.residentialDetail = (function () {
       g.children.forEach(function (c) { if (c.material === planks) first(c); });
       if (t.near) g.userData.fittings = inside.data;
     }
+    if (open) g.userData.openings = barnOpenings(walls, hatch);
     g.userData.size = { x: 20, z: 12, height: ridge };
     g.userData.doorSide = '-z';
     g.userData.overhang = { x: 0.6, z: 1.1 };

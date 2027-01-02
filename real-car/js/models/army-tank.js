@@ -19,6 +19,7 @@
  *   tank.muzzle        Object3D at the mouth of the gun, -z along the bore
  *   tank.turret, tank.barrel   the two pivots
  *   tank.bounds        { halfWidth, halfLength, height } of the hull
+ *   tank.hatch         { x, y, z } of the commander's hatch, in the turret's frame
  *   tank.corners()     the hull's four corners on the ground (world)
  *   tank.state.limp    0..1 of its speed that damage leaves (js/tank-damage.js)
  *   tank.plates        hull, turret and gun: what a hit can scar
@@ -30,6 +31,7 @@ RC.models.armyTank = (function () {
   'use strict';
 
   var BOUNDS = { halfWidth: 1.75, halfLength: 3.45, height: 2.55 };
+  var HATCH = { x: 0.55, y: 0.95, z: 0.35 };
   var TRACK_X = 1.38, TRACK_W = 0.56, LINK = 0.17, THICK = 0.055;
   var WHEELS = [-2.15, -1.29, -0.43, 0.43, 1.29, 2.15], WHEEL_R = 0.36, WHEEL_Y = 0.43;
   var IDLER = { z: -2.85, y: 0.6, r: 0.34 }, SPROCKET = { z: 2.8, y: 0.62, r: 0.36 };
@@ -553,12 +555,13 @@ RC.models.armyTank = (function () {
       });
     }
 
+    group.userData.size = { x: BOUNDS.halfWidth * 2, z: BOUNDS.halfLength * 2, height: BOUNDS.height };
     group.position.copy(state.pos);
     group.position.y = ground(state.pos.x, state.pos.z);
     update(0);
 
     var tank = {
-      group: group, state: state, turret: turret, barrel: barrel, muzzle: muzzle, bounds: BOUNDS,
+      group: group, state: state, turret: turret, barrel: barrel, muzzle: muzzle, bounds: BOUNDS, hatch: HATCH,
       plates: plates, broken: broken, throwTrack: throwTrack, mendTracks: mendTracks,
       drive: drive, update: update, aim: aim, corners: corners,
       dispose: function () {

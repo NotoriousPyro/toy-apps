@@ -314,8 +314,9 @@ RC.player = (function () {
     buildings.forEach(function (b) {
       if (Math.hypot(b.mesh.position.x - x, b.mesh.position.z - z) > b.reach) return;
       var damage = RC.buildingDamage;
-      /* a whole house with a floor plan is RC.homes' business: it has a way in */
-      if ((b.mesh.name === 'home' || b.mesh.userData.plan) &&
+      /* a whole house with a floor plan is RC.homes' business: it has a way
+         in. The bank keeps its own blocks, plan or no plan. */
+      if ((b.mesh.name === 'home' || b.mesh.userData.plan && !b.mesh.userData.blocks) &&
           (!(damage && damage.fallen(b.mesh)) || RC.homes && RC.homes.open(b.mesh))) return;
       /* the bunker counts its doors, a house its damage */
       var stamp = b.mesh.userData.blockStamp || b.mesh.userData.damageStamp;
@@ -420,7 +421,7 @@ RC.player = (function () {
       if (o.obj && o.obj.userData.wheels !== undefined) vehicle(o.obj);
       /* a swimming pool stops cars; he walks into it. A shed's walls are
          RC.homes' business: it has a way in */
-      else if (!o.obj && !o.key && !(o.door && (o.door.swim || o.door.hollow))) slide(o.x, o.z, o.cos, o.sin, o.hx, o.hz);
+      else if (!o.obj && !o.key && !(o.door && o.door.swim)) slide(o.x, o.z, o.cos, o.sin, o.hx, o.hz);
     });
     if (ownStanding) vehicle(RC.car.mesh);
     props.forEach(function (p) { vehicle(p.mesh); });
@@ -431,9 +432,16 @@ RC.player = (function () {
     if (hit && !fall) stopAtWalls(from, pos);
   }
 
-  /* One step from `from` to `pos` that ends at walls and slides along
-     them; changes pos. The four homes keep their own walls and doors. */
+  /* One step from `from` to `pos` that ends at walls and inner columns;
+     changes pos. */
   function stopAtWalls(from, pos) {
+    walls(from, pos);
+    if (RC.interiorColumns) RC.interiorColumns.push(pos);
+  }
+
+  /* ends at walls and slides along them; the four homes keep their own
+     walls and doors */
+  function walls(from, pos) {
     /* the hospital's stairs and upper floors, for him alone */
     if (pos === state.pos && RC.hospitalFloors && RC.hospitalFloors.move(from, pos)) return;
     /* the barn's stair and loft, for him alone */
@@ -535,8 +543,15 @@ RC.player = (function () {
     }
   }
 
+  function showHead(off) {
+    if (rig && rig.body && RC.lanPassengerCamera) RC.lanPassengerCamera.head(rig, !!off);
+  }
+
   function showFigure(on) {
     if (!on) clearCrouch();
+    /* Every visible figure starts with its head; showDriver removes it
+       again only while the real cockpit eye is inside that head. */
+    if (on) showHead(false);
     if (figure) figure.visible = on;
     if (contactShadow) contactShadow.visible = on;
   }
@@ -799,6 +814,20 @@ RC.player = (function () {
 
   function carMesh() { return (state.car && state.car.mesh) || RC.car.mesh; }
 
+  function firetruckCabin(mesh) {
+    return mesh && RC.models && RC.models.firetruckCabin && RC.models.firetruckCabin.of(mesh);
+  }
+
+  function realCabin(mesh) {
+    return firetruckCabin(mesh) || mesh && RC.models && RC.models.fleetCabins && RC.models.fleetCabins.of(mesh);
+  }
+
+  function fitCabin(mesh) {
+    if (!mesh || !RC.models) return;
+    if (mesh.name === 'fire-truck' && RC.models.firetruckCabin) RC.models.firetruckCabin.fit(mesh);
+    else if (RC.models.fleetCabins) RC.models.fleetCabins.fit(mesh);
+  }
+
   function jump() {
     if (RC.arrest.holding && !atFreeCruiser()) return;
     var mesh = carMesh(), body = rig && figure ? { rig: rig, figure: figure } : null;
@@ -817,6 +846,7 @@ RC.player = (function () {
       tell(isTouchDevice() ? 'Hold Exit to stop first' : 'Hold F to stop first');
       return;
     }
+    showHead(false);
     clearCrouch();
     releaseGrip();
     RC.weapons.cancelFire();
@@ -941,6 +971,12 @@ RC.player = (function () {
     return !!(RC.vehicleBreach && RC.car.mesh && RC.vehicleBreach.room(RC.car.mesh.position, 0, 0, 0));
   }
 
+  /* the town says this one is ours: in, if we are still at it */
+  function take(vehicle) {
+    var c = state.mode === 'foot' && nearestCar();
+    if (c && c.vehicle === vehicle) act();
+  }
+
   function act() {
     if (RC.vehicleEntry.active || RC.tankEntry && RC.tankEntry.active ||
         RC.arrest.holding && !atFreeCruiser()) return;
@@ -956,6 +992,12 @@ RC.player = (function () {
     var mesh = c.mesh || (c.prop ? c.prop.mesh : vehicle ? vehicle.mesh :
       c.entry ? parkedMesh(c.entry) : RC.car.mesh);
     if (!mesh || RC.car.sliding(mesh)) return;
+    if (taking && vehicle && RC.lanTrafficEntry && RC.lanTrafficEntry.needed(vehicle)) {
+      return RC.lanTrafficEntry.ask(vehicle);
+    }
+    if (taking) fitCabin(mesh);
+    /* a friend's copy may not have them drawn yet */
+    if (taking && vehicle && vehicle.net) RC.vehicleCabins.board(mesh);
     var path = RC.vehicleEntry.opening(mesh, -1, taking ? state.pos : null);
     if (path === null || !rig) return a.run();  // bikes have no door
     if (!path) return tell('No room to open the door');
@@ -966,9 +1008,13 @@ RC.player = (function () {
       RC.car.state.speed = 0;
       path.camera = RC.camera.getMode();
       RC.camera.setMode('chase');
+      showHead(false);
       if (mesh !== RC.car.mesh) RC.car.mesh.visible = false;
       mesh.visible = true;
     }
+    /* whoever drives from the seat gets in and out through his own eyes */
+    path.eye = (taking ? modeBeforeExit : path.camera) === 'cockpit';
+    if (taking) path.extract = RC.driverExtraction.plan(vehicle, mesh);
     RC.vehicleEntry.begin(path, vehicle, function (t) {
       if (taking) {
         footY = t.stand.y;
@@ -1169,7 +1215,10 @@ RC.player = (function () {
       .concat((RC.police && RC.police.roadblocks) || []);
     for (var vi = 0; vi < vehicles.length; vi++) {
       var v = vehicles[vi];
-      if (!v || v.net && RC.lanPopulation.guest() || typeof v.x !== 'number' || burntCar(v.mesh)) continue;
+      if (!v || typeof v.x !== 'number' || burntCar(v.mesh)) continue;
+      /* a friend asks for one of the town's; what is asked for is spoken for */
+      if (v.net && RC.lanTrafficEntry && !RC.lanPopulation.guest() &&
+          RC.lanTrafficEntry.held(v)) continue;
       var dv = dist2(p.x, p.z, v.x, v.z);
       if (dv <= bestD && dv < r2) { bestD = dv; best = { kind: 'traffic', vehicle: v }; }
     }
@@ -1357,6 +1406,8 @@ RC.player = (function () {
       }
     });
     scene.add(twin);
+    if (RC.alignment) RC.alignment.show(twin, 'own');
+    if (RC.carLod) RC.carLod.attachOwn(twin, twin);
     if (!stood && RC.parkedGround) RC.parkedGround.pose(twin);
     RC.vehicleRoll.move(RC.car.mesh, twin);      /* lying as he left it */
     props.push({ mesh: twin, kind: 'own' });
@@ -1374,6 +1425,25 @@ RC.player = (function () {
     if (RC.police && typeof RC.police.report === 'function') {
       try { RC.police.report(event, detail, vehicle); } catch (e) {}
     }
+  }
+
+  /* A theft is told once, whether it begins by pulling the driver out or by
+     getting in. */
+  function stolen(vehicle) {
+    if (vehicle.reported) return;
+    vehicle.reported = true;
+    report('carJacking', { movingCar: true, x: vehicle.x, z: vehicle.z }, vehicle.mesh);
+  }
+
+  /* somebody already on his feet runs off `way`, seen for FLEE_TIME */
+  function flee(figure, rig, way) {
+    var blob = makeContactShadow(1.2);
+    if (blob) {
+      blob.position.set(figure.position.x, figure.position.y + 0.03, figure.position.z);
+      scene.add(blob);
+    }
+    fleers.push({ mesh: figure, walk: RC.gait.make(rig, figure), blob: blob,
+      dx: way.x, dz: way.z, t: FLEE_TIME });
   }
 
   function spawnFleer(x, z, heading) {
@@ -1407,6 +1477,7 @@ RC.player = (function () {
   }
 
   function updateFleers(dt) {
+    RC.driverExtraction.update(dt);
     for (var i = fleers.length - 1; i >= 0; i--) {
       var f = fleers[i];
       f.t -= dt;
@@ -1437,6 +1508,7 @@ RC.player = (function () {
      exterior must show), and enter() gives the mode back before the
      snap, so the view returns to what he left. */
   function restoreDriveCamera() {
+    fitCabin(state.car && state.car.mesh);
     if (RC.camera && typeof RC.camera.setMode === 'function') {
       RC.camera.setMode(modeBeforeExit);
     }
@@ -1578,6 +1650,8 @@ RC.player = (function () {
     /* traffic: carjack — the driver flees on foot, the theft is reported,
        and the taken car keeps its own mesh and colour */
     var v = c.vehicle;
+    /* The LAN row reads the mesh, so a former traffic car keeps its net ID. */
+    if (v.mesh && v.net) v.mesh.userData.net = v.net;
     var fx = v.fx || 0, fz = v.fz || 0;
     var vh = (fx || fz) ? Math.atan2(-fx, -fz) : 0;
     /* a block car stands across the road */
@@ -1587,8 +1661,9 @@ RC.player = (function () {
     preserveOwnCar();
     /* a police car: its officer does not flee, he comes after the player */
     var police = RC.police && RC.police.takeCruiser(v);
-    report('carJacking', { movingCar: true, x: v.x, z: v.z }, v.mesh);
-    if (!police && !v.driverOut) {
+    stolen(v);
+    /* a vehicle with seats had its people pulled out, or nobody in it */
+    if (!police && !v.driverOut && !(v.mesh && v.mesh.crew)) {
       var atDoor = trip && trip.stand;
       spawnFleer(atDoor ? atDoor.x : v.x - Math.cos(vh) * EXIT_SIDE,
         atDoor ? atDoor.z : v.z + Math.sin(vh) * EXIT_SIDE, vh);
@@ -1624,7 +1699,7 @@ RC.player = (function () {
   function exit(side, trip, escape) {
     ensureInit();
     if (state.mode !== 'driving' && !(escape && state.mode === 'passenger')) return false;
-    var car = RC.car && RC.car.state;
+    var car = RC.car && RC.car.state, leaving = state.car && state.car.mesh;
     /* step out only when the car is nearly still — no jumping out at
        speed; the car keeps driving until it slows */
     if (car && typeof car.speed === 'number' &&
@@ -1710,6 +1785,7 @@ RC.player = (function () {
       RC.camera.snap({ pos: state.pos, heading: state.heading, speed: 0 });
     }
     syncTouchButton(false);
+    if (leaving && RC.models && RC.models.fleetCabins) RC.models.fleetCabins.dispose(leaving);
     return true;
   }
 
@@ -1726,6 +1802,12 @@ RC.player = (function () {
      of the own car). Mirrors traffic.js removeVehicle. */
   function disposeTree(root, perInstanceMaps) {
     if (!root) return;
+    if (RC.models && RC.models.fleetCabins && typeof RC.models.fleetCabins.dispose === 'function') {
+      RC.models.fleetCabins.dispose(root);
+    }
+    if (RC.models && RC.models.firetruckCabin && typeof RC.models.firetruckCabin.dispose === 'function') {
+      RC.models.firetruckCabin.dispose(root);
+    }
     root.traverse(function (o) {
       if (o.geometry && o.geometry.dispose) o.geometry.dispose();
       if (o.isSkinnedMesh && o.skeleton) o.skeleton.dispose();
@@ -1782,6 +1864,7 @@ RC.player = (function () {
       if (fleers[f].blob) disposeTree(fleers[f].blob);
     }
     fleers = [];
+    RC.driverExtraction.clear();
     if (RC.car && RC.car.mesh) RC.car.mesh.visible = true;
     /* parked meshes just moved back to their entries: the driving
        obstacle cache must be collected again on the next update */
@@ -1966,7 +2049,8 @@ RC.player = (function () {
      k 0 seated to 1 standing where exit(side) puts him; tug 0..1 is how
      hard he holds himself back. The body stays with the moving car. */
   function posePulled(k, side, tug, bike) {
-    var inside = RC.camera && RC.camera.getMode && RC.camera.getMode() === 'cockpit';
+    var inside = RC.camera && RC.camera.getMode && RC.camera.getMode() === 'cockpit' &&
+      !realCabin(carMesh());
     if (state.mode !== 'driving' || !figure || inside) return showFigure(false);
     showFigure(true);
     var car = RC.car.state;
@@ -2054,6 +2138,7 @@ RC.player = (function () {
     if (RC.cheats && RC.cheats.invincible) return null;
     releaseGrip();
     if (state.mode !== 'foot' || !figure || !state.pos) return null;
+    if (RC.vehicleEntry.active) RC.vehicleEntry.cancel();   /* he falls from upright */
     var len = Math.sqrt(dx * dx + dz * dz);
     if (len > 0.01) { dx /= len; dz /= len; }
     else { dx = Math.sin(state.heading); dz = Math.cos(state.heading); }
@@ -2212,13 +2297,20 @@ RC.player = (function () {
     var inside = RC.camera && RC.camera.getMode && RC.camera.getMode() === 'cockpit' &&
       !(RC.workshopCamera && RC.workshopCamera.outside()) &&   /* the workshop looks in */
       !(RC.driveBy && RC.driveBy.blend);                       /* so does an aim */
+    var realInside = !!(inside && realCabin(mesh));
+    /* an internal workshop cutaway needs the seat and footwell clear */
+    var cutaway = !!(RC.workshopCamera && typeof RC.workshopCamera.cutaway === 'function' &&
+      RC.workshopCamera.cutaway());
     var arm = RC.models.driveByArm;
-    var shown = !!mesh && !inside && !!arm && !!rig;
+    var shown = !!(mesh && !cutaway && (!inside || realInside) && arm && rig);
     if (shown && !rig.seated) { releaseGrip(); clearCrouch(); }
     showFigure(shown);
+    showHead(!!(shown && realInside));
     if (!shown) return;
     if (rig.pistol) rig.pistol.visible = false;
-    if (!arm.seat(figure, rig, mesh, RC.car.state.steer, RC.driveBy && RC.driveBy.hand())) showFigure(false);
+    var db = RC.driveBy;
+    if (!arm.seat(figure, rig, mesh, RC.car.state.steer, db && db.hand(),
+      db && db.pose ? db.pose() : null)) showFigure(false);
     if (contactShadow) contactShadow.visible = false;
   }
 
@@ -2261,6 +2353,7 @@ RC.player = (function () {
 
   function restoreTaken(kind, mesh, entry) {
     if (!mesh) return;
+    if (RC.models && RC.models.fleetCabins) RC.models.fleetCabins.dispose(mesh);
     if (kind === 'parked' && entry) {
       var world = scene && scene.getObjectByName('world');
       if (world && typeof world.attach === 'function') {
@@ -2481,6 +2574,7 @@ RC.player = (function () {
       if (fall || RC.vehicleEntry.blockedByArrest()) RC.vehicleEntry.cancel();
       else {
         figure.visible = rig.body.visible = true;
+        showHead(false);
         if (rig.pistol) rig.pistol.visible = false;
         if (contactShadow) contactShadow.visible = false;
         state.speed = 0;
@@ -2536,15 +2630,17 @@ RC.player = (function () {
           RC.vehicleRoll.pose(state.car.mesh, car.pos, car.heading);
           /* Wheel spin and steer for a taken car are driven in car.js
              update (the same pattern as his own sedan), so nothing here. */
-          /* cockpit in a taken car shows the own car's interior (its
-             exterior is hidden by setCockpitView) and hides the taken
-             body that would block the view; chase shows the taken car
-             and hides the own mesh. Enforced every frame so any camera
-             mode switch stays consistent. */
+          /* A fitted cab keeps its real body in both views. Only a vehicle
+             without one falls back to the starter interior in cockpit. */
           var inCockpit = RC.camera && typeof RC.camera.getMode === 'function' &&
             RC.camera.getMode() === 'cockpit';
-          state.car.mesh.visible = !inCockpit;
-          if (RC.car && RC.car.mesh) RC.car.mesh.visible = inCockpit;
+          if (realCabin(state.car.mesh)) {
+            state.car.mesh.visible = true;
+            if (RC.car && RC.car.mesh) RC.car.mesh.visible = false;
+          } else {
+            state.car.mesh.visible = !inCockpit;
+            if (RC.car && RC.car.mesh) RC.car.mesh.visible = inCockpit;
+          }
         }
       }
       showDriver();
@@ -2742,9 +2838,9 @@ RC.player = (function () {
 
     if (figure) {
       figure.position.copy(state.pos);
-      figure.rotation.y = state.heading;
       figure.position.y = footY;
-      figure.rotation.x = 0;
+      /* all three angles: a turn left by the door would lay him underground */
+      figure.rotation.set(0, state.heading, 0, 'XYZ');
       /* The walk sets every bone from the way he really went (still, face
          to a wall); poseGrip lays the pistol arms over it afterwards. */
       if (crouch) crouch.restore();
@@ -2803,6 +2899,8 @@ RC.player = (function () {
       });
     }
 
+    /* his parked car follows what he refits from on foot */
+    if (RC.alignment) props.forEach(function (p) { if (p.kind === 'own') RC.alignment.show(p.mesh, 'own'); });
     RC.vehicleEntry.update(dt);
     updateFleers(dt);
     syncTouchButton(action());
@@ -2855,6 +2953,9 @@ RC.player = (function () {
     walk: stopAtWalls,
     floor: groundAt,
     ride: ride,
+    take: take,
+    stolen: stolen,
+    flee: flee,
     unride: unride,
     board: board,
     alight: alight,

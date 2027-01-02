@@ -3,12 +3,12 @@
  * RC.garage adds one service point just south of town (east of the road from
  * Central Ave, z=-22), next to the dealership lot at z=-66: the workshop of
  * js/models/town-garage.js with its yard, placed through
- * RC.data.placements. The player stops inside the POI radius or in the
- * open bay (below 5 km/h, the quest-marker stop speed) and presses
- * the interact key (RC.data.inputMap.keys.interact) to open the panel, on
- * foot or driving; a persistent hint line names the key, and the HUD's one
- * phone action button shows here too (labeled Garage), driving the same
- * key - the shared hint() pattern the dealership introduced.
+ * RC.data.placements. Driving a car fully into the marked open bay
+ * stops it and opens the panel by itself (driveIn below); there is no key
+ * or button for it. On foot, as a passenger, next to or behind the
+ * building, or with just the bumper over the threshold, nothing opens, and
+ * the bay re-arms only after he leaves. Esc or the panel's Close shuts it,
+ * and he drives out freely.
  * Service is refused while the police want him (RC.police.state.wanted
  * above 0), the same rule the corner-shop restock uses. Only a respray
  * (js/garage-paint.js) is done for a wanted man, with his car in the bay.
@@ -65,7 +65,6 @@ RC.garage = (function () {
 
   var POI_ID = 'garage';
   var SYSTEMS = ['Engine', 'Turbo', 'Chassis', 'Transmission'];
-  var STOP_KMH = 5;          /* same stop speed as the quest markers */
   var DECEL_CRASH = 30;      /* m/s^2 above which a slowdown is a crash */
   var DAMAGE_PER_MS = 2;     /* damage points per m/s of speed lost */
   var DAMAGE_MAX_HIT = 35;   /* cap per single crash event */
@@ -74,12 +73,20 @@ RC.garage = (function () {
   var DECAL_STEPS = [10, 30, 50, 70, 90];
   var REPAIR_PER_POINT = 2;
   var REPAIR_MIN = 10;
-  /* The open bay of models/town-garage.js, which faces west: where the
-     middle of a car is once all of it is inside, from poi.building */
-  var BAY = { z: -2.9, half: 1.3, front: -2.5, back: 4 };
-  var BAY_CLEAR = -7.3;      /* the middle this far out: its tail has left */
+  /* The marked open bay, relative to poi.building. models/town-garage.js
+     builds its front on +z, the open bay at local x -5..-0.8 and the door
+     at local z +4.75; js/data/placements.js turns the building -90 degrees,
+     so the door faces west (the road) at x -4.75, the back wall stands at
+     x +4.75, and the bay's width runs along z around z -2.9. */
+  var BAY_RECT = { x0: -4.75, x1: 4.75, z0: -5, z1: -0.8 };
+  /* its opening in the front wall and a little of the pier on either side,
+     along the model's own x */
+  var BAY_FRONT = { x0: -5.1, x1: -0.7 };
+  var BAY_CLEAR = 2.5;       /* m outside the rect: out there the bay re-arms */
   var BAY_KMH = 30;          /* faster than this he is not parking */
   var BAY_BRAKE = 12;        /* m/s^2, gentle enough not to count as a crash */
+  var BAY_ALIGN = Math.cos(Math.PI / 6);   /* within 30 degrees of its axis */
+  var CAR_SIZE = { x: 1.8, z: 4.5 };       /* fallback footprint, m */
   var DRIVE_KEYS = ['accelerate', 'brake', 'steerLeft', 'steerRight', 'handbrake'];
   var PLATE_MAX = 8;
   var PLATE_DEFAULT = 'RC 01';
@@ -95,12 +102,11 @@ RC.garage = (function () {
   var el = {};
   var toastTimer = null;
   var open = false;
-  var bayArmed = true;       /* the bay opens the workshop on the next drive in */
+  var bayArmed = false;      /* re-arms only out in the clear, after leaving */
   var bayStopping = false;   /* braking to rest in the bay */
   var bayHeld = false;       /* it opened by itself: the car waits until closed */
+  var bayMesh = null;        /* the car the stop belongs to */
   var muted = {};            /* key codes held since then: dead until pressed anew */
-  var prevInteract = false;
-  var interactPressed = false;   /* keydown edge, so a fast press is never missed */
   var prevSpeed = 0;
   var prevPos = null;
   var crash = { active: false, dv: 0, timer: 0 };
@@ -113,7 +119,6 @@ RC.garage = (function () {
   var decalParent = null;
   var plateRoots = [];
   var plateMats = [];
-  var hintEl = null;         /* the persistent hint line, .shop-msg style */
 
   /* Local spots on the car body (front is -z), ordered so the first
    * scratches sit where the chase camera sees them: trunk, then the
@@ -162,25 +167,6 @@ RC.garage = (function () {
     return !ps || ps.mode !== 'foot';
   }
 
-  /* Where the player actually is: the kid on foot, the driven car
-     otherwise - the same read the dealership's hint and buy use, so
-     the garage answers E and the HUD button in both modes. */
-  function playerPos() {
-    var p = RC.player && RC.player.state;
-    if (p && p.mode === 'foot' && p.pos) return { pos: p.pos, onFoot: true };
-    var c = RC.car && RC.car.state;
-    if (c && c.pos) {
-      return { pos: c.pos, onFoot: false, speed: Math.abs(c.speed || 0) };
-    }
-    return null;
-  }
-
-  function isPhoneLike() {
-    if (typeof window === 'undefined') return false;
-    if (window.innerWidth < 761) return true;
-    return (navigator.maxTouchPoints || 0) > 0;
-  }
-
   function carDamage() {
     var d = drivenCar();
     if (!d) return 0;
@@ -194,7 +180,7 @@ RC.garage = (function () {
   function addDamage(n) {
     if (!(n > 0)) return;
     var d = drivenCar();
-    if (!d) return;
+    if (!d || RC.cheats && RC.cheats.protectsVehicle(d.own ? RC.car.mesh : d.mesh)) return;
     if (d.own) {
       g.damage = clamp(g.damage + n, 0, 100);
       persist();
@@ -486,10 +472,13 @@ RC.garage = (function () {
 
   /* ---- license plate ---- */
 
-  function sanitizePlate(text) {
+  function cleanPlate(text) {
     var t = String(text || '').toUpperCase().replace(/[^A-Z0-9 ]/g, '');
-    t = t.replace(/\s+/g, ' ').trim().slice(0, PLATE_MAX);
-    return t || PLATE_DEFAULT;
+    return t.replace(/\s+/g, ' ').trim().slice(0, PLATE_MAX);
+  }
+
+  function sanitizePlate(text) {
+    return cleanPlate(text) || PLATE_DEFAULT;
   }
 
   /* Same look as the sedan factory's plate: cream fill, dark border,
@@ -716,11 +705,11 @@ RC.garage = (function () {
     el.repair.addEventListener('click', doRepair);
     el.services.appendChild(el.repair);
 
-    el.engine = makeButton('garage-engine', 'Engine', false, 'engine');
+    el.engine = makeButton('garage-engine', 'Engine', true, 'engine');
     el.engine.addEventListener('click', function () { doUpgrade('engine'); });
     el.services.appendChild(el.engine);
 
-    el.handling = makeButton('garage-handling', 'Handling', false, 'chassis');
+    el.handling = makeButton('garage-handling', 'Handling', true, 'chassis');
     el.handling.addEventListener('click', function () { doUpgrade('handling'); });
     el.services.appendChild(el.handling);
 
@@ -745,6 +734,7 @@ RC.garage = (function () {
     el.setup = box(tray, 'workshop-setup');
     el.graphs = box(pane, 'workshop-graphs');
     if (RC.workshopGraphs) RC.workshopGraphs.mount(el.graphs);
+    el.live = box(pane, 'tuning-live');
     el.detail = box(pane, 'tuning-detail');
     el.extraPane = box(pane, 'workshop-compare-pane');
 
@@ -753,10 +743,16 @@ RC.garage = (function () {
         { makeButton: makeButton, label: setLabel, toast: toast, done: refreshPanel });
     }
 
+    /* the illustrated service, plate and paint views (js/workshop-service.js) */
+    if (RC.workshopService) {
+      el.serviceCard = RC.workshopService.build({ pane: pane, plateInput: el.plateInput,
+        cleanPlate: cleanPlate, wearSteps: DECAL_STEPS.length });
+    }
+
     document.body.appendChild(panel);
 
     /* the toast lives outside the panel so refusals show while it is
-       closed (e.g. pressing E with the police on his tail) */
+       closed (e.g. a respray refused with the police on his tail) */
     el.toast = document.createElement('div');
     el.toast.id = 'garage-toast';
     el.toast.style.opacity = '0';
@@ -780,9 +776,15 @@ RC.garage = (function () {
     modelStrip(car);
     kitButton(el.engine, id, 'engine', 'Engine');
     kitButton(el.handling, id, 'handling', 'Handling');
-    if (el.walletText) el.walletText.textContent = '$' + RC.save.wallet();
+    if (el.walletText) el.walletText.textContent = '$' + RC.save.wallet().toLocaleString('en-US');
     else el.wallet.textContent = 'Wallet: $' + RC.save.wallet();
     refreshRespray();
+    if (RC.workshopService) {
+      RC.workshopService.refresh({
+        damage: dmg, condition: condition, cost: cost, repairable: dmg > 0,
+        marks: decalCount()
+      });
+    }
     refreshView(id);
   }
 
@@ -809,7 +811,7 @@ RC.garage = (function () {
       tag.className = 'ws-tag';
       tag.appendChild(art('transmission'));
       var text = document.createElement('span');
-      text.textContent = gearbox.ratios.length + '-speed';
+      text.textContent = gearbox.cvt ? 'CVT' : gearbox.ratios.length + '-speed';
       tag.appendChild(text);
       el.model.appendChild(tag);
     }
@@ -853,7 +855,7 @@ RC.garage = (function () {
             mesh: d && RC.tuningParts.current() === id ? d.mesh : null };
         },
         base: base,
-        list: el.list, actions: el.actions, detail: el.detail,
+        list: el.list, actions: el.actions, detail: el.detail, live: el.live,
         onChange: function () { applyUpgrades(); },
         condition: function () { return 100 - Math.round(carDamage()); },
         wear: function () {
@@ -869,8 +871,9 @@ RC.garage = (function () {
   function refreshView(id) {
     var session = RC.workshop, system = session.state().system;
     var wanted = wantedStars() > 0, painting = !!(RC.garagePaint && RC.garagePaint.trying());
+    /* a tuning tab stands open only while there is a car of his to tune */
     if (system === 'paint' && !painting || wanted && system !== 'paint' && system !== 'service' ||
-        tuned(system) && RC.tuningParts.current() !== (RC.tuningMenu.isOpen ? id : null)) {
+        tuned(system) && !!id !== RC.tuningMenu.isOpen) {
       show('service');
       return;
     }
@@ -898,13 +901,17 @@ RC.garage = (function () {
     }
     var extra = session.category(system);
     el.services.style.display = system === 'service' && !wanted ? '' : 'none';
+    if (el.serviceCard) {
+      el.serviceCard.style.display = system === 'service' && !wanted ? '' : 'none';
+    }
     el.note.textContent = wanted && !painting ?
       'The police are looking for you: only a respray here.' : '';
     el.list.style.display = tuned(system) ? '' : 'none';
     el.actions.style.display = tuned(system) ? '' : 'none';
     el.graphs.style.display = el.detail.style.display = tuned(system) ? '' : 'none';
+    el.live.style.display = tuned(system) ? '' : 'none';
     el.setup.style.display = el.extraPane.style.display = extra ? '' : 'none';
-    var compare = tuned(system) || !!(extra && extra.pane);
+    var compare = tuned(system) || !!(extra && extra.pane) || (system === 'service' && !wanted);
     el.compare.style.display = compare ? '' : 'none';
     panel.classList.toggle('ws-compare', compare);
     el.extra.style.display = wanted ? 'none' : '';
@@ -945,37 +952,104 @@ RC.garage = (function () {
       extra && extra.camera ? extra.camera(state) : engineView(state), state);
   }
 
-  var SHOWS = { turbo: 'turbo', stage: 'turbo', intercooler: 'intercooler', intake: 'intake',
-    cooling: 'cooling' };
-
   function underBonnet(state) { return state.system === 'Engine' || state.system === 'Turbo'; }
+
+  /* the running gear and the transmission the chosen work shows on the
+     car (js/models/workshop-running-gear.js, workshop-drivetrain.js);
+     every frame, open or not, so leaving takes them off again */
+  function gear(dt) {
+    var models = RC.models;
+    if (!models || !RC.workshop) return;
+    var d = drivenCar(), state = RC.workshop.state();
+    if (models.workshopRunningGear) {
+      models.workshopRunningGear.update(dt, d && d.mesh, state);
+    }
+    if (models.workshopDrivetrain) {
+      models.workshopDrivetrain.update(dt, d && d.mesh, state);
+    }
+  }
 
   /* the bonnet up over the engine, or on its way down */
   function bonnet(dt) {
     if (!RC.workshopHood) return;
     var state = RC.workshop.state(), d = drivenCar(), on = underBonnet(state);
     var fitted = state.proposed || {};
-    RC.workshopHood.update(dt, d && d.mesh, on && !!RC.tuningParts.current(),
-      { turbo: !!fitted.turbo, intercooler: !!fitted.intercooler });
+    RC.workshopHood.update(dt, d && d.mesh, on && !!RC.tuningParts.current(), fitted, state.slot);
   }
 
-  /* from over the nose, down into the bay at the part in question */
+  /* at the selected part; with none, from over the nose down into the bay */
   function engineView(state) {
     var hood = RC.workshopHood, d = drivenCar();
     /* the exhaust is an engine part, but its tip is round the back */
     if (!hood || !d || !underBonnet(state) || state.slot === 'exhaust') return null;
-    var at = hood.anchor(SHOWS[state.slot]) || hood.anchor('engine');
+    var part = hood.selection(state.slot);
+    if (part) return part;
+    var at = hood.anchor('engine');
     if (!at) return null;
     return { forward: 2.7, side: 0.85, up: 2.15, atWorld: at };
   }
 
-  /* his car, all of it, in the open bay with him at the wheel */
-  function inBay() {
+  /* The car he is at the wheel of, own or not; a tank is no customer. */
+  function atWheel() {
     var ps = RC.player && RC.player.state;
+    var car = ps && ps.mode === 'driving' && ps.car;
+    return car && car.mesh && car.kind !== 'tank' ? car.mesh : null;
+  }
+
+  /* the workshop as it stands in the town, once it is built */
+  var shell = null;
+
+  /* false once the bay's piers or the roof over it are down:
+     struck by a car (building-parts.js) or blown down (building-damage.js) */
+  function bayStands() {
+    shell = shell || RC.core && RC.core.scene && RC.core.scene.getObjectByName('town-garage');
+    if (!shell) return true;
+    var damage = RC.buildingDamage;
+    if (damage && damage.fallenAt(shell, poi.building.x, poi.building.z + (BAY_RECT.z0 + BAY_RECT.z1) / 2)) return false;
+    var parts = RC.buildingParts, body = parts && parts.register(shell);
+    if (!body) return true;
+    /* the front of the building is its +z side, and the bay opens in it */
+    var front = body.faces.filter(function (f) { return f.alongX && f.out > 0; })[0];
+    var held = parts.supported(shell);
+    return held.has('floor1') && front.parts.every(function (p) {
+      return p.u1 < BAY_FRONT.x0 || p.u0 > BAY_FRONT.x1 || held.has(p.id);
+    });
+  }
+
+  /* asked every frame of a drive, so the cheap test of where he is goes first */
+  function bayFit() {
+    return inMarks() && bayStands();
+  }
+
+  /* That car, all of it inside the marked bay and pointing along it
+     (either way, so reversing in counts). openPanel
+     guards on this with the rest check; the respray rules read inBay
+     while the panel is open. */
+  function inMarks() {
+    var mesh = atWheel(), st = RC.car && RC.car.state;
+    if (!mesh || !st || !st.pos) return false;
+    if (RC.flight && RC.flight.active && RC.flight.active()) return false;
+    var h = st.heading || 0, fx = -Math.sin(h), fz = -Math.cos(h);
+    if (Math.abs(fx) < BAY_ALIGN) return false;         /* along the bay, not across */
+    var size = mesh.userData && mesh.userData.size || CAR_SIZE;
+    var hl = (size.z || CAR_SIZE.z) / 2, hw = (size.x || CAR_SIZE.x) / 2;
+    var rx = -fz, rz = fx;                               /* the car's side */
+    for (var a = -1; a <= 1; a += 2) {
+      for (var b = -1; b <= 1; b += 2) {
+        var px = st.pos.x + fx * hl * a + rx * hw * b - poi.building.x;
+        var pz = st.pos.z + fz * hl * a + rz * hw * b - poi.building.z;
+        if (px < BAY_RECT.x0 || px > BAY_RECT.x1 || pz < BAY_RECT.z0 || pz > BAY_RECT.z1) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /* ...and at rest, which is when the workshop opens */
+  function inBay() {
     var st = RC.car && RC.car.state;
-    if (ps && ps.mode !== 'driving' || !st || !st.pos) return false;
-    var dx = st.pos.x - poi.building.x, dz = st.pos.z - poi.building.z - BAY.z;
-    return dx >= BAY.front && dx <= BAY.back && Math.abs(dz) <= BAY.half;
+    return bayFit() && !!st && Math.abs(st.speed || 0) < 0.05;
   }
 
   function wantedStars() {
@@ -1018,6 +1092,7 @@ RC.garage = (function () {
   }
 
   function openPanel() {
+    if (!inBay()) return false;   /* only the drive-in opens it: fully in, at rest */
     open = true;
     bayArmed = false;
     letGo();
@@ -1030,6 +1105,7 @@ RC.garage = (function () {
       if (el.plateInput) el.plateInput.value = sanitizePlate(g.plate);
       show('service');
     }
+    return true;
   }
 
   function closePanel() {
@@ -1045,6 +1121,7 @@ RC.garage = (function () {
     }
     if (RC.tuningMenu) RC.tuningMenu.close();
     if (RC.workshopCamera) RC.workshopCamera.release();
+    if (RC.workshopLighting) RC.workshopLighting.close();
     RC.workshop.reset();
   }
 
@@ -1089,88 +1166,6 @@ RC.garage = (function () {
     refreshPanel();
   }
 
-  /* ---- POI trigger ---- */
-
-  function interactCode() {
-    var keys = RC.data && RC.data.inputMap && RC.data.inputMap.keys;
-    return (keys && keys.interact && keys.interact[0]) || 'KeyE';
-  }
-
-  /* The service point, or anywhere in the workshop behind it. */
-  function atGarage(pos) {
-    var dx = poi.x - pos.x, dz = poi.z - pos.z, r = poi.radius || 10;
-    if (dx * dx + dz * dz <= r * r) return true;
-    var b = poi.building;
-    return Math.abs(pos.x - b.x) <= 5 && Math.abs(pos.z - b.z) <= 10;
-  }
-
-  /* Public hint for the HUD's phone button and the hint line, the same
-     shape the dealership exposes: null when the garage is not in reach
-     or the panel is already open, else the name and why opening would
-     fail right now (reason null = can open). The HUD reads this to
-     show, label and dim its one action button; the button drives the
-     same interact key this trigger reads. */
-  function hint() {
-    if (!inited || !poi || open) return null;
-    var pp = playerPos();
-    if (!pp) return null;
-    if (!atGarage(pp.pos)) return null;
-    var reason = null;
-    var wanted = RC.police && RC.police.state ? RC.police.state.wanted : 0;
-    if (wanted > 0 && !inBay()) reason = 'lose the police first, or respray in the bay';
-    else if (!pp.onFoot && pp.speed * 3.6 >= STOP_KMH) reason = 'stop the car to open';
-    return { name: 'Garage', price: 0, reason: reason, phone: isPhoneLike() };
-  }
-
-  function hintText(h) {
-    if (h.reason) return h.name + ' - ' + h.reason;
-    return h.name + ' - ' + (h.phone ? 'tap Garage' : 'press E to open');
-  }
-
-  function ensureHintEl() {
-    if (typeof document === 'undefined' || !document.body) return;
-    if (hintEl && hintEl.parentNode) return;
-    hintEl = document.createElement('div');
-    hintEl.className = 'shop-msg';   /* existing HUD style, no css edit */
-    document.body.appendChild(hintEl);
-  }
-
-  /* the hint line, re-rendered every frame like the dealership's */
-  function renderHint() {
-    var h = hint();
-    var show = h ? hintText(h) : null;
-    if (show === null) {
-      if (hintEl) hintEl.style.display = 'none';
-    } else {
-      ensureHintEl();
-      if (hintEl) {
-        if (hintEl.textContent !== show) hintEl.textContent = show;
-        hintEl.style.display = '';
-      }
-    }
-  }
-
-  function trigger() {
-    if (!poi) return;
-    var pp = playerPos();
-    if (!pp) return;
-    var inside = atGarage(pp.pos);
-    var kmh = pp.onFoot ? 0 : pp.speed * 3.6;
-    var input = RC.core && RC.core.input;
-    var down = !!(input && input.keys && input.keys[interactCode()]);
-    var edge = interactPressed || (down && !prevInteract);
-    interactPressed = false;
-    prevInteract = down;
-    if (edge && inside && kmh < STOP_KMH && !open) {
-      if (wantedStars() > 0 && !inBay()) {
-        toast('Lose the police first, or drive into the bay');
-      } else {
-        openPanel();
-      }
-    }
-    if (open && (!inside || kmh > 15)) closePanel();
-  }
-
   /* ---- driving into the bay ---- */
 
   function driveCodes() {
@@ -1180,9 +1175,21 @@ RC.garage = (function () {
   }
 
   /* whatever is held down now must be let go before it drives again */
+  /* whatever is held down now must be let go before it drives again */
   function letGo() {
     driveCodes().forEach(function (code) { muted[code] = true; });
     if (RC.hud && RC.hud.clearInput) RC.hud.clearInput();
+  }
+
+  /* a cancelled stop gives the muted keys back: they were physically held
+     when letGo took them, and a key let go since is off the muted list */
+  function releaseControls() {
+    var input = RC.core && RC.core.input;
+    driveCodes().forEach(function (code) {
+      if (!muted[code]) return;
+      delete muted[code];
+      if (input && input.keys) input.keys[code] = true;
+    });
   }
 
   function holdStill() {
@@ -1195,14 +1202,22 @@ RC.garage = (function () {
 
   function driveIn(dt, st) {
     var ps = RC.player && RC.player.state;
-    var dx = st.pos.x - poi.building.x, dz = st.pos.z - poi.building.z - BAY.z;
-    if (dx < BAY_CLEAR || dx > BAY.back + 3 || Math.abs(dz) > BAY.half + 1.2) bayArmed = true;
-    var driving = !ps || ps.mode === 'driving';
-    var inside = dx >= BAY.front && dx <= BAY.back && Math.abs(dz) <= BAY.half;
+    var driving = !!ps && ps.mode === 'driving';
+    var mesh = atWheel();
+    var dx = st.pos.x - poi.building.x, dz = st.pos.z - poi.building.z;
+    var inside = dx > BAY_RECT.x0 && dx < BAY_RECT.x1 && dz > BAY_RECT.z0 && dz < BAY_RECT.z1;
+    /* pushed out of the bay, the driver changed or the bay came down:
+       cancel the stop and give the controls back */
+    if (bayStopping && (!inside || mesh !== bayMesh || !bayStands())) {
+      bayStopping = false;
+      bayMesh = null;
+      releaseControls();
+    }
     if (!driving) bayHeld = false;       /* he got out: he may walk */
-    if (!driving) bayStopping = false;
-    else if (bayArmed && !open && inside && Math.abs(st.speed) * 3.6 <= BAY_KMH && !bayStopping) {
+    if (bayArmed && !open && !bayStopping && bayFit() &&
+        Math.abs(st.speed) * 3.6 <= BAY_KMH) {
       bayStopping = true;
+      bayMesh = mesh;
       letGo();
     }
     if (bayStopping || bayHeld) {
@@ -1212,8 +1227,21 @@ RC.garage = (function () {
     }
     if (bayStopping && st.speed === 0) {
       bayStopping = false;
-      openPanel();
-      bayHeld = true;
+      if (openPanel()) {
+        bayHeld = true;
+        bayMesh = null;
+      } else {
+        releaseControls();
+      }
+    }
+    /* re-arm only out in the clear, after leaving; all the way in without
+       the workshop opening (too fast, bay down) or inside on foot (mounting
+       a parked car) the visit is spent */
+    if (dx < BAY_RECT.x0 - BAY_CLEAR || dx > BAY_RECT.x1 + BAY_CLEAR ||
+        dz < BAY_RECT.z0 - BAY_CLEAR || dz > BAY_RECT.z1 + BAY_CLEAR) {
+      bayArmed = true;
+    } else if (inside && !open && (!mesh || inMarks())) {
+      bayArmed = false;
     }
   }
 
@@ -1228,19 +1256,12 @@ RC.garage = (function () {
     applyUpgrades();
     buildPanel();
     initSmoke();
-    /* event-based edge on top of the per-frame key map: a quick tap
-       between two frames (low fps) still opens the panel */
-    window.addEventListener('keydown', function (e) {
-      if (e.repeat) return;
-      if (e.code === interactCode()) interactPressed = true;
-    });
     /* ahead of core.js: the auto-repeat of a key still held from before
        the workshop must not drive */
     window.addEventListener('keydown', function (e) {
-      /* it may have opened by itself: Esc and the garage key shut it */
+      /* it may have opened by itself: Esc shuts it */
       if (open && !e.repeat && e.target !== el.plateInput &&
-          (e.code === 'Escape' || e.code === interactCode()) &&
-          (!RC.app || RC.app.getState() === 'play')) {
+          e.code === 'Escape' && (!RC.app || RC.app.getState() === 'play')) {
         closePanel();
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -1254,6 +1275,9 @@ RC.garage = (function () {
       } else if (!e.repeat) delete muted[e.code];
       else if (muted[e.code]) e.stopImmediatePropagation();
     }, true);
+    /* a key let go is no longer held, so a cancelled stop need not give
+       it back */
+    window.addEventListener('keyup', function (e) { delete muted[e.code]; });
     RC.workshop.owner(closePanel);
     inited = true;
   }
@@ -1270,14 +1294,19 @@ RC.garage = (function () {
     watchCar();
     updateDecals();
     updateSmoke(dt, st);
-    trigger();
-    renderHint();
+    if (open && !bayStands()) {
+      closePanel();
+      toast('The workshop bay has collapsed');
+    }
     if (open) {
       if (!RC.player || !RC.player.state || RC.player.state.mode === 'driving') holdStill();
+      if (RC.workshopLighting) RC.workshopLighting.update(drivenCar());
       refreshPanel();
       bonnet(dt);
       frame();
     }
+    /* after frame(): the cutaway goes by where the camera now is */
+    gear(dt);
   }
 
   return {
@@ -1286,7 +1315,6 @@ RC.garage = (function () {
     resetDamage: resetDamage,
     state: function () { return g; },
     damage: carDamage,
-    hint: hint,
     say: toast       /* a line at the foot of its panel */
   };
 })();

@@ -19,6 +19,8 @@
  * .visual(car)   leans the damaged wheels; call after steering them
  * .pose(rig)     sits a car that is not being driven the way it now stands
  * .puncture(rig, index)  true only for a newly pierced tyre
+ * .of(car)     [[flat, bend, lost] per wheel], null while sound
+ * .restore(rig, that)  the same state on a sound car, with no blow
  * .repair(car), .clear() */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
@@ -156,6 +158,22 @@ RC.models.wheelDamage = (function () {
     return { index: index, lost: torn };
   }
 
+  function of(car) {
+    var s = stateOf(car);
+    return s ? s.wheels.map(function (w) { return [w.flat ? 1 : 0, Math.round(w.bend * 100) / 100, w.lost ? 1 : 0]; }) : null;
+  }
+
+  function restore(rig, told) {
+    var s = ensure(rig);
+    s.wheels.forEach(function (w, i) {
+      if (!told[i]) return;
+      w.flat = !!told[i][0];
+      w.bend = told[i][1];
+      w.lost = !!told[i][2];
+    });
+    s.effects = work(s);
+  }
+
   function effects(car) {
     var s = stateOf(car);
     return s ? s.effects : null;
@@ -194,7 +212,8 @@ RC.models.wheelDamage = (function () {
       var side = w.x < 0 ? -1 : 1;
       if (node.rotation.order !== 'YXZ') node.rotation.reorder('YXZ');
       /* top leaning in, and pointing a little wide */
-      node.rotation.z = side * w.bend * 0.2;
+      node.userData.bent = side * w.bend * 0.2;
+      node.rotation.z = (node.userData.camber || 0) + node.userData.bent;
       if (w.z >= 0) node.rotation.y = -side * w.bend * 0.1;
       else node.rotation.y += -side * w.bend * 0.1;
       bulge(w);
@@ -233,7 +252,8 @@ RC.models.wheelDamage = (function () {
     s.wheels.forEach(function (w) {
       var node = w.node;
       if (!node) return;
-      node.rotation.set(node.rotation.x, 0, 0);
+      delete node.userData.bent;
+      node.rotation.set(node.rotation.x, 0, node.userData.camber || 0);
       node.position.y = w.restY;
       if (w.bulge && w.bulge.parent) w.bulge.parent.remove(w.bulge);
     });
@@ -250,6 +270,6 @@ RC.models.wheelDamage = (function () {
     damaged.slice().forEach(repair);
   }
 
-  return { strike: strike, puncture: puncture, effects: effects, visual: visual, pose: pose, lower: lower, sink: sink, resistance: resistance, wheelHeight: wheelHeight,
+  return { of: of, restore: restore, strike: strike, puncture: puncture, effects: effects, visual: visual, pose: pose, lower: lower, sink: sink, resistance: resistance, wheelHeight: wheelHeight,
     repair: repair, clear: clear };
 })();

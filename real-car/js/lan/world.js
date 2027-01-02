@@ -1,9 +1,16 @@
 /* Real Car — what a LAN game (session.js) shows: the friends walking about.
  *
- * RC.lanWorld = { init(), update(dt), avatar(id) -> { root, mode } or null,
- *                friends() -> [{ id, letter, colour, pos }] }
+ * RC.lanWorld = { init(), update(dt), roundStarted(),
+ *                avatar(id) -> { root, mode } or null,
+ *                friends() -> [{ id, letter, colour, pos }],
+ *                colour(id) -> the seat's jacket colour,
+ *                figure() -> { root, rig } the figure every player is drawn as }
  *
- * The host resolves on-foot movement. Motion owns the wire format and timing. */
+ * The host resolves on-foot movement. Motion owns the wire format and timing.
+ * A guest arrives on foot where the session placed him; one whose round has
+ * not started yet keeps the spot until it has, and every seat after the
+ * first starts his car in a slot of its own behind the start line, so no
+ * two cars ever start in one another. */
 window.RC = window.RC || {};
 RC.lanWorld = (function () {
   'use strict';
@@ -17,6 +24,7 @@ RC.lanWorld = (function () {
   var avatars = {};            /* id -> what is drawn of a friend */
   var FAR_OFF = 90;            /* m: beyond this a friend is not animated */
   var localJacket = null;
+  var pending = null;          /* an arrival heard before the round started */
 
   /* All seats use the same driver model. Recolour only the red
      fabric, never the shared driver material used outside this session. */
@@ -146,12 +154,14 @@ RC.lanWorld = (function () {
   }
 
   /* behind the wheel or in a passenger's seat, as the car stands */
-  function seat(a, at) {
+  function seat(a, at, id, dt) {
     var mesh = at.mesh;
     if (a.in !== mesh) {
       var door = RC.models.vehicleAccess.get(mesh, -1);
       a.wheel = door ? door.seat.clone() : new THREE.Vector3(-0.4, 0.6, -0.1);
       a.in = mesh;
+      /* the car's own cabin, so every seat has its real anchor */
+      if (RC.models && RC.models.cabinOccupants) RC.models.cabinOccupants.fit(mesh);
     }
     mesh.updateMatrixWorld();
     a.root.visible = true;
@@ -160,8 +170,18 @@ RC.lanWorld = (function () {
     var front = (mesh.userData.wheels || []).find(function (w, i) {
       return w.userData.front === undefined ? i < 2 : w.userData.front;
     });
-    if (!at.seat && RC.models.driveByArm && RC.models.driveByArm.seat(a.root, a.rig, mesh,
-      front ? -front.rotation.y / 0.55 : 0)) return;
+    if (!at.seat && RC.lanDriveBy.seat(a, id, mesh, front ? -front.rotation.y / 0.55 : 0, dt)) return;
+    if (at.seat) {
+      RC.lanDriveBy.leave(a);
+      /* a passenger sits on his own seat's cushion, hands in his lap */
+      var occ = RC.models && RC.models.cabinOccupants;
+      var placed = occ && occ.place(mesh, at.seat);
+      if (placed && RC.models.driveByArm) {
+        RC.models.driveByArm.sit(a.root, a.rig, placed.frame, placed.point,
+          null, null, null, placed.rim, placed.pedals);
+        return;
+      }
+    }
     RC.models.driveByArm && RC.models.driveByArm.rest(a.rig);
     a.root.position.set(at.seat % 2 ? -a.wheel.x : a.wheel.x, a.wheel.y - 0.91,
       a.wheel.z + (at.seat > 1 ? 0.85 : 0.09)).applyMatrix4(mesh.matrixWorld);
@@ -183,9 +203,10 @@ RC.lanWorld = (function () {
     var p = RC.lanMotion.sample(a.trail);
     a.mode = p.m;
     var at = !p.m && RC.lanVehicles.sitting(id);
-    if (at) { RC.lanArms.restore(a); a.crouch.restore(); return seat(a, at); }
+    if (at) { RC.lanArms.restore(a); a.crouch.restore(); return seat(a, at, id, dt); }
     if (a.in) {
       a.in = null;
+      RC.lanDriveBy.leave(a);
       RC.models.driveByArm && RC.models.driveByArm.rest(a.rig);
       limbs(a.rig, 0, 0, 0, 0);
       a.root.rotation.set(0, p.h, 0);
@@ -272,8 +293,9 @@ RC.lanWorld = (function () {
     if (!RC.lan.id) return;
     if (!localJacket && RC.player.body) localJacket = jacket(RC.player.body.rig.body, RC.lan.id);
     var state = RC.app.getState();
+    if (pending && state === 'play') { var d = pending; pending = null; arriveNow(d); }
     if (state !== 'menu' && state !== 'intro') RC.lanMotion.update(dt);
-    if (state === 'play') { RC.lanPopulation.update(dt); RC.lanFoot.update(dt); RC.lanFalls.update(dt); }
+    if (state === 'play') { if (RC.lanTrafficEntry) RC.lanTrafficEntry.update(); if (RC.lanVehicleCondition) RC.lanVehicleCondition.update(dt); RC.lanPopulation.update(dt); RC.lanFoot.update(dt); RC.lanFalls.update(dt); }
     if (state !== 'menu' && state !== 'intro') RC.lanCombat.update(dt);
     if (state !== 'menu' && state !== 'intro' && RC.lanWounds) RC.lanWounds.update(dt);
     if (state !== 'menu' && state !== 'intro') RC.lanVehicles.update(dt);
@@ -312,15 +334,37 @@ RC.lanWorld = (function () {
     }).filter(function (f) { return f.pos; });
   }
 
-  /* A guest arrives on foot beside the host. */
+  /* A guest arrives on foot beside the host. One whose round has not started
+   * yet keeps the spot: applied over the menu it would be overwritten by the
+   * round start, which puts his car on the same fixed pose as everybody
+   * else's. */
   function arrive(d) {
+    var state = RC.app && typeof RC.app.getState === 'function' ? RC.app.getState() : 'play';
+    if (state === 'menu' || state === 'intro') { pending = d; return; }
+    arriveNow(d);
+  }
+
+  function arriveNow(d) {
     var ps = RC.player.state;
     if (ps.mode === 'driving') {
       RC.car.state.speed = 0;
-      RC.lanVehicles.park();
+      if (!slotTaken) RC.lanVehicles.park();
+      slotTaken = false;
       RC.player.exit();
     }
     RC.player.place(d, d.h);
+  }
+
+  /* In a city every round would start every car on the same fixed pose, and
+   * two cars in one another are pinned or flung apart. So a round that
+   * starts in a session puts a seat after the first in the slot park() keeps
+   * for him, behind the start line; an arrival on the way parks the car
+   * itself, and then the round start leaves it alone. */
+  var slotTaken = false;       /* the round start already parked the car */
+  function roundStarted() {
+    var lan = RC.lan;
+    slotTaken = !pending && !!lan && lan.id >= 2 && RC.player.state.mode === 'driving';
+    if (slotTaken) RC.lanVehicles.park();
   }
 
   function init() {
@@ -338,8 +382,12 @@ RC.lanWorld = (function () {
     });
     RC.lanMotion.init(moved, arrive);
     RC.lanPopulation.init();
+    if (RC.lanVehicleCrew) RC.lanVehicleCrew.init();
+    if (RC.lanTrafficEntry) RC.lanTrafficEntry.init();
+    if (RC.lanVehicleCondition) RC.lanVehicleCondition.init();
     RC.lanArrest.init();
     RC.lanState.init();
+    if (RC.lanMissions) RC.lanMissions.init();
     if (RC.gardenBoundaries) RC.gardenBoundaries.init();
     if (RC.farm) RC.farm.init();
     RC.lanVehicles.init();
@@ -362,6 +410,8 @@ RC.lanWorld = (function () {
     if (RC.hostSpawnVehicles) RC.hostSpawnVehicles.init();
     lan.on('leave', remove);
     lan.on('end', function () {
+      pending = null;
+      slotTaken = false;
       Object.keys(avatars).forEach(remove);
       if (me) dispose(me);
       me = null;
@@ -375,5 +425,7 @@ RC.lanWorld = (function () {
     } });
   }
 
-  return { init: init, update: update, friends: friends, avatar: function (id) { return avatars[id] || null; } };
+return { init: init, update: update, roundStarted: roundStarted, friends: friends,
+    colour: colourOf, figure: figure,
+    avatar: function (id) { return avatars[id] || null; } };
 })();

@@ -62,7 +62,8 @@ RC.minimap3d = (function () {
     ramp: 0x7c8288, street: 0x77838e, lane: 0x77838e
   };
   var DART_COLOR = 0x62d9ff;
-  var MARKER_COLOR = 0xffd54a;
+  /* the tracked mission's violet: unlike the yellow shop rings and badges */
+  var MARKER_COLOR = 0xb388ff;
 
   var canvas = null;
   var renderer = null;
@@ -700,11 +701,12 @@ RC.minimap3d = (function () {
 
   function compactTitle(place) {
     if (!launcher) return;
-    var target = RC.satnav.state.target;
+    var target = RC.missionGuide.guided().state.target;
     var title = target ? '◆ ' + distanceLabel(target) : 'Map';      /* the N is on the rim: it is north */
     if (place) title += ' · ' + place;
     if (launcher.textContent !== title) launcher.textContent = title;
-    launcher.style.color = target ? '#ff99ca' : '';
+    /* in the colour of the marker it measures to */
+    launcher.style.color = target ? target.mission ? '#b388ff' : '#ff99ca' : '';
     launcher.style.fontSize = target || place ? '11px' : '';
   }
 
@@ -733,15 +735,17 @@ RC.minimap3d = (function () {
   }
 
   /* The places, their names, the mission's ring and the friends, on the
-     trip planner's map. -> what can be tapped: { x, y, place, label } */
-  function streetPlaces(ctx, view) {
+     trip planner's map. `symbols` { x, y } are the caller's to draw: each is
+     moved off the places' badges, and the names keep off it.
+     -> what can be tapped: { x, y, place, label } */
+  function streetPlaces(ctx, view, symbols) {
     var t = RC.satnav.state.target, hits = [];
     var mission = missionMarker();
     if (markerIsActive(mission)) {
       var goal = view.project(mission);
       ctx.beginPath();
       ctx.arc(goal.x, goal.y, 13, 0, Math.PI * 2);
-      ctx.strokeStyle = '#ffdb47';
+      ctx.strokeStyle = '#b388ff';
       ctx.lineWidth = 3;
       ctx.stroke();
     }
@@ -772,6 +776,17 @@ RC.minimap3d = (function () {
       p.w = p.h = 11;
       boxes.push(p);
       hits.push(p);
+    });
+    (symbols || []).forEach(function (s) {
+      /* where it is, else right beside what is already there */
+      [[0, 0], [0, -25], [25, 0], [-25, 0], [0, 25]].some(function (offset) {
+        var x = s.x + offset[0], y = s.y + offset[1];
+        if (!free(x, y, 12, 12)) return false;
+        s.x = x;
+        s.y = y;
+        return true;
+      });
+      boxes.push({ x: s.x, y: s.y, w: 12, h: 12 });
     });
     ctx.font = 'bold 12px sans-serif';
     ctx.textAlign = 'center';
@@ -821,8 +836,8 @@ RC.minimap3d = (function () {
         if (quad.every(Boolean)) surfaces.push({ points: quad, pad: 1 });
       });
     });
-    var nav = RC.satnav.state;
-    if (nav.status === 'driving' && nav.route) {
+    [RC.satnav.state, RC.satnav.mission.state].forEach(function (nav) {
+      if (nav.status !== 'driving' || !nav.route) return;
       var prev = null;
       nav.route.points.forEach(function (point) {
         var next = screenPoint(point);
@@ -833,7 +848,7 @@ RC.minimap3d = (function () {
       if (goal && prev && nav.route.gap > 1) {
         surfaces.push({ points: [prev, goal], pad: 8 });
       }
-    }
+    });
     return surfaces;
   }
 
@@ -877,9 +892,7 @@ RC.minimap3d = (function () {
     ink.clearRect(0, 0, lastW, lastH);
     /* under the route and the pins */
     RC.policeRadar.draw(ink, screenPoint);
-    if (RC.satnav.state.status === 'driving') {
-      RC.satnavUI.drawMini(ink, screenPoint, lastW, lastH);
-    }
+    RC.satnavUI.drawMini(ink, screenPoint, lastW, lastH);
     // The player dart and mission beacon are in the WebGL layer below.
     ink.save();
     ink.globalCompositeOperation = 'destination-out';

@@ -53,6 +53,7 @@ RC.roofCrush = (function () {
   /* Moves every corner by shift(p, out) (m, vehicle frame), never further
      than `limit` from where it was built. Returns whether any moved. */
   function bend(vehicle, shift, limit) {
+    if (RC.cheats && RC.cheats.protectsVehicle(vehicle)) return false;
     var any = false, out = new THREE.Vector3(), was = new THREE.Vector3();
     corners(vehicle, function (mesh, local, count, point) {
       var moves = [];

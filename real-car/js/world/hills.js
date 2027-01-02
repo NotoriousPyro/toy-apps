@@ -22,6 +22,7 @@ RC.worldParts.hills = function (W) {
   var backdropTrees = [];       /* descriptors, filled by buildBackdrop */
   var backdropBatch = null;     /* { bands: [...] } once built */
   var backdropSig = null;       /* last camera/fog signature updated for */
+  var countryMesh = null;       /* the outer country, once built */
 
   /* variant and seed position of each kind, and its widest crown in m: the
      rows stand clear of the roads and the tracks by about that much */
@@ -94,6 +95,13 @@ RC.worldParts.hills = function (W) {
      with the same camera the renderer is about to use, the moment the
      old per-tree LODs switched levels. Skipped when nothing moved. */
   function updateBackdropBatch(camera) {
+    if (countryMesh) {
+      var cp0 = camera.position;
+      /* the outer country lies beyond the range crests, which hide it
+         from anywhere low inside the map: town frames skip the draw */
+      countryMesh.visible = !(cp0.y < 30 &&
+        Math.max(Math.abs(cp0.x), Math.abs(cp0.z)) < 750);
+    }
     if (!backdropBatch) {
       if (!backdropTrees.length || !W.root) return;
       buildBackdropBatch();
@@ -213,6 +221,11 @@ RC.worldParts.hills = function (W) {
      line), and the highway passes through the gap at x 390..410, up to
      its guardrails. A bent ridge closes each corner of the map. */
   function buildHillRing() {
+    W.root.add(RC.models.backdrop.range());
+    if (typeof RC.models.backdrop.country === 'function') {
+      countryMesh = RC.models.backdrop.country();
+      W.root.add(countryMesh);
+    }
     var H = RC.models.backdrop.hillRidge;
     var R = 585, L = 140, HT = 12;
     var centers = [-490, -350, -210, -70, 70, 210, 350, 490];

@@ -458,6 +458,9 @@
     group.userData.wheels = data.wheels;
     group.userData.headlights = data.headlights;
     group.userData.paint = data.paint;
+    group.userData.screen = data.screen;
+    group.userData.access = data.access;
+    group.userData.cabinKind = kind;
     if (data.bar) {
       var bar = addRoofBar(model, data.bar[0], data.bar[1], data.barHalf || 0.56);
       group.userData.lightbar = { red: bar.red, blue: bar.blue };
@@ -468,6 +471,8 @@
     roadFinish(group, name);
     /* mirrors reach out over the body: they do not count for passing */
     group.userData.size.x = data.width;
+    /* what shows through the glass; the lorries have cabs of their own */
+    if (RC.models.sedanParts) RC.models.sedanParts.furnish(group);
     return group;
   }
 
@@ -749,6 +754,8 @@
   }
 
   window.RC.models.vehicles = {
+    /* the one-shape saloon that stands for a car far off (js/car-lod.js) */
+    standIn: function (color) { return makeSedan(color); },
     crashPart: crashPart,
     van: van,
     ambulance: ambulance,

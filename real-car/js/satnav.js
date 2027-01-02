@@ -5,8 +5,11 @@
  *                   (RC.minimap3d.destinations()) or RC.data.pois, or a point
  *                   { x, z, name?, approach? }. Returns the state
  *   stop()          no guidance
- *   update(dt)      every frame while playing: follows him along the route
- *                   and plans again after a missed turn
+ *   mission         a second route beside his own, with the same state,
+ *                   start() and stop(): the way to the mission's objective
+ *                   (js/mission-guide.js)
+ *   update(dt)      every frame while playing: follows him along both routes
+ *                   and plans each again after a missed turn
  *   state           what a display needs, always the same object:
  *     status        'idle' | 'driving' | 'arrived' | 'unreachable'
  *     reason        why unreachable: 'unknown', 'outside', 'no-access',
@@ -602,10 +605,6 @@ RC.satnav = (function () {
 
   /* ---------- on the way ---------- */
 
-  var state = { status: 'idle', reason: null, target: null, route: null, version: 0,
-    progress: 0, remaining: 0, next: null, offRoad: 0 };
-  var lost = 0, wrong = 0, planned = { t: 0, x: 0, z: 0 };
-
   function me() {
     var p = RC.player && RC.player.state;
     var foot = p && p.mode === 'foot', own = RC.satnavPosition.state();
@@ -614,96 +613,100 @@ RC.satnav = (function () {
       speed: Math.abs(own.speed || 0) };
   }
 
-  function replan(here) {
-    var r = plan(here, state.target);
-    lost = wrong = 0;
-    planned = { t: 0, x: here.x, z: here.z };
-    state.version++;
-    state.progress = 0;
-    state.next = null;
-    state.route = r.ok ? r : null;
-    state.reason = r.ok ? null : r.reason;
-    state.status = r.ok ? 'driving' : 'unreachable';
-    state.remaining = r.ok ? r.length + r.join : 0;
-    state.offRoad = 0;
-    if (r.ok) follow(here, 0);
-  }
+  /* One route being followed, planned anew on its own: { state, start, stop, update } */
+  function channel() {
+    var state = { status: 'idle', reason: null, target: null, route: null, version: 0,
+      progress: 0, remaining: 0, next: null, offRoad: 0 };
+    var lost = 0, wrong = 0, planned = { t: 0, x: 0, z: 0 };
 
-  function follow(here, dt) {
-    var r = state.route, best = null;
-    for (var i = 1; i < r.points.length; i++) {
-      var a = r.points[i - 1], b = r.points[i];
-      /* only the part around him: a route may pass the same place twice */
-      if (b.at < state.progress - 25 || a.at > state.progress + 90) continue;
-      var dx = b.x - a.x, dz = b.z - a.z, len = b.at - a.at || 1;
-      var t = Math.max(0, Math.min(1, ((here.x - a.x) * dx + (here.z - a.z) * dz) / (len * len)));
-      var d = Math.hypot(here.x - a.x - dx * t, here.z - a.z - dz * t);
-      if (!best || d < best.d - 0.01) best = { d: d, at: a.at + len * t, x: dx / len, z: dz / len };
-    }
-    var road = RC.world.nearestRoad(here), width = RC.roads.widths[road['class']] || 12;
-    var on = !best || best.d <= width / 2 + 3;
-    if (best && on) state.progress = best.at;
-    state.offRoad = !best || on ? 0 : best.d;
-    /* a picked spot off the road: the guidance goes on to it */
-    var leg = !state.target.id && r.gap > ARRIVED ? beside(r.leg, here) : null;
-    var walking = leg && state.progress > r.length - 40 && leg.d < ARRIVED;
-    if (walking) {
-      on = true;
-      state.progress = r.length;
-      state.offRoad = 0;
-    }
-    lost = on ? 0 : lost + dt;
-    var along = best && typeof here.heading === 'number' ?
-      -Math.sin(here.heading) * best.x - Math.cos(here.heading) * best.z : 1;
-    wrong = !walking && on && along < -0.5 && here.speed > 3 ? wrong + dt : 0;
-    state.remaining = r.length - state.progress + state.offRoad + (walking ? leg.left : leg ? r.gap : 0);
-    state.next = null;
-    for (var k = 0; k < r.manoeuvres.length && !state.next; k++) {
-      var m = r.manoeuvres[k];
-      var due = m.type === 'u-turn' && m.at < 1 ? along < 0.3 && state.progress < 40 :
-        m.type === 'arrive' || m.at > state.progress + 1;
-      if (due) {
-        state.next = { type: m.type, x: m.x, z: m.z, road: m.road, side: m.side,
-          distance: m.type === 'arrive' && leg ? state.remaining :
-            Math.max(0, m.at - state.progress) + state.offRoad };
-      }
-      /* off the road the side is seen from where he faces, not from the road */
-      if (due && walking && m.type === 'arrive' && typeof here.heading === 'number') {
-        var side = turn({ x: -Math.sin(here.heading), z: -Math.cos(here.heading) },
-          { x: state.target.x - here.x, z: state.target.z - here.z });
-        state.next.side = Math.abs(side) < 0.5 ? 'ahead' : side > 0 ? 'right' : 'left';
-      }
-    }
-    return road.dist <= width / 2 + 3;
-  }
-
-  function update(dt) {
-    if (state.status !== 'driving') return;
-    var here = me();
-    if (!here) return;
-    planned.t += dt;
-    var onRoad = follow(here, dt), end = state.route.points[state.route.points.length - 1], t = state.target;
-    var atEnd = Math.hypot(here.x - end.x, here.z - end.z);
-    var atTarget = Math.hypot(here.x - t.x, here.z - t.z);
-    /* a picked spot is reached at the spot, not where the road ends */
-    var off = !t.id && state.route.gap > ARRIVED;
-    /* at the end of a way in: near enough to get in on foot, or to get out */
-    var reach = t.lane ? (here.heading === undefined ? 2.5 : 6) : service(t) ? 4 : 0;
-    /* a mission is reached only inside its marker, where it counts */
-    if (t.mission ? atTarget < Math.max(t.radius * 0.8, 5) : reach ? atEnd < reach : off ? atTarget < 8 : atEnd < ARRIVED || atTarget < Math.max(t.radius, 6)) {
-      state.status = 'arrived';
-      state.remaining = 0;
+    function replan(here) {
+      var r = plan(here, state.target);
+      lost = wrong = 0;
+      planned = { t: 0, x: here.x, z: here.z };
+      state.version++;
+      state.progress = 0;
       state.next = null;
-      return;
+      state.route = r.ok ? r : null;
+      state.reason = r.ok ? null : r.reason;
+      state.status = r.ok ? 'driving' : 'unreachable';
+      state.remaining = r.ok ? r.length + r.join : 0;
+      state.offRoad = 0;
+      if (r.ok) follow(here, 0);
     }
-    /* beside the road the way back changes slowly, on it a turn was missed */
-    var moved = Math.hypot(here.x - planned.x, here.z - planned.z);
-    if ((lost > LOST_AFTER || wrong > WRONG_WAY) && moved > 8 && planned.t > (onRoad ? 1 : 2)) replan(here);
-  }
 
-  return {
-    state: state,
-    start: function (target) {
+    function follow(here, dt) {
+      var r = state.route, best = null;
+      for (var i = 1; i < r.points.length; i++) {
+        var a = r.points[i - 1], b = r.points[i];
+        /* only the part around him: a route may pass the same place twice */
+        if (b.at < state.progress - 25 || a.at > state.progress + 90) continue;
+        var dx = b.x - a.x, dz = b.z - a.z, len = b.at - a.at || 1;
+        var t = Math.max(0, Math.min(1, ((here.x - a.x) * dx + (here.z - a.z) * dz) / (len * len)));
+        var d = Math.hypot(here.x - a.x - dx * t, here.z - a.z - dz * t);
+        if (!best || d < best.d - 0.01) best = { d: d, at: a.at + len * t, x: dx / len, z: dz / len };
+      }
+      var road = RC.world.nearestRoad(here), width = RC.roads.widths[road['class']] || 12;
+      var on = !best || best.d <= width / 2 + 3;
+      if (best && on) state.progress = best.at;
+      state.offRoad = !best || on ? 0 : best.d;
+      /* a picked spot off the road: the guidance goes on to it */
+      var leg = !state.target.id && r.gap > ARRIVED ? beside(r.leg, here) : null;
+      var walking = leg && state.progress > r.length - 40 && leg.d < ARRIVED;
+      if (walking) {
+        on = true;
+        state.progress = r.length;
+        state.offRoad = 0;
+      }
+      lost = on ? 0 : lost + dt;
+      var along = best && typeof here.heading === 'number' ?
+        -Math.sin(here.heading) * best.x - Math.cos(here.heading) * best.z : 1;
+      wrong = !walking && on && along < -0.5 && here.speed > 3 ? wrong + dt : 0;
+      state.remaining = r.length - state.progress + state.offRoad + (walking ? leg.left : leg ? r.gap : 0);
+      state.next = null;
+      for (var k = 0; k < r.manoeuvres.length && !state.next; k++) {
+        var m = r.manoeuvres[k];
+        var due = m.type === 'u-turn' && m.at < 1 ? along < 0.3 && state.progress < 40 :
+          m.type === 'arrive' || m.at > state.progress + 1;
+        if (due) {
+          state.next = { type: m.type, x: m.x, z: m.z, road: m.road, side: m.side,
+            distance: m.type === 'arrive' && leg ? state.remaining :
+              Math.max(0, m.at - state.progress) + state.offRoad };
+        }
+        /* off the road the side is seen from where he faces, not from the road */
+        if (due && walking && m.type === 'arrive' && typeof here.heading === 'number') {
+          var side = turn({ x: -Math.sin(here.heading), z: -Math.cos(here.heading) },
+            { x: state.target.x - here.x, z: state.target.z - here.z });
+          state.next.side = Math.abs(side) < 0.5 ? 'ahead' : side > 0 ? 'right' : 'left';
+        }
+      }
+      return road.dist <= width / 2 + 3;
+    }
+
+    function update(dt) {
+      if (state.status !== 'driving') return;
+      var here = me();
+      if (!here) return;
+      planned.t += dt;
+      var onRoad = follow(here, dt), end = state.route.points[state.route.points.length - 1], t = state.target;
+      var atEnd = Math.hypot(here.x - end.x, here.z - end.z);
+      var atTarget = Math.hypot(here.x - t.x, here.z - t.z);
+      /* a picked spot is reached at the spot, not where the road ends */
+      var off = !t.id && state.route.gap > ARRIVED;
+      /* at the end of a way in: near enough to get in on foot, or to get out */
+      var reach = t.lane ? (here.heading === undefined ? 2.5 : 6) : service(t) ? 4 : 0;
+      /* a mission is reached only inside its marker, where it counts */
+      if (t.mission ? atTarget < Math.max(t.radius * 0.8, 5) : reach ? atEnd < reach : off ? atTarget < 8 : atEnd < ARRIVED || atTarget < Math.max(t.radius, 6)) {
+        state.status = 'arrived';
+        state.remaining = 0;
+        state.next = null;
+        return;
+      }
+      /* beside the road the way back changes slowly, on it a turn was missed */
+      var moved = Math.hypot(here.x - planned.x, here.z - planned.z);
+      if ((lost > LOST_AFTER || wrong > WRONG_WAY) && moved > 8 && planned.t > (onRoad ? 1 : 2)) replan(here);
+    }
+
+    function start(target) {
       if (!links) build();
       state.target = resolve(target);
       var here = me();
@@ -717,15 +720,30 @@ RC.satnav = (function () {
         state.version++;
       }
       return state;
-    },
-    stop: function () {
+    }
+
+    function stop() {
       state.status = 'idle';
       state.reason = state.target = state.route = state.next = null;
       state.progress = state.remaining = state.offRoad = 0;
       state.version++;
-    },
+    }
+
+    return { state: state, start: start, stop: stop, update: update };
+  }
+
+  var own = channel(), mission = channel();
+
+  return {
+    state: own.state,
+    start: own.start,
+    stop: own.stop,
+    mission: mission,
     route: plan,
     edge: EDGE,
-    update: update
+    update: function (dt) {
+      own.update(dt);
+      mission.update(dt);
+    }
   };
 })();

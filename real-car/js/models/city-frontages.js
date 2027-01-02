@@ -44,7 +44,8 @@
     return variant >= 12 ? { w: 8.4, d: 9, storeys: f.storeys } : f;
   }
 
-  function signs(text, bg, band) {
+  /* The sign face itself: the trade's wording on its paint. */
+  function signFace(text, bg, band) {
     var cv = kit.canvas(512, 64, function (g, w, h) {
       g.fillStyle = bg; g.fillRect(0, 0, w, h);
       g.fillStyle = '#f7f1e1';
@@ -52,10 +53,18 @@
       g.textAlign = 'center'; g.textBaseline = 'middle';
       g.fillText(text, w / 2, h / 2 + 2);
     });
-    if (!cv) return kit.mat(bg, 0.6);
+    if (!cv) return null;
     var map = kit.texture(cv);
     return band === 'far' ? new THREE.MeshLambertMaterial({ map: map }) :
       new THREE.MeshStandardMaterial({ map: map, roughness: 0.6 });
+  }
+
+  function signs(text, bg, band) {
+    /* one material per wording, colour and band, shared town-wide (shop-plan.js) */
+    var plan = root.RC.shopPlan;
+    var mat = plan ? plan.sign(text, bg, band, function () { return signFace(text, bg, band); }) :
+      signFace(text, bg, band);
+    return mat || kit.mat(bg, 0.6);
   }
 
   /* flat quads in one geometry, six corners to each; a colour if they have one */
@@ -93,7 +102,7 @@
     var material = band === 'far' ? new THREE.MeshLambertMaterial({ color: '#46606f' }) :
       new THREE.MeshStandardMaterial({ color: '#7fa0b4', roughness: 0.08, metalness: 0.4,
         transparent: true, opacity: clear ? 0.2 : 0.55, depthWrite: false,
-        side: clear ? THREE.DoubleSide : THREE.FrontSide });
+        side: clear ? THREE.DoubleSide : THREE.FrontSide, forceSinglePass: true });
     var mesh = new THREE.Mesh(quads(panes), material);
     mesh.name = 'window-glass';
     return mesh;
@@ -329,6 +338,7 @@
       outline: [[x0, z1], [x1, z1], [x1, -D / 2], [x0, -D / 2]]
     };
     var trade = TRADES[kind][(v >>> 2) % 3];
+    g.userData.storeys = f.storeys;
     g.userData.premises = {
       trade: trade, plan: plan, jambs: jambs,
       upper: { kind: kind, variant: v, w: W, d: D, windows: openings },
@@ -336,6 +346,7 @@
       room: { x0: x0 + (corner < 0 ? 0.06 : WALL), x1: x1 - (corner > 0 ? 0.06 : WALL),
         z0: -D / 2 + WALL, z1: z1 - WALL, height: GROUND - 0.1 - FLOOR, corner: corner }
     };
+    if (root.RC.businessParts) root.RC.businessParts.attach(g, 'frontage');
     var hinge = kit.door(plan, { trim: trim, door: paint, plain: true }, mat(trim), band,
       function (w, h, d, material, x, y, z) { g.add(kit.box(w, h, d, material, x, y, z)); });
     kit.merge(g);
@@ -356,11 +367,81 @@
     return g;
   }
 
-  models.buildings.frontage = function (variant, corner, apron) {
-    var lod = kit.lod('shop', function (band) {
-      return level(variant || 0, corner || 0, apron || 0, band);
+  /* A level wears a look: its parts and what hangs on the door's hinge. The
+     level and the hinge stay themselves, as does whatever else others have
+     put in (the room seen from the street). */
+  function lookOf(g) {
+    var hinge = g.getObjectByName('front-door');
+    var parts = g.children.filter(function (o) { return o !== hinge; });
+    parts.forEach(function (o) { o.userData.ofLook = true; });
+    return { parts: parts, door: hinge.children.slice() };
+  }
+  function wear(g, look) {
+    var hinge = g.getObjectByName('front-door'), blind = g.getObjectByName('upper-blind');
+    g.children.filter(function (o) { return o.userData.ofLook; }).forEach(function (o) { g.remove(o); });
+    look.parts.forEach(function (o) {
+      if (o.name === 'upper-blind') o.visible = blind.visible;
+      g.add(o);
     });
-    lod.userData.premises = lod.levels[0].object.userData.premises;
+    hinge.clear();
+    look.door.forEach(function (o) { hinge.add(o); });
+    g.updateMatrixWorld(true);
+  }
+  function meshes(look, fn) {
+    look.parts.concat(look.door).forEach(function (part) {
+      part.traverse(function (o) { if (o.isMesh) fn(o); });
+    });
+  }
+  /* snow lies on it from its first frame, so its shader is compiled once */
+  function snowed(look) {
+    var snow = root.RC.snowCover;
+    if (snow) meshes(look, function (o) { if (o.name !== 'window-glass') snow.patch(o.material); });
+  }
+  /* what a look made for itself; the distant front's is never given here */
+  function free(look) {
+    meshes(look, function (o) {
+      o.geometry.dispose();
+      if (o.material.userData.shared) return;
+      if (o.material.map) o.material.map.dispose();
+      o.material.dispose();
+    });
+  }
+
+  models.buildings.frontage = function (variant, corner, apron) {
+    function build(band) { return level(variant || 0, corner || 0, apron || 0, band); }
+    if (!root.RC.buildingStream) {
+      var whole = kit.lod('shop', build);
+      whole.userData.premises = whole.levels[0].object.userData.premises;
+      return whole;
+    }
+    /* until he comes near, every level wears the distant front */
+    var front = kit.atBand('far', build);
+    function plain() {
+      var copy = front.clone();
+      copy.userData = front.userData;
+      return copy;
+    }
+    var lod = kit.lod('shop', function (band) {
+      var g = band === 'far' ? front : plain();
+      lookOf(g);
+      return g;
+    });
+    var near = lod.levels.slice(0, 2).map(function (l) { return l.object; });
+    root.RC.buildingStream.defer(lod, {
+      reshapes: true,
+      build: function* () {
+        var full = lookOf(kit.atBand('full', build));
+        if (near.length < 2) return [full];
+        yield;
+        return [full, lookOf(kit.atBand('mid', build))];
+      },
+      attach: function (looks) {
+        looks.forEach(snowed);
+        near.forEach(function (g, i) { wear(g, looks[i]); });
+      },
+      detach: function () { near.forEach(function (g) { wear(g, lookOf(plain())); }); },
+      dispose: function (looks) { looks.forEach(free); }
+    });
     return lod;
   };
   models.buildings.frontage.size = function (variant) {

@@ -1,7 +1,8 @@
-/* Real Car — what moves on another player's car: the emergency lamps and
- * the road wheels. A car's row (vehicles.js) ends with [siren, front wheels'
- * angle in milliradians (left is positive), speed in cm/s (reverse is
- * negative)]. */
+/* Real Car — what moves on another player's car: the emergency lamps, the
+ * brake lamps and the road wheels. A car's row (vehicles.js) ends with
+ * [lamps, front wheels' angle in milliradians (left is positive), speed in
+ * cm/s (reverse is negative)], where lamps packs the siren on bit 0 and the
+ * brake lamps on bit 1. */
 RC.lanVehicleVisuals = (function () {
   'use strict';
 
@@ -17,18 +18,30 @@ RC.lanVehicleVisuals = (function () {
     for (var i = 0; i < wheels.length; i++) {
       if (front(wheels[i], i)) { steer = wheels[i].rotation.y; break; }
     }
-    return [driven && mesh.userData.sirenActive ? 1 : 0, Math.round(steer * 1000),
+    var lamps = driven && mesh.userData.sirenActive ? 1 : 0;
+    /* his own brake lamps, as car.js lightBrakes shows them; a car left
+       standing (driven 0) says nothing, so no lamp stays on after him */
+    if (driven && RC.car && RC.car.braking && RC.car.braking()) lamps |= 2;
+    return [lamps, Math.round(steer * 1000),
       driven ? Math.round((speed || 0) * 100) : 0];
   }
 
   /* c is a drawn car of vehicles.js: { mesh, row, at, burnt } */
   function update(c, driver, dt, now) {
     var mesh = c.mesh, r = c.row;
-    var siren = !!r[10] && !c.burnt;
+    var flags = r[10] | 0;                 /* a row may predate the packing */
+    var siren = !!(flags & 1) && !c.burnt;
     /* every frame while on, for the flash, and once more to put it out */
     if (siren || mesh.userData.sirenActive) {
       mesh.userData.sirenActive = siren;
       RC.police.signal(mesh, driver * 0.3, siren, now / 1000);
+    }
+    /* the brake lamps on bit 1: bright while he holds the pedal, dim when he
+       releases it, dark on a wreck — written on a change only */
+    var braking = !!(flags & 2) && !c.burnt;
+    if (!!c.braking !== braking) {
+      c.braking = braking;
+      if (RC.traffic && RC.traffic.lightBrakes) RC.traffic.lightBrakes(c, braking);
     }
     var wheels = mesh.userData.wheels;
     if (!wheels || c.burnt) return;

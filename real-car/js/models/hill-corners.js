@@ -19,23 +19,8 @@ RC.models.hillCorners = (function () {
       if (!mesh.isMesh) return;
       var geometry = mesh.geometry;
       var p = geometry.attributes.position;
-      var crest;
       for (var i = 0; i < p.count; i++) {
-        /* Each unindexed triangle has at least one crest vertex. */
-        if (i % 3 === 0) {
-          var top = p.getY(i) > 0 ? i : (p.getY(i + 1) > 0 ? i + 1 : i + 2);
-          crest = p.getZ(top);
-        }
         var x = p.getX(i) * 80 / 180, z = p.getZ(i);
-        /* Bring adjacent feet together through the bend, blending back
-           to the meandering edge of the straight sections at the ends. */
-        if (p.getY(i) === 0) {
-          var side = z > crest ? 1 : -1;
-          if (Math.abs(crest) < 1 || side * crest < 0) {
-            var blend = Math.min(1, (40 - Math.abs(x)) / 20);
-            z += (crest + side * 4.6 - z) * blend;
-          }
-        }
         var r = radius + z;
         var angle = Math.PI / 4 - x / radius;
         if (x < -halfArc) p.setXYZ(i, x + halfArc, p.getY(i), r);

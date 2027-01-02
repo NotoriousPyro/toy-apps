@@ -29,7 +29,7 @@ RC.tankEntry = (function () {
 
   function hatchAt(tank) {
     tank.group.updateMatrixWorld(true);
-    return tank.turret.localToWorld(V(0.55, 0.95, 0.35));
+    return tank.turret.localToWorld(V(tank.hatch.x, tank.hatch.y, tank.hatch.z));
   }
 
   /* the army tank beside pos that can be climbed, and on which side */

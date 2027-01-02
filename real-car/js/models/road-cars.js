@@ -740,9 +740,20 @@ RC.models.roadCars = (function () {
         }, 'under', [0, 0.3, a]);
       });
     });
-    trim.sheet(1, 1, function (i, j) {
-      return [(i ? 1 : -1) * 0.62, 0.2, j ? spec.rear - 0.1 : spec.front + 0.1];
-    }, 'under', [0, 1, 0]);
+    /* the underbody closure at the sill line. Where a fitted floor pan
+       already closes the cabin from below (spec.floorCut: the pan's reach
+       along z, wider than this plate across x), the plate is cut away over
+       it: met from inside, the plate would otherwise show as the floor
+       above the pan the soles rest on. */
+    var z0 = spec.front + 0.1, z1 = spec.rear - 0.1, cut = spec.floorCut;
+    var keep = cut ? [[z0, cut[0]], [cut[1], z1]] : [[z0, z1]];
+    keep.forEach(function (span) {
+      var a = Math.max(z0, span[0]), b = Math.min(z1, span[1]);
+      if (b - a < 0.02) return;
+      trim.sheet(1, 1, function (i, j) {
+        return [(i ? 1 : -1) * 0.62, 0.2, j ? b : a];
+      }, 'under', [0, 1, 0]);
+    });
   };
 
   /* A patch between the places s0 and s1 and the heights y0 and y1. s may
@@ -757,10 +768,24 @@ RC.models.roadCars = (function () {
         var u = i / cols, v = j / rows;
         var s = self.between(call(s0, v), call(s1, v), u);
         var y = lerp(call(y0, u), call(y1, u), v);
-        return mirrored(self.at(s, y, lift), side);
+        /* lift may vary across the patch: a domed lens or a dished grille */
+        return mirrored(self.at(s, y, typeof lift === 'function' ? lift(u, v) : lift), side);
       }, art, [0, 0.5, o.out || 0], o.readable && side > 0 ? function (u, v) { return [1 - u, v]; } : null);
     });
   };
+
+  /* Lamps and grilles with close-range depth when road-detail.js is
+   * loaded; the flat patch exactly as before without it. */
+  function lampPatch(skin, lensPart, trimPart, s0, s1, y0, y1, art, o) {
+    var d = RC.models.roadDetail;
+    if (d) return d.lampUnit(skin, lensPart, trimPart, s0, s1, y0, y1, art, o);
+    skin.patch(lensPart, s0, s1, y0, y1, art, o);
+  }
+  function grillePatch(skin, part, s0, s1, y0, y1, art, o) {
+    var d = RC.models.roadDetail;
+    if (d) return d.grilleUnit(skin, part, s0, s1, y0, y1, art, o);
+    skin.patch(part, s0, s1, y0, y1, art, o);
+  }
 
   /* Fill hood or deck from the outline to the middle line. */
   Skin.prototype.fill = function (part, s0, s1, z0, z1, middle, art, power) {
@@ -852,6 +877,17 @@ RC.models.roadCars = (function () {
     });
   };
 
+  /* The actual glass and front pillar, sampled for a fitted interior. Each
+     sample is x, y, z at mid-glass and dz/dy towards the roof. */
+  function screen(cabin) {
+    var samples = [];
+    for (var p = 0; p <= 1.0001; p += 0.25) {
+      var a = cabin.at(p, 0.25), b = cabin.at(p, 0.75);
+      samples.push([a[0], a[1], a[2], (b[2] - a[2]) / (b[1] - a[1]), b[0], b[1], b[2]]);
+    }
+    return { samples: samples, post: [cabin.at(1, 0), cabin.at(1, 1)] };
+  }
+
   /* The ledge between the shoulder and the foot of the cabin. */
   function ledge(part, skin, cabin, art) {
     var a = cabin.spec.beltZ;
@@ -878,14 +914,15 @@ RC.models.roadCars = (function () {
       return [tyre[j][1], Math.cos(t) * tyre[j][0], Math.sin(t) * tyre[j][0]];
     }, 'rubber', [0, 0, 0]);
     BOTH.forEach(function (side) {
-      /* polished lip, then the face, set in and dished */
+      /* polished lip, then the face, set in and dished: the face sits
+       * deep enough that the lip throws a shadow across it up close */
       p.sheet(N, 1, function (i, j) {
         var t = i / N * Math.PI * 2, r = j ? rim * 0.94 : rim + 0.004;
-        return [side * (j ? h * 0.72 : h * 0.9), Math.cos(t) * r, Math.sin(t) * r];
+        return [side * (j ? h * 0.60 : h * 0.9), Math.cos(t) * r, Math.sin(t) * r];
       }, art === 'wheelCruiser' ? 'trim' : 'silver', [-side * 3, 0, 0]);
       p.sheet(N, 2, function (i, j) {
         var t = i / N * Math.PI * 2, r = rim * 0.96 * j / 2;
-        return [side * (h * 0.72 - (j === 0 ? -0.02 : j === 1 ? 0.006 : 0)), Math.cos(t) * r, Math.sin(t) * r];
+        return [side * (h * 0.60 - (j === 0 ? -0.024 : j === 1 ? 0.006 : 0)), Math.cos(t) * r, Math.sin(t) * r];
       }, art, [-side * 3, 0, 0], function (u, v) {
         var t = u * Math.PI * 2;
         return [0.5 + Math.sin(t) * v * 0.49, 0.5 + Math.cos(t) * v * 0.49];
@@ -967,16 +1004,18 @@ RC.models.roadCars = (function () {
       posts: [[0.945, 1], [1, 1.035], [1.435, 1.475, 'trim'], [1.86, 2], [2, 2.05]]
     });
     var s = car.skin, p = car.part, t = p.trim;
-    s.patch(t, s.nose(0.40), s.beside(-1.86), function (u) { return 0.575 + 0.045 * u; },
+    lampPatch(s, t, t, s.nose(0.40), s.beside(-1.86), function (u) { return 0.575 + 0.045 * u; },
       function (u) { return 0.665 + 0.045 * u; }, 'lampSedan', { cols: 12 });
-    s.patch(t, 0, s.nose(0.35), 0.565, 0.665, 'grilleSedan', { cols: 6 });
-    s.patch(t, 0, s.nose(0.52), 0.27, 0.38, 'trim', { cols: 6 });
-    s.patch(t, s.nose(0.57), s.nose(0.69), 0.285, 0.365, 'lampTruck', { cols: 3, lift: 0.008 });
+    grillePatch(s, t, 0, s.nose(0.35), 0.565, 0.665, 'grilleSedan', { cols: 6 });
+    grillePatch(s, t, 0, s.nose(0.52), 0.27, 0.38, 'trim', { cols: 6 });
+    lampPatch(s, t, t, s.nose(0.57), s.nose(0.69), 0.285, 0.365, 'lampTruck',
+      { cols: 3, lift: 0.008, bow: 0.005 });
     s.patch(t, 0, s.nose(0.16), 0.43, 0.53, 'plate', { cols: 2, sides: [1], lift: 0.012 });
     return finishCar(car, {
       radius: 0.325, tyre: 0.215, rim: 0.215, wheel: 'wheelSedan', gap: 'gapPaint', track: 0.785,
       doors: [-0.82, 0.24, 1.02], doorTop: 0.9, trimArt: 'paint', tail: function () {
-        s.patch(p.tail, s.tail(0.40), s.beside(1.93), 0.69, 0.86, 'tailSedan', { cols: 12, rows: 4 });
+        lampPatch(s, p.tail, t, s.tail(0.40), s.beside(1.93), 0.69, 0.86, 'tailSedan',
+          { cols: 12, rows: 4 });
         s.patch(t, s.last, s.tail(0.27), 0.55, 0.68, 'trim', { cols: 4 });
         s.patch(t, s.last, s.tail(0.44), 0.28, 0.37, 'trim', { cols: 4 });
       }, plate: [0.615, 0.012], mirror: 'paint'
@@ -1010,9 +1049,10 @@ RC.models.roadCars = (function () {
       function (u) { return s.top(lerp(-0.87, 1.0, u)) - 0.004; }, 'white', { cols: 12, rows: 10, lift: 0.007 });
     s.patch(t, s.beside(-0.80), s.beside(0.20), 0.46, 0.70, 'police', { cols: 6, readable: true, rows: 4, lift: 0.011 });
     s.patch(t, s.beside(1.80), s.beside(2.06), 0.60, 0.70, 'unit', { cols: 3, readable: true });
-    s.patch(t, s.nose(0.42), s.beside(-2.02), 0.585, function (u) { return 0.715 + 0.01 * u; }, 'lampCruiser', { cols: 12 });
-    s.patch(t, 0, s.nose(0.38), 0.575, 0.715, 'grilleCruiser', { cols: 6 });
-    s.patch(t, 0, s.nose(0.55), 0.27, 0.36, 'trim', { cols: 6 });
+    lampPatch(s, t, t, s.nose(0.42), s.beside(-2.02), 0.585, function (u) { return 0.715 + 0.01 * u; },
+      'lampCruiser', { cols: 12 });
+    grillePatch(s, t, 0, s.nose(0.38), 0.575, 0.715, 'grilleCruiser', { cols: 6 });
+    grillePatch(s, t, 0, s.nose(0.55), 0.27, 0.36, 'trim', { cols: 6 });
     /* push bar */
     BOTH.forEach(function (side) {
       t.box([0.075, 0.50, 0.05], [side * 0.27, 0.57, -2.44], 'trim', 0.015, [-0.06, 0, 0]);
@@ -1032,7 +1072,8 @@ RC.models.roadCars = (function () {
     var made = finishCar(car, {
       radius: 0.335, tyre: 0.225, rim: 0.215, wheel: 'wheelCruiser', gap: 'gapWhite', bootGap: 'gap', sill: false, track: 0.80,
       doors: [-0.88, 0.21, 1.01], doorTop: 0.92, trimArt: 'trim', tail: function () {
-        s.patch(p.tail, s.tail(0.42), s.beside(2.10), 0.66, 0.85, 'tailCruiser', { cols: 12, rows: 4 });
+        lampPatch(s, p.tail, t, s.tail(0.42), s.beside(2.10), 0.66, 0.85, 'tailCruiser',
+          { cols: 12, rows: 4 });
         s.patch(t, s.last, s.tail(0.40), 0.62, 0.86, 'trim', { cols: 4 });
         s.patch(t, s.last, s.tail(0.5), 0.28, 0.36, 'trim', { cols: 4 });
       }, mirror: 'trim'
@@ -1040,6 +1081,43 @@ RC.models.roadCars = (function () {
     made.bar = [1.462, 0.14];
     return made;
   };
+
+  /* The inside of the load space. The skin is one surface facing out, so
+   * from the seats the floor and the sides below the glass showed straight
+   * through, and through a neighbouring car's window the van read as a
+   * hollow shell. These few boxes close it: an opaque floor pan, lined
+   * sides below the belt line around the real window and door openings,
+   * wheel houses over the arches, and the panels under the windscreen and
+   * the tailgate glass. sedan-parts.js cuts the front door's slice of the
+   * lining out with the door panel and the tailgate's with the tailgate,
+   * so they swing and dent with them; nothing is rebuilt per frame.
+   * Heights and widths follow what is fitted around them, not guesses:
+   * the pan top (0.16) lies under the soles of the driver planted at the
+   * pedals anchor; the pan stays inboard of the tyres (inner faces at
+   * 0.71), with floor strips out to the lining only where no wheel stands;
+   * the front wheel houses stop ahead of his toes and the rear ones stay
+   * inboard of the bulkhead and clear of the cargo shelves, while both
+   * still roof the tyres. Every box starts 1 cm into the pan below it, so
+   * no two faces are coplanar and no slit is left at a junction. */
+  /* the floor pan: width, height, depth and its middle. Its top (0.16)
+   * lies under the soles of the driver planted at the pedals anchor */
+  var VAN_PAN = [1.40, 0.04, 3.63, 0, 0.14, 0.365];
+  /* the pan's reach along z: the skin's underbody plate is cut away over
+     it (KINDS.van floorCut), because the pan already closes the cabin from
+     below and its top is the floor the soles rest on */
+  var VAN_PAN_Z = [VAN_PAN[5] - VAN_PAN[2] / 2, VAN_PAN[5] + VAN_PAN[2] / 2];
+  function vanInterior(t) {
+    t.box([VAN_PAN[0], VAN_PAN[1], VAN_PAN[2]], [VAN_PAN[3], VAN_PAN[4], VAN_PAN[5]], 'under'); /* floor pan, top 0.16 */
+    BOTH.forEach(function (side) {
+      t.box([0.13, 0.04, 2.18], [side * 0.765, 0.14, 0], 'under');   /* floor strip between the wheels */
+      t.box([0.13, 0.04, 0.43], [side * 0.765, 0.14, 1.965], 'under'); /* floor strip behind the rear wheel */
+      t.box([0.05, 0.85, 3.58], [side * 0.825, 0.575, 0.39], 'trim'); /* lined side */
+      t.box([0.34, 0.60, 0.59], [side * 0.67, 0.45, -1.545], 'trim'); /* front wheel house */
+      t.box([0.22, 0.60, 0.78], [side * 0.73, 0.45, 1.45], 'trim');   /* rear wheel house */
+    });
+    t.box([1.72, 0.64, 0.04], [0, 0.47, -1.43], 'trim');            /* under the windscreen */
+    t.box([1.72, 0.85, 0.04], [0, 0.575, 2.15], 'trim');            /* inside the tailgate */
+  }
 
   KINDS.van = function () {
     var car = saloon({
@@ -1052,7 +1130,8 @@ RC.models.roadCars = (function () {
         sill: [[-2.3, 0.21], [-1.8, 0.2], [0, 0.2], [1.8, 0.23], [2.3, 0.29]],
         side: [[0.18, -0.05], [0.28, -0.012], [0.45, 0], [0.72, 0.006], [0.80, 0.014], [0.86, 0.002], [1, -0.03], [1.1, -0.05]],
         nose: [[0.18, -0.09], [0.3, -0.01], [0.45, 0], [0.55, -0.015], [0.7, -0.07], [0.8, -0.13], [0.95, -0.2]],
-        tail: [[0.2, -0.08], [0.34, 0], [0.52, 0.01], [0.58, -0.02], [0.8, -0.03], [1.05, -0.05]]
+        tail: [[0.2, -0.08], [0.34, 0], [0.52, 0.01], [0.58, -0.02], [0.8, -0.03], [1.05, -0.05]],
+        floorCut: VAN_PAN_Z
       },
       hood: [[-2.3, 0.815], [-1.9, 0.92], [-1.5, 1.01], [-1.1, 1.075]],
       deck: [[1.9, 1.04], [2.3, 1.03]],
@@ -1064,11 +1143,12 @@ RC.models.roadCars = (function () {
       posts: [[0.95, 1], [1, 1.025], [1.115, 1.13], [1.40, 1.43, 'trim'], [1.725, 1.755, 'trim'], [1.945, 2], [2, 2.07]]
     });
     var s = car.skin, p = car.part, t = p.trim;
-    s.patch(t, s.nose(0.44), s.beside(-1.72), function (u) { return 0.62 + 0.07 * u; },
+    lampPatch(s, t, t, s.nose(0.44), s.beside(-1.72), function (u) { return 0.62 + 0.07 * u; },
       function (u) { return 0.755 + 0.075 * u; }, 'lampVan', { cols: 12 });
-    s.patch(t, 0, s.nose(0.42), 0.60, 0.755, 'grilleVan', { cols: 6 });
-    s.patch(t, 0, s.nose(0.58), 0.27, 0.40, 'trim', { cols: 6 });
-    s.patch(t, s.nose(0.63), s.nose(0.75), 0.29, 0.38, 'lampTruck', { cols: 3, lift: 0.008 });
+    grillePatch(s, t, 0, s.nose(0.42), 0.60, 0.755, 'grilleVan', { cols: 6 });
+    grillePatch(s, t, 0, s.nose(0.58), 0.27, 0.40, 'trim', { cols: 6 });
+    lampPatch(s, t, t, s.nose(0.63), s.nose(0.75), 0.29, 0.38, 'lampTruck',
+      { cols: 3, lift: 0.008, bow: 0.005 });
     s.patch(t, 0, s.nose(0.16), 0.45, 0.55, 'plate', { cols: 2, sides: [1], lift: 0.012 });
     /* sliding door rail, roof rails */
     s.patch(t, s.beside(1.10), s.beside(1.98), 0.885, 0.9, 'gap', { cols: 6, rows: 1 });
@@ -1078,10 +1158,12 @@ RC.models.roadCars = (function () {
         t.box([0.03, 0.05, 0.07], [side * 0.61, 1.713, z], 'trim', 0.006);
       });
     });
+    vanInterior(t);
     return finishCar(car, {
       radius: 0.335, tyre: 0.22, rim: 0.22, wheel: 'wheelVan', gap: 'gapNavy', track: 0.82,
       doors: [-0.90, 0.20, 1.02], doorTop: 0.98, trimArt: 'navy', tail: function () {
-        s.patch(p.tail, s.tail(0.68), s.beside(1.97), 0.74, 1.01, 'tailVan', { cols: 10, rows: 7, lift: 0.008 });
+        lampPatch(s, p.tail, t, s.tail(0.68), s.beside(1.97), 0.74, 1.01, 'tailVan',
+          { cols: 10, rows: 7, lift: 0.008 });
         s.patch(t, s.last, s.tail(0.27), 0.62, 0.75, 'trim', { cols: 4 });
         s.patch(t, s.last, s.tail(0.52), 0.30, 0.42, 'trim', { cols: 4 });
         s.patch(t, s.last, s.tail(0.32), 0.765, 0.79, 'chrome', { cols: 4, lift: 0.01 });
@@ -1131,8 +1213,8 @@ RC.models.roadCars = (function () {
       posts: [[0.95, 1], [1, 1.05], [1.80, 2], [2, 2.1]]
     });
     var s = car.skin, t = car.part.trim;
-    s.patch(t, s.nose(0.52), s.beside(-2.1), 0.68, 0.84, 'lampVan', { cols: 10 });
-    s.patch(t, 0, s.nose(0.50), 0.66, 0.84, 'grilleSedan', { cols: 5 });
+    lampPatch(s, t, t, s.nose(0.52), s.beside(-2.1), 0.68, 0.84, 'lampVan', { cols: 10 });
+    grillePatch(s, t, 0, s.nose(0.50), 0.66, 0.84, 'grilleSedan', { cols: 5 });
     s.patch(t, 0, s.beside(-2.12), 0.36, 0.53, 'trim', { cols: 14, lift: 0.008 });
     s.patch(t, s.beside(-1.18), s.beside(-0.55), 0.84, 1.0, 'red', { cols: 3 });
     seam(s, t, -1.20, 0.40, 1.07, 'gapWhite');
@@ -1170,14 +1252,82 @@ RC.models.roadCars = (function () {
     b.patch(t, b.tail(0.12), b.tail(0.68), 1.36, 1.92, 'gap', { cols: 2, lift: 0.006 });
     b.patch(t, b.tail(0.15), b.tail(0.65), 1.39, 1.89, 'glass', { cols: 2, lift: 0.010 });
     BOTH.forEach(function (side) { t.box([0.03, 0.26, 0.035], [side * 0.075, 1.18, 2.52], 'chrome', 0.008); });
-    b.patch(car.part.tail, b.tail(0.84), b.tail(0.98), 0.56, 0.82, 'tailVan', { cols: 2, lift: 0.012 });
+    lampPatch(b, car.part.tail, t, b.tail(0.84), b.tail(0.98), 0.56, 0.82, 'tailVan',
+      { cols: 2, lift: 0.012, grow: [0.06, 0.008], bow: 0.006 });
     b.patch(t, b.last, b.tail(0.15), 0.52, 0.62, 'plate', { cols: 1, lift: 0.012, sides: [1] });
     b.patch(t, b.last, b.tail(0.15), 0.52, 0.62, 'plate', { cols: 1, lift: 0.012, sides: [-1] });
     t.box([1.96, 0.13, 0.22], [0, 0.40, 2.56], 'steel', 0.03);
     t.box([1.86, 0.012, 0.18], [0, 0.468, 2.56], 'trim', 0.004);
-    return { part: car.part, axles: [-1.66, 1.42], track: 0.86, bar: [2.46, -0.30], barHalf: 0.72, width: 2.12,
+    return { part: car.part, screen: screen(car.cabin), axles: [-1.66, 1.42], track: 0.86, bar: [2.46, -0.30], barHalf: 0.72, width: 2.12,
       wheel: [0.37, 0.24, 0.225, 'wheelCruiser'] };
   };
+
+  /* The inside of the fire engine's cab. The skin is one surface facing out,
+   * so from the crew seats the sides below the glass, the pillars, the roof
+   * and the front bulkhead showed straight through to the street, and the
+   * exterior grab rail and mirror floated in mid air. This lines the cab
+   * around the real glass and seats: side panels that follow the skin and
+   * its wheel arch five centimeters inside it, inner faces on the pillars
+   * and the rear wall, a headliner under the roof, a sill capping the belt
+   * line, a floor edge strip out to the panels, and the bulkhead under the
+   * windscreen. The door cut of sedan-parts.js takes the lining's slice
+   * above y 1 with the door, so the card swings with the panel whenever the
+   * door is fitted; below y 1 it stays with the body, as the outer skin
+   * does. Every panel stays inside the outer skin and nothing covers the
+   * glass, so the exterior and the windows are unchanged. */
+  function cabLining(c, cabin, t) {
+    var spec = cabin.spec, drop = spec.drop || 0.03;
+    /* along the whole side outline, around the corner arcs as well */
+    var s0 = c.sideFrom - 7, s1 = c.sideTo + 7, COLS = 28;
+    function place(i) {
+      var s = lerp(s0, s1, i / COLS);
+      var k = Math.max(0, Math.min(c.last - 1, Math.floor(s)));
+      return { s: s, z: lerp(c.pts[k][1], c.pts[k + 1][1], s - k) };
+    }
+    BOTH.forEach(function (side) {
+      /* side panels, following the skin and its wheel arch */
+      t.sheet(COLS, 6, function (i, j) {
+        var at = place(i), low = Math.max(c.low(at.z) + 0.02, 0.78);
+        return mirrored(c.at(at.s, lerp(low, 1.42, j / 6), -0.05), side);
+      }, 'trim', [side * 5, 1.0, -2.2]);
+      /* floor edge strip from the fitted pans out to the panels */
+      t.sheet(COLS, 1, function (i, j) {
+        var p = c.at(place(i).s, 0.80, -0.05);
+        return mirrored([lerp(0.88, p[0], j), lerp(0.775, p[1], j), p[2]], side);
+      }, 'trim', [0, -5, -2.2]);
+      /* sill capping the belt line, under the glass */
+      t.sheet(COLS, 1, function (i, j) {
+        var s = place(i).s, inner = c.at(s, 1.42, -0.05), outer = c.at(s, 1.41, -0.03);
+        return mirrored([lerp(inner[0], outer[0], j), lerp(inner[1], outer[1], j),
+          lerp(inner[2], outer[2], j)], side);
+      }, 'trim', [0, -5, -2.2]);
+      /* inner faces of the pillars, following the glass house */
+      [[0.94, 1.05], [1.45, 1.55], [1.93, 2]].forEach(function (post) {
+        t.sheet(2, 4, function (i, j) {
+          return mirrored(cabin.at(lerp(post[0], post[1], i / 2), j / 4, -0.05), side);
+        }, 'trim', [side * 5, 1.8, -2.2]);
+      });
+      /* the rail above the glass, inside */
+      t.box([0.05, 0.14, 1.40], [side * 0.985, 2.27, -2.15], 'trim');
+      /* headliner, under the roof skin, its edge tucked inboard */
+      t.sheet(24, 6, function (i, j) {
+        var p = 3 * i / 24, v = j / 6, e = cabin.at(p, 1, 0);
+        var u = p / 3, zm = lerp(spec.roofZ[0], spec.roofZ[3], u * u * (3 - 2 * u));
+        var full = Math.min(1, 5 * u * (1 - u));
+        full *= full * (3 - 2 * full);
+        var crown = cabin.roof(zm) + lerp(-drop + 0.008, spec.crown || 0.035, full);
+        var x = e[0] * (1 - v);
+        return [side * (v ? x : Math.max(0, x - 0.06)),
+          lerp(e[1], crown, 1 - Math.pow(1 - v, 2.6)) - 0.05, lerp(e[2], zm, v)];
+      }, 'trim', [0, 5, -2.2]);
+      /* inner face of the rear wall, above the pump bulkhead */
+      t.sheet(8, 4, function (i, j) {
+        return mirrored(cabin.at(lerp(2, 3, i / 8), lerp(0.45, 1, j / 4), -0.05), side);
+      }, 'trim', [0, 1.8, 5]);
+    });
+    /* bulkhead under the windscreen */
+    t.box([1.90, 0.65, 0.06], [0, 1.085, -3.09], 'trim');
+  }
 
   KINDS.firetruck = function () {
     var part = { trim: new Part(), tail: new Part() }, t = part.trim;
@@ -1194,7 +1344,7 @@ RC.models.roadCars = (function () {
     c.patch(t, 0, 0.35, 1.2, 1.38, 'red', {});
     c.patch(t, 0, c.beside(-1.4), 1.05, 1.19, 'white', { cols: 16 });
     c.patch(t, c.beside(-1.95), c.beside(-1.36), 1.215, 1.355, 'fire', { cols: 2, readable: true });
-    c.patch(t, 0, c.nose(0.55), 0.66, 1.0, 'grilleTruck', { cols: 3, lift: 0.012 });
+    grillePatch(c, t, 0, c.nose(0.55), 0.66, 1.0, 'grilleTruck', { cols: 3, lift: 0.012 });
     c.patch(t, c.nose(0.60), c.nose(0.92), 0.68, 0.95, 'chrome', { cols: 2, lift: 0.010 });
     c.patch(t, c.nose(0.615), c.nose(0.905), 0.70, 0.93, 'lampTruck', { cols: 2, lift: 0.018 });
     c.patch(t, c.beside(-3.0), c.beside(-2.93), 0.74, 0.86, 'amber', { cols: 1, lift: 0.01 });
@@ -1206,11 +1356,13 @@ RC.models.roadCars = (function () {
     mirrors(part, [1.13, 1.78, -2.94], 'chrome', 1.5);
     t.box([2.2, 0.27, 0.32], [0, 0.55, -3.30], 'chrome', 0.05);
     t.box([1.1, 0.02, 0.24], [0, 0.69, -3.30], 'steel', 0.004);
+    var step = [1.0, 0.42, -1.58], rail = [1.10, 1.75, -1.68];
     BOTH.forEach(function (side) {
-      t.box([0.02, 0.9, 0.03], [side * 1.10, 1.75, -1.68], 'chrome', 0.008);
-      t.box([0.24, 0.05, 0.40], [side * 1.0, 0.42, -1.58], 'steel', 0.01);
+      t.box([0.02, 0.9, 0.03], [side * rail[0], rail[1], rail[2]], 'chrome', 0.008);
+      t.box([0.24, 0.05, 0.40], [side * step[0], step[1], step[2]], 'steel', 0.01);
       t.rod([side * 0.52, 1.45, -3.21], [side * 0.05, 1.50, -3.205], 0.011, 'gap', 5);
     });
+    cabLining(c, cabin, t);
 
     /* body: pump panel, three lockers a side, hose bed */
     var b = boxSkin(-1.24, 3.2, 1.08, 0.46, 2.05, 0.06, [1.72], 0.47, 0.56);
@@ -1230,7 +1382,8 @@ RC.models.roadCars = (function () {
     b.patch(t, b.tail(0.42), b.tail(1.0), 0.6, 1.9, 'chevron', { cols: 2 });
     b.patch(t, b.last, b.tail(0.38), 0.6, 1.9, 'chrome', { cols: 2 });
     b.patch(t, b.last, b.tail(0.355), 0.63, 1.87, 'shutter', { cols: 2, lift: 0.012 });
-    b.patch(part.tail, b.tail(0.82), b.tail(1.0), 0.66, 1.02, 'tailTruck', { cols: 1, lift: 0.016 });
+    lampPatch(b, part.tail, t, b.tail(0.82), b.tail(1.0), 0.66, 1.02, 'tailTruck',
+      { cols: 1, lift: 0.016, grow: [0.06, 0.008], bow: 0.006 });
     t.box([2.1, 0.07, 0.36], [0, 0.46, 3.36], 'steel', 0.015);
     b.patch(t, b.beside(-0.55), b.beside(3.1), 1.945, 1.985, 'white', { cols: 4 });
     /* side rails and the ladder on its cradle */
@@ -1246,7 +1399,8 @@ RC.models.roadCars = (function () {
     }
     [-0.5, 2.3].forEach(function (z) { t.box([0.75, 0.5, 0.14], [0, 2.32, z], 'trim', 0.02); });
     t.rod([0, 2.05, 2.3], [0, 2.38, 2.3], 0.34, 'steel', 14);
-    return { part: part, axles: [-2.36, 1.72], track: 0.90, width: 2.18, beacon: [2.45, -2.72],
+    return { part: part, screen: screen(cabin), access: { step: step, handhold: [rail[0], rail[1] - 0.30, rail[2]] },
+      axles: [-2.36, 1.72], track: 0.90, width: 2.18, beacon: [2.45, -2.72],
       wheel: [0.47, 0.30, 0.285, 'wheelTruck'] };
   };
 
@@ -1282,7 +1436,7 @@ RC.models.roadCars = (function () {
     t.rod([0.52, 0.235, spec.rear - 0.16], [0.52, 0.235, spec.rear - 0.04], 0.028, 'chrome');
     return {
       part: car.part, paint: car.part.paint !== t, width: 2 * Math.max.apply(null, spec.width.map(function (w) { return w[1]; })) + 0.02,
-      axles: spec.axles, track: o.track,
+      screen: screen(car.cabin), axles: spec.axles, track: o.track,
       wheel: [o.radius, o.tyre, o.rim, o.wheel]
     };
   }
@@ -1298,7 +1452,8 @@ RC.models.roadCars = (function () {
     return (built[kind] = {
       body: m.part.trim.geometry(), paint: m.paint ? m.part.paint.geometry() : null,
       tail: m.part.tail.geometry(), wheel: wheelGeometry.apply(null, m.wheel),
-      radius: m.wheel[0], axles: m.axles, track: m.track, bar: m.bar, barHalf: m.barHalf, beacon: m.beacon, width: m.width
+      radius: m.wheel[0], axles: m.axles, track: m.track, bar: m.bar, barHalf: m.barHalf, beacon: m.beacon, width: m.width,
+      screen: m.screen, access: m.access
     });
   }
 
@@ -1332,7 +1487,7 @@ RC.models.roadCars = (function () {
     if (RC.models.exhaustTips) RC.models.exhaustTips.mark(group, kind);
     group.userData.wheels = wheels;
     group.userData.headlights = [group.children[0]];
-    ['bar', 'barHalf', 'beacon', 'width'].forEach(function (k) { group.userData[k] = g[k]; });
+    ['bar', 'barHalf', 'beacon', 'width', 'screen', 'access'].forEach(function (k) { group.userData[k] = g[k]; });
     var paint = new THREE.Color(g.paint ? color : SWATCH[{ van: 'navy', cruiser: 'black',
       ambulance: 'white', firetruck: 'red' }[kind]][0]);
     group.userData.paint = [paint.r, paint.g, paint.b];
@@ -1341,5 +1496,5 @@ RC.models.roadCars = (function () {
 
   /* the parts another body is made from (street-variants.js) */
   return { build: build, ART: ART, SIZE: SIZE, kit: { KINDS: KINDS, saloon: saloon, finishCar: finishCar,
-    SEDAN_SKIN: SEDAN_SKIN, BOTH: BOTH } };
+    SEDAN_SKIN: SEDAN_SKIN, BOTH: BOTH, lampPatch: lampPatch, grillePatch: grillePatch } };
 })();

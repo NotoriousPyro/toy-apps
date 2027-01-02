@@ -1,13 +1,17 @@
-/* Real Car — js/vehicle-breach.js: a fast car goes through a timber wall.
+/* Real Car — js/vehicle-breach.js: a fast car goes through a timber wall or
+ * a shop window.
  *
- * The solids of a timber home are its outer walls as drawn, not one box
- * round the house. A car that brings more energy against a wall than the
- * boards and studs across its width hold, breaks that stretch and drives on
- * with what is left; anything less is stopped as by any wall. The corners
- * carry the house and stay. The holes add up, for car and walker alike.
+ * The solids of a building that can be broken into (js/models/building-parts.js)
+ * are its outer walls as drawn, not one box round it; one that already stops
+ * cars by its own walls and posts (their userData.shell names it) keeps them
+ * where they stand, less the holes. A car that brings more
+ * energy against a wall than what is across its width holds, breaks that
+ * stretch and drives on with what is left; anything less is stopped as by any
+ * wall. The corners carry the building and stay. The holes add up, for car and
+ * walker alike.
  *
  * RC.vehicleBreach.solids(o)       the car's boxes in place of obstacle o, or
- *                                  null when o is no timber home
+ *                                  null when no car can break o
  * .strike(shell, hit, car, mass)   breaks the wall hit if the car can; returns
  *                                  the share of its speed it keeps, or null
  * .drive(car, mass)                once a step: furniture in its way. Returns
@@ -19,9 +23,7 @@ window.RC = window.RC || {};
 RC.vehicleBreach = (function () {
   'use strict';
 
-  var HOLDS = 35000;      /* J per metre of boards, studs and lining */
   var LEAST = 4;          /* m/s against the wall before anything gives */
-  var CORNER = 0.3;       /* m of each corner that carries the house */
   var THICK = 0.25;       /* m, the outer wall */
   var CEILING = 2.6;      /* m above the floor */
   var holes = new Map();  /* shell -> gaps */
@@ -33,22 +35,16 @@ RC.vehicleBreach = (function () {
     return null;
   }
 
-  function timber(obj) {
-    var shell = obj && (obj.parent && obj.parent.isLOD ? obj.parent : obj);
-    if (!shell || shell.name !== 'home' || !shell.userData.plan) return null;
-    return RC.buildingDamage && RC.buildingDamage.timber(shell) ? shell : null;
+  /* the building behind an obstacle, if any stretch of it can be broken */
+  function breakable(obj) {
+    var shell = obj && (obj.userData.shell || (obj.parent && obj.parent.isLOD ? obj.parent : obj));
+    var body = shell && RC.buildingParts.register(shell);
+    return body && body.faces.some(function (f) {
+      return f.parts.some(function (p) { return RC.buildingParts.span(f, p.u0); });
+    }) ? shell : null;
   }
 
-  /* the sides of the outline: along axis, at plane, out towards out */
-  function sides(shell) {
-    var line = shell.userData.plan.outline;
-    return line.map(function (a, i) {
-      var b = line[(i + 1) % line.length], alongX = a[1] === b[1];
-      var k = alongX ? 0 : 1, sign = Math.sign(b[k] - a[k]);
-      return { alongX: alongX, from: Math.min(a[k], b[k]), to: Math.max(a[k], b[k]),
-        plane: a[1 - k], out: alongX ? sign : -sign };
-    });
-  }
+  function sides(shell) { return RC.buildingParts.register(shell).faces; }
 
   function rect(side, u0, u1, d0, d1) {
     var lo = Math.min(d0, d1), hi = Math.max(d0, d1);
@@ -76,6 +72,18 @@ RC.vehicleBreach = (function () {
 
   function gaps(home) { return holes.get(home.shell) || []; }
 
+  function holed(shell, boxes) {
+    var down = RC.buildingDamage.openings(shell);
+    return cut(boxes, (holes.get(shell) || []).concat(down ? down.holes : []));
+  }
+
+  /* one wall or post of a building, in the building's frame: they stand
+     square to it */
+  function piece(shell, o) {
+    var at = shell.worldToLocal(new THREE.Vector3(o.x, 0, o.z));
+    return { x0: at.x - o.hx, x1: at.x + o.hx, z0: at.z - o.hz, z1: at.z + o.hz, outer: true };
+  }
+
   /* Outer walls and, once a hole lets the car in, what stands in the rooms.
      Furniture is not among them: it gives way (furniture-impact.js). */
   function boxes(shell) {
@@ -96,24 +104,29 @@ RC.vehicleBreach = (function () {
         return !loose.has(c) && (c.stairs || c.solid || c.top >= tall);
       }), home.jambs);
     }
-    var down = RC.buildingDamage.openings(shell);
-    return cut(out, (list || []).concat(down ? down.holes : []));
+    return holed(shell, out);
   }
 
   function solids(o) {
-    var shell = timber(o.obj);
+    var shell = breakable(o.obj);
     if (!shell || o.porch) return null;
     var home = homeOf(shell), stamp = changes + ':' + RC.buildingDamage.version() + ':' +
       (home && home.inside ? home.inside.id : 0);
-    /* a house of two boxes, or with levels, is replaced once */
-    var first = shell.userData.breachFirst || (shell.userData.breachFirst = o);
-    if (first !== o) return [];
+    var own = !!o.obj.userData.shell;     /* one of a building's own walls */
+    if (!own) {
+      /* a house of two boxes, or with levels, is replaced once */
+      var first = shell.userData.breachFirst || (shell.userData.breachFirst = o);
+      if (first !== o) return [];
+    }
     if (o.breachStamp !== stamp) {
       o.breachStamp = stamp;
       var turn = shell.getWorldQuaternion(new THREE.Quaternion());
       var heading = new THREE.Euler().setFromQuaternion(turn, 'YXZ').y;
       shell.updateWorldMatrix(true, false);
-      o.breached = boxes(shell).map(function (b) {
+      var whole = own && piece(shell, o);
+      var left = own ? holed(shell, [whole]) : boxes(shell);
+      /* untouched, it stays as it is */
+      o.breached = own && left[0] === whole ? null : left.map(function (b) {
         var at = shell.localToWorld(new THREE.Vector3((b.x0 + b.x1) / 2, 0, (b.z0 + b.z1) / 2));
         var hx = (b.x1 - b.x0) / 2, hz = (b.z1 - b.z0) / 2;
         return { x: at.x, z: at.z, cos: Math.cos(heading), sin: Math.sin(heading), hx: hx, hz: hz,
@@ -140,7 +153,7 @@ RC.vehicleBreach = (function () {
   }
 
   function strike(obj, hit, car, mass) {
-    var shell = timber(obj);
+    var shell = breakable(obj);
     if (!shell || RC.buildingDamage.fallen(shell)) return null;
     var speed = Math.hypot(car.vx, car.vz);
     if (speed < LEAST) return null;
@@ -165,11 +178,17 @@ RC.vehicleBreach = (function () {
     var drift = (side.alongX ? v.x : v.z) / into;
     var ahead = Math.abs((side.alongX ? middle.z : middle.x) - side.plane);
     var u = (side.alongX ? middle.x : middle.z) + drift * ahead;
-    var u0 = Math.max(side.from + CORNER, u - half), u1 = Math.min(side.to - CORNER, u + half);
+    /* the parts end at the corner posts, which carry the building and stay */
+    var first = side.parts[0], last = side.parts[side.parts.length - 1];
+    if (!first) return null;
+    var span = RC.buildingParts.span(side, Math.max(first.u0, Math.min(last.u1, u)));
+    if (!span) return null;
+    var u0 = Math.max(span.from, u - half);
+    var u1 = Math.min(span.to, u + half);
     var list = holes.get(shell) || [];
     var fresh = u1 - u0 - covered(list, side, u0, u1);
     if (!(fresh > 0.04)) return null;
-    var energy = 0.5 * mass * into * into, cost = HOLDS * fresh;
+    var energy = 0.5 * mass * into * into, cost = span.holds * fresh;
     if (energy <= cost) return null;
     api.open(shell, [side.alongX ? 1 : 0, u0, u1, side.plane,
       hit.x, hit.z, hit.nx, hit.nz, car.vx, car.vz]);
@@ -248,6 +267,7 @@ RC.vehicleBreach = (function () {
     clear: function (only) {
       if (only) holes.delete(only);
       else holes.clear();
+      RC.buildingParts.mend(only);
       changes++;
     } };
   return api;

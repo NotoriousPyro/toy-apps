@@ -26,7 +26,7 @@ RC.farm = (function () {
     return (farms = found.map(function (shell) {
       shell.updateMatrixWorld(true);
       var sides = shell.name === 'barn' ? [-1, 1] : [-1];
-      return { shell: shell, doors: sides.map(function (z) {
+      return { shell: shell, id: RC.buildingRegistry.idOf(shell), doors: sides.map(function (z) {
         return { z: z * (shell.name === 'barn' ? 6 : 4.96), open: false, at: 0, leaves: [] };
       }) };
     }).map(function (farm) {
@@ -72,7 +72,7 @@ RC.farm = (function () {
   }
 
   function set(i, j, open) {
-    var farm = find()[i], door = farm && farm.doors[j];
+    var farm = find().filter(function (f) { return f.id === i; })[0], door = farm && farm.doors[j];
     if (!door || door.open === open) return false;
     door.open = open;
     if (RC.audio && RC.audio.click) RC.audio.click();
@@ -88,8 +88,8 @@ RC.farm = (function () {
     lan.on('farmdoor', function (d) { set(d[0], d[1], !!d[2]); });
     function tell(id) {
       if (lan.role !== 'host') return;
-      find().forEach(function (f, i) {
-        f.doors.forEach(function (door, j) { if (door.open) lan.send('farmdoor', [i, j, 1], id); });
+      find().forEach(function (f) {
+        f.doors.forEach(function (door, j) { if (door.open) lan.send('farmdoor', [f.id, j, 1], id); });
       });
     }
     lan.on('join', tell);
@@ -113,13 +113,13 @@ RC.farm = (function () {
       for (var j = 0; j < farm.doors.length; j++) {
         var door = farm.doors[j];
         if (Math.abs(p.x) > wide || Math.abs(p.z - door.z) > 1.5) continue;
-        return offer(farm, door, i, j, pos);
+        return offer(farm, door, j, pos);
       }
     }
     return null;
   }
 
-  function offer(farm, door, i, j, pos) {
+  function offer(farm, door, j, pos) {
     var text = door.open ? 'Close' : 'Open';
     var what = farm.shell.name === 'barn' ? 'the barn doors' : 'the hatch';
     return { text: text, hint: 'Press F to ' + text.toLowerCase() + ' ' + what, run: function () {
@@ -127,8 +127,8 @@ RC.farm = (function () {
         if (RC.hud) RC.hud.flash('Step out of the doorway');
         return;
       }
-      set(i, j, !door.open);
-      if (RC.lan && RC.lan.role) RC.lan.send('farmdoor', [i, j, door.open ? 1 : 0]);
+      set(farm.id, j, !door.open);
+      if (RC.lan && RC.lan.role) RC.lan.send('farmdoor', [farm.id, j, door.open ? 1 : 0]);
     } };
   }
 
@@ -205,6 +205,26 @@ RC.farm = (function () {
 
   function inside(pos) { return !!around(pos.x, pos.z); }
 
+  /* for world/indoor-visibility.js: the barn the camera is in and its gaps.
+     A doorway counts unless its doors are shut. */
+  function shelter(eye) {
+    var farm = around(eye.x, eye.z);
+    if (!farm || farm.shell.name !== 'barn' || eye.y - farm.shell.position.y > 5.8) return null;
+    var levels = farm.shell.levels;
+    var gaps = (levels ? levels[0].object : farm.shell).userData.openings;
+    if (!gaps) return null;
+    var openings = [];
+    gaps.forEach(function (gap) {
+      var door = gap.door && farm.doors[gap.door < 0 ? 0 : 1];
+      if (door && !door.at) return;
+      var b = gap.box;
+      openings.push(new THREE.Box3(new THREE.Vector3(Math.min(b[0], b[1]), b[2], Math.min(b[4], b[5])),
+        new THREE.Vector3(Math.max(b[0], b[1]), b[3], Math.max(b[4], b[5])))
+        .expandByScalar(0.1).applyMatrix4(farm.shell.matrixWorld));
+    });
+    return { building: farm.shell, keep: [], openings: openings };
+  }
+
   function hint(text) {
     if (!hintEl) {
       if (!text || typeof document === 'undefined') return;
@@ -250,7 +270,7 @@ RC.farm = (function () {
     hint(null);
   }
 
-  return { init: init, update: update, action: action, move: move, floorAt: floorAt, inside: inside, reset: reset,
+  return { init: init, update: update, action: action, move: move, floorAt: floorAt, inside: inside, reset: reset, shelter: shelter,
     /* on the stair or in the loft: the camera goes up with him */
     get upstairs() { return !!up; } };
 })();

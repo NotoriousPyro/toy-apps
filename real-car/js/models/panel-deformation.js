@@ -45,7 +45,8 @@ RC.panelDeformation = (function () {
       // panel meshes retain the body-paint suffix under their own pivots.
       var atlas = mesh.name === 'body' && mesh.parent.userData.paint;
       // Packed rear lamps are triangles cut from the continuous painted skin.
-      if (!atlas && !/(^|-)body-paint$|^taillight_[LR]+$/.test(mesh.name)) return;
+      // Lamps, grille and plate laid on the shell (sedan.js) fold with it.
+      if (!atlas && !mesh.userData.onBody && !/(^|-)body-paint$|^taillight_[LR]+$/.test(mesh.name)) return;
       if (!mesh.parent.visible && /^(doorLeft|doorRight|hood|trunk|bumper)$/.test(mesh.parent.name)) return;
       var geometry = mesh.geometry, attrs = geometry.attributes;
       var local = new THREE.Matrix4().multiplyMatrices(worldToCar, mesh.matrixWorld);

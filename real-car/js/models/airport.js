@@ -222,7 +222,8 @@
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     var m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
       color: '#a8c4d8', roughness: 0.08, metalness: 0.35,
-      transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide
+      transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide,
+      forceSinglePass: true
     }));
     m.name = 'window-glass';
     m.castShadow = false;
@@ -276,11 +277,17 @@
     /* north and south faces: ribbon openings at x -7.5, -2.5, 2.5, 7.5 */
     [-1, 1].forEach(function (s) {
       var z = s * (D / 2 - T / 2);
-      seg(wall, W, 1.5, T, 0, 0, z);                  /* sill band */
+      if (s < 0) seg(wall, W, 1.5, T, 0, 0, z);       /* sill band */
+      else {
+        /* the gate to the apron, in the pier at x -5 */
+        seg(wall, 3.9, 1.5, T, -8.05, 0, z);
+        seg(wall, 13.9, 1.5, T, 3.05, 0, z);
+      }
       seg(wall, W, H - 4.875, T, 0, 4.875, z);        /* head band */
       [[-10, -8.75], [-6.25, -3.75], [-1.25, 1.25], [3.75, 6.25], [8.75, 10]]
         .forEach(function (p) {
-          seg(wall, p[1] - p[0], 3.375, T, (p[0] + p[1]) / 2, 1.5, z);
+          if (s > 0 && p[0] === -6.25) seg(wall, 2.5, 2.275, T, -5, 2.6, z);
+          else seg(wall, p[1] - p[0], 3.375, T, (p[0] + p[1]) / 2, 1.5, z);
         });
     });
     /* east face: ribbon openings at z -5, 0, 5 */
@@ -327,8 +334,7 @@
     g.add(cap(box(0.25, 0.5, D + 0.6, mat('#8a867c', 0.8), -W / 2 - 0.175, H + 0.3, 0)));
     /* entrance on -X = the west side, facing the N15-N24 access road
        and the N24 turnaround: the door slab stands in its opening (the
-       access work works the door controls) */
-    g.add(box(T - 0.04, 2.8, 2.4, mat('#44546a', 0.5), -W / 2 + T / 2, 0, 0));
+       door itself is js/models/airport-rooms.js's) */
     /* canopied walkway over the entrance, projecting 2.2 m west */
     var cd = 2.2;
     g.add(cap(box(cd, 0.18, 5, mat('#b8b4a8', 0.7), -W / 2 - cd / 2, 3.4, 0)));
@@ -389,8 +395,22 @@
       transparent: true, opacity: 0.42,
       emissive: '#ffcf9a', emissiveIntensity: 0
     });
-    g.add(cyl(3, 9, mat('#d9d5c8', 0.8), 0, 0, 0, 20));          /* shaft, r=3 */
-    g.add(cap(cyl(3.2, 0.25, mat('#8a867c', 0.7), 0, 9, 0, 20)));  /* cab floor ring */
+    /* shaft, r=3, hollow, open at the door on -x */
+    var gap = Math.asin(0.5 / 3), skin = mat('#d9d5c8', 0.8);
+    [[0, 2.3, -Math.PI / 2 + gap, Math.PI * 2 - gap * 2], [2.3, 9, 0, Math.PI * 2]].forEach(function (part) {
+      var tube = prep(new THREE.Mesh(new THREE.CylinderGeometry(3, 3, part[1] - part[0], 40, 1, true,
+        part[2], part[3]), skin));
+      tube.position.y = (part[0] + part[1]) / 2;
+      g.add(tube);
+    });
+    /* cab floor ring, open over the top of the stairs */
+    var ring = new THREE.Shape().absarc(0, 0, 3.2, 0, Math.PI * 2);
+    ring.holes.push(new THREE.Path().moveTo(-1.1, 0.95).lineTo(-1.1, 1.9).lineTo(1.1, 1.9).lineTo(1.1, 0.95));
+    var floorRing = prep(new THREE.Mesh(new THREE.ExtrudeGeometry(ring, { depth: 0.25, bevelEnabled: false,
+      curveSegments: 24 }), mat('#8a867c', 0.7)));
+    floorRing.rotation.x = -Math.PI / 2;
+    floorRing.position.y = 9;
+    g.add(floorRing);
     var cab = prep(new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.2, 2, 20), glass));
     cab.position.y = 10.25;                                       /* glazed cab 9.25..11.25 */
     cab.castShadow = false;                                       /* glass: no cast, no receive */
@@ -427,8 +447,8 @@
     nightGlow();
     beacon.onBeforeRender = nightGlow;
     cab.onBeforeRender = nightGlow;
-    /* entrance door at the base, on -X (toward the terminal/apron) */
-    g.add(door(1.2, 2.4, '#44546a', '-x', 6, 6, 0));
+    /* the entrance is on -X (toward the terminal/apron):
+       js/models/airport-rooms.js hangs the door */
     /* Pale shaft reads dark at night like the terminal and the houses:
        the same buildings.js hook the terminal uses. The beacon
        keeps its emissive red either way (the tint multiplies diffuse

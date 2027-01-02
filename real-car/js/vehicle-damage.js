@@ -19,12 +19,15 @@ RC.vehicleDamage = (function () {
   var MASS = 1300;
   var LAMP_SPEED = 4, GLASS_SPEED = 9;
   var LAMP_REACH = 0.55;          /* m from the blow */
-  var cars = [];                  /* { car, broken: {frontL..}, lamps: [], cracks: [] } */
+  /* { car, broken: {frontL..}, lamps: [], cracks: [], folds: [], panes: [] };
+     folds and panes are the blows that made the dents and cracked the glass */
+  var cars = [];
+  var FOLDS = 32, PANES = 6;      /* kept to restore by; a car is wrecked long before */
   var brokenLamp = null, crackInk = null, shade = null;
 
   function recordOf(car) {
     for (var i = 0; i < cars.length; i++) if (cars[i].car === car) return cars[i];
-    var r = { car: car, broken: {}, lamps: [], cracks: [] };
+    var r = { car: car, broken: {}, lamps: [], cracks: [], folds: [], panes: [] };
     cars.push(r);
     return r;
   }
@@ -156,7 +159,8 @@ RC.vehicleDamage = (function () {
   }
 
   /* A star of cracks on the window nearest the blow, if one is there. */
-  function crackGlass(vehicle, at, inward) {
+  function crackGlass(vehicle, at, inward, before) {
+    if (!before && RC.cheats && RC.cheats.protectsVehicle(vehicle)) return false;
     var into = new THREE.Vector3(inward.x, 0, inward.z).normalize();
     var side = new THREE.Vector3(into.z, 0, -into.x);
     var ray = new THREE.Raycaster();
@@ -189,12 +193,16 @@ RC.vehicleDamage = (function () {
     home.worldToLocal(star.position);
     star.quaternion.copy(home.getWorldQuaternion(new THREE.Quaternion()).invert());
     home.add(star);
-    recordOf(vehicle).cracks.push(star);
+    var r = recordOf(vehicle), into3 = into.clone().transformDirection(vehicle.matrixWorld.clone().invert());
+    r.cracks.push(star);
+    if (r.panes.length < PANES) {
+      r.panes.push(rounded(vehicle.worldToLocal(new THREE.Vector3(at.x, at.y, at.z)), into3));
+    }
     return true;
   }
 
   function hit(vehicle, at, inward, speed) {
-    if (!vehicle || !RC.panelDeformation) return 0;
+    if (!vehicle || !RC.panelDeformation || RC.cheats && RC.cheats.protectsVehicle(vehicle)) return 0;
     vehicle.updateWorldMatrix(true, true);
     var toCar = vehicle.matrixWorld.clone().invert();
     var point = new THREE.Vector3(at.x, at.y, at.z);
@@ -206,7 +214,10 @@ RC.vehicleDamage = (function () {
     var depth = RC.panelDeformation.hit(vehicle, local, way,
       0.5 * MASS * speed * speed * (1 - absorbed * absorbed));
     if (depth > 0) {
-      recordOf(vehicle);
+      var folds = recordOf(vehicle).folds;
+      if (folds.length < FOLDS) {
+        folds.push(rounded(local, way).concat(Math.round(0.5 * MASS * speed * speed * (1 - absorbed * absorbed))));
+      }
       vehicle.userData.panelDrag = Math.min(0.35, (vehicle.userData.panelDrag || 0) + depth);
     }
     var glass = 0;
@@ -218,6 +229,41 @@ RC.vehicleDamage = (function () {
       RC.impactDebris.emit('glass', point, { x: -inward.x, y: 0, z: -inward.z }, speed);
     }
     return depth;
+  }
+
+  function rounded(a, b) {
+    return [a.x, a.y, a.z, b.x, b.y, b.z].map(function (v) { return Math.round(v * 1000) / 1000; });
+  }
+
+  /* What the blows have left on a car, small enough to send; null while sound. */
+  function of(vehicle) {
+    for (var i = 0; i < cars.length; i++) {
+      var r = cars[i];
+      if (r.car !== vehicle) continue;
+      return { folds: r.folds, lamps: Object.keys(r.broken), panes: r.panes, drag: vehicle.userData.panelDrag || 0 };
+    }
+    return null;
+  }
+
+  /* Puts what of() told onto a sound car, with no new blow: no glass flies,
+     and the damage cheat does not mend it. */
+  function restore(vehicle, told) {
+    vehicle.updateWorldMatrix(true, true);
+    var r = recordOf(vehicle);
+    told.folds.forEach(function (f) {
+      RC.panelDeformation.hit(vehicle, { x: f[0], y: f[1], z: f[2] }, { x: f[3], y: f[4], z: f[5] }, f[6]);
+    });
+    r.folds = told.folds.slice();
+    told.lamps.forEach(function (name) { r.broken[name] = true; });
+    coverLamps(r, lampsOf(vehicle));
+    told.panes.forEach(function (p) {
+      var at = vehicle.localToWorld(new THREE.Vector3(p[0], p[1], p[2]));
+      var into = new THREE.Vector3(p[3], p[4], p[5]).transformDirection(vehicle.matrixWorld);
+      crackGlass(vehicle, at, into, true);
+    });
+    r.panes = told.panes.slice();
+    if (told.drag) vehicle.userData.panelDrag = told.drag;
+    vehicle.userData.damaged = true;
   }
 
   function repair(vehicle) {
@@ -326,5 +372,5 @@ RC.vehicleDamage = (function () {
     }
   }
 
-  return { crack: crackGlass, record: recordOf, hit: hit, beams: beams, repair: repair, clear: clear, shadow: shadow, collide: collide, drop: drop };
+  return { of: of, restore: restore, crack: crackGlass, record: recordOf, hit: hit, beams: beams, repair: repair, clear: clear, shadow: shadow, collide: collide, drop: drop };
 })();

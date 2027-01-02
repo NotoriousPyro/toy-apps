@@ -59,6 +59,7 @@ RC.hud = (function () {
   var lastMoney = '';
   var reloadBtn = null;
   var buyBtn = null;
+  var interactOwner = null;   /* what owns the interact key this frame */
   var buyAmmoPrice = 50;   /* ammo price, kept so the label can be restored */
   var actionKeys = {};
   var actionFrame = 0;
@@ -551,15 +552,15 @@ RC.hud = (function () {
     phoneSection.appendChild(controlRow('Handbrake', 'Hold the Handbrake button'));
     phoneSection.appendChild(controlRow('Horn', 'Horn button'));
     phoneSection.appendChild(controlRow('Get in / out', 'Enter / Exit button. Moving: tap Exit to jump out, hold it to stop and step out'));
-    phoneSection.appendChild(controlRow('Camera', 'Camera button'));
-    phoneSection.appendChild(controlRow('Look around', 'Drag the road view'));
+    phoneSection.appendChild(controlRow('Camera', 'Camera button: cockpit or chase'));
+    phoneSection.appendChild(controlRow('Look around', 'Drag the road view to look around, pinch to zoom near or far'));
     phoneSection.appendChild(controlRow('Players', 'Pause, then Multiplayer, then Players, in a shared game'));
     phoneSection.appendChild(controlRow('Pause', 'Pause button'));
     phoneSection.appendChild(controlRow('Weapon', 'Tap the weapon button on foot to switch, hold it for the wheel. Walk onto a weapon to take it: launcher, grenades and TNT by the road where you start (orange mark on the map), shotgun by the corner shop, SMG by the park, scoped rifle by the blue house. Hold Fire for the SMG'));
     phoneSection.appendChild(controlRow('Crouch', 'Tap to toggle. Aim to peek over cover'));
     phoneSection.appendChild(controlRow('Fists', 'Punch or Kick. Tap Guard to toggle'));
-    phoneSection.appendChild(controlRow('Fire', 'Fire button'));
-    phoneSection.appendChild(controlRow('Aim', 'Aim button (tap), on foot'));
+    phoneSection.appendChild(controlRow('Fire', 'Fire button: on foot, and from the car while aiming'));
+    phoneSection.appendChild(controlRow('Aim', 'Aim button: tap on foot; driving, hold to lean out and shoot, tap to switch gun'));
     phoneSection.appendChild(controlRow('Reload', 'Reload button when armed'));
     phoneSection.appendChild(controlRow('Buy ammo', 'Buy button at the counter in the corner shop'));
     phoneSection.appendChild(controlRow('Steal', 'Take button, inside a house'));
@@ -576,23 +577,24 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Handbrake', 'Hold Space (or Shift)'));
     computerSection.appendChild(controlRow('Horn', 'H'));
     computerSection.appendChild(controlRow('Get in / out', 'F. Moving: tap to jump out, hold to stop and step out'));
-    computerSection.appendChild(controlRow('Camera', 'Z in a vehicle'));
+    computerSection.appendChild(controlRow('Camera', 'Z in a vehicle: cockpit or chase'));
     computerSection.appendChild(controlRow('View distance', 'V for near or far, the wheel or a pinch between'));
     computerSection.appendChild(controlRow('Look around', 'Mouse on foot and driving, or drag'));
     computerSection.appendChild(controlRow('Players', 'Hold Tab, in a shared game'));
     computerSection.appendChild(controlRow('Pause', 'Esc'));
     computerSection.appendChild(controlRow('Crouch', 'C on foot · aim to peek over cover'));
     computerSection.appendChild(controlRow('Weapon', '1 Fists · 2 Pistol · 3 Launcher · 4 Grenade · 5 TNT · 6 Shotgun · 7 SMG · 8 Rifle on foot. Walk onto a weapon to take it: launcher, grenades and TNT by the road where you start (orange mark on the map), shotgun by the corner shop, SMG by the park, scoped rifle by the blue house. Hold fire for the SMG; aim the rifle to use its scope'));
-    computerSection.appendChild(controlRow('Weapon wheel', 'Hold Q, move the mouse to one and let go. Middle or Esc: no change'));
-    computerSection.appendChild(controlRow('Punch / fire', 'Left click, or Space on foot'));
+    computerSection.appendChild(controlRow('Weapon wheel', 'Hold Q, move the mouse to one and let go. Driving: Q switches pistol and SMG. Middle or Esc: no change'));
+    computerSection.appendChild(controlRow('Punch / fire', 'Left click fires, on foot and from the car while aiming. Space on foot'));
     computerSection.appendChild(controlRow('Guard', 'Hold right mouse with fists'));
-    computerSection.appendChild(controlRow('Aim', 'Hold right mouse, on foot'));
+    computerSection.appendChild(controlRow('Aim', 'Hold right mouse: on foot to aim, driving to lean out of the window'));
     computerSection.appendChild(controlRow('Kick / reload', 'R with fists / pistol'));
     computerSection.appendChild(controlRow('Buy ammo', 'E at the counter in the corner shop'));
     computerSection.appendChild(controlRow('Steal', 'E, inside a house'));
     computerSection.appendChild(el('p', 'help', 'On foot you walk the way you press. Click the view to look around with the mouse; ' +
       'Esc gives the mouse back. ' +
-      'Driving, the view goes all the way round the car and comes back behind it after a moment.'));
+      'Driving, the view goes all the way round the car and comes back behind it after a moment. ' +
+      'With a pistol or SMG, hold the right mouse button to lean out and aim, left click fires, Q changes the gun.'));
     flyingRows(computerSection, false);
     scroll.appendChild(computerSection);
 
@@ -1187,7 +1189,7 @@ RC.hud = (function () {
     });
     if (showMarker) {
       var target = project(marker);
-      mapContext.fillStyle = '#ffd54a';
+      mapContext.fillStyle = '#b388ff';
       mapContext.strokeStyle = '#17202a';
       mapContext.lineWidth = Math.max(1, markerR * 0.3);
       mapContext.beginPath();
@@ -1455,8 +1457,12 @@ RC.hud = (function () {
       speedGauge.classList.toggle('compact', compact);
       speedGauge.setAttribute('viewBox', compact ? '27 37 106 106' : '-18 -8 196 196');
     }
-    var cluster = RC.models && RC.models.cockpit;
-    speedGauge.classList.toggle('in-cluster', !!(inCockpit && cluster && cluster.digitalSpeedVisible));
+    /* The whole HUD speedometer - digital speed and gear - stays off for
+       the entire cockpit view. The road-car camera mode alone decides, not
+       the cluster's frame-by-frame readability: no frame shows both
+       readouts, whatever the shake, angle, phone layout or viewport, and
+       chase restores the gauge at once. */
+    speedGauge.classList.toggle('in-cockpit', inCockpit);
     var cockpit = inCockpit && isPhone();
     if (onFoot !== lastOnFoot || cockpit !== lastCockpit) {
       var footChanged = onFoot !== lastOnFoot;
@@ -1508,7 +1514,7 @@ RC.hud = (function () {
     speedGauge.setAttribute('aria-label', 'Speedometer, ' + kmh + ' kilometers per hour');
     var gear = 'N';
     if (carState.speed < -0.2) gear = 'R';
-    else if (kmh > 1) gear = String(carState.gear);
+    else if (kmh > 1) gear = carState.cvt ? 'D' : String(carState.gear);
     gearEl.textContent = gear;
     gearEl.parentNode.style.display = carState.aloft ? 'none' : '';
     setStars(!RC.police ? 0 : RC.lanPopulation && RC.lanPopulation.guest() ?
@@ -1545,6 +1551,10 @@ RC.hud = (function () {
       label = { launcher: 'Rockets', grenade: 'Grenades', tnt: 'TNT', warhead: 'Warhead' }[heavy];
       value = String(w.carried(heavy));
     }
+    /* at the wheel, name the gun he leans out with (ammoState already
+       counts that gun's rounds through weapons.js inHand) */
+    var drive = RC.driveBy && RC.driveBy.active ? RC.driveBy.weapon() : null;
+    if (drive && !a.reloading) label = drive === 'smg' ? 'SMG' : 'Pistol';
     if (RC.cheats && RC.cheats.infiniteAmmo) value = '\u221e';
     if (label + value !== lastAmmo) {
       lastAmmo = label + value;
@@ -1867,10 +1877,6 @@ RC.hud = (function () {
     var dealer = RC.dealership && typeof RC.dealership.hint === 'function' ?
       RC.dealership.hint() : null;
     if (dealer) inRange = false;  /* The display car takes priority over the ammo shop. */
-    /* ...and opens the garage: garage.js owns the panel and the hint,
-       the button only drives the same interact key, labeled Garage */
-    var garage = RC.garage && typeof RC.garage.hint === 'function' ?
-      RC.garage.hint() : null;
     /* ...and sells the stolen goods at the cash and carry (fence-shop.js) */
     var fence = RC.fenceShop && typeof RC.fenceShop.hint === 'function' ?
       RC.fenceShop.hint() : null;
@@ -1884,17 +1890,25 @@ RC.hud = (function () {
     /* ...and picks up a passenger or ends the ride (jobs.js) */
     var job = RC.jobs ? RC.jobs.prompt() : null;
     if (job && !job.button) job = null;
+    /* ...and hears a giver's offer (js/missions.js) */
+    var giver = RC.missions && typeof RC.missions.prompt === 'function' ?
+      RC.missions.prompt() : null;
+    if (!giver || typeof giver.text !== 'string' || typeof giver.button !== 'string') giver = null;
+    /* one press does one thing: the owner is what the label below names */
+    interactOwner = inRange ? 'ammo' : dealer ? 'dealer' : fence ? 'fence' :
+      take ? 'take' : job ? 'job' : giver ? 'giver' : null;
     if (buyBtn) {
-      var showBuy = phone && (inRange || !!dealer || !!garage || !!fence || !!take || !!job);
+      var showBuy = phone && (inRange || !!dealer || !!fence || !!take || !!job || !!giver);
       buyBtn.style.display = showBuy ? '' : 'none';
       if (showBuy) {
         var label = buyBtn.querySelector('.pedal-label');
         if (label) {
           label.textContent = inRange ? 'Buy $' + buyAmmoPrice :
-            (dealer ? 'Buy ' + RC.dealership.money(dealer.price) : (garage ? 'Garage' : (fence ? 'Sell all' : take ? take.label || 'Take' : job.button)));
+            (dealer ? 'Buy ' + RC.dealership.money(dealer.price) : (fence ? 'Sell all' :
+              take ? take.label || 'Take' : job ? job.button : giver.button));
         }
         if (!inRange) {
-          var extra = dealer || garage || fence;
+          var extra = dealer || fence;
           buyBtn.style.opacity = extra && extra.reason ? '0.55' : '';
         }
       }
@@ -1989,6 +2003,8 @@ RC.hud = (function () {
     clearInput: clearInput,
     init: init,
     update: update,
+    /* what owns the interact key this frame, for modules that share it */
+    ownsInteract: function () { return interactOwner; },
     setStars: setStars,
     setObjective: setObjective,
     flash: flashShopMsg,   /* a short notice in the shared edge area */

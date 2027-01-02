@@ -1,6 +1,6 @@
 /* Real Car — diagnostics block in the Settings panel: the version and a
  * Copy diagnostics button. The button gathers a plain-text report
- * (version, average fps and frame ms over ~2 s, draw calls, triangles,
+ * (version, the frames of play lately, fps paused over ~2 s, draw calls, triangles,
  * GPU renderer string, weak-mode flag, viewport, protocol, user agent,
  * timestamp, car and camera pose) and copies it, so a report from any
  * machine names exactly what ran and where the player was. Own DOM, own
@@ -108,23 +108,6 @@ window.addEventListener('DOMContentLoaded', function () {
 
   var measuring = false;
 
-  /* Frame rate while really driving: the pause menu stands still and
-     flatters it. Keeps the last full 2 s of play; one counter a frame. */
-  var drive = null, dStart = null, dFrames = 0;
-  function watchDrive(now) {
-    if (!RC.app || RC.app.getState() !== 'play' || document.hidden) dStart = null;
-    else if (dStart === null) { dStart = now; dFrames = 0; }
-    else {
-      dFrames++;
-      if (now - dStart >= 2000) {
-        drive = { fps: dFrames * 1000 / (now - dStart), ms: (now - dStart) / dFrames };
-        dStart = now; dFrames = 0;
-      }
-    }
-    requestAnimationFrame(watchDrive);
-  }
-  requestAnimationFrame(watchDrive);
-
   function setStatus(text) { status.textContent = text; }
 
   function gpuName(renderer) {
@@ -153,6 +136,27 @@ window.addEventListener('DOMContentLoaded', function () {
     return lines;
   }
 
+  /* The frames of real play, kept by frame-budget.js: the pause menu
+     stands still and would flatter them. */
+  function playLines() {
+    var s = RC.frameBudget && RC.frameBudget.stats();
+    if (!s || !s.frames) return ['fps driving: not measured, drive first'];
+    var lines = [
+      'fps driving: ' + (1000 / s.mean).toFixed(1) + ' avg, ' + s.mean.toFixed(1) +
+        ' ms/frame over the last ' + s.seconds.toFixed(1) + ' s of play',
+      'frame ms: median ' + s.median.toFixed(1) + ', 95th percentile ' + s.p95.toFixed(1),
+      'time in frames below 30 fps: ' + s.under30.toFixed(1) + ' s, below 45 fps: ' +
+        s.under45.toFixed(1) + ' s',
+      'background work: ' + s.shared.toFixed(1) + ' ms/frame'
+    ];
+    return lines.concat(s.worst.map(function (w) {
+      return 'stall: ' + Math.round(w.gap) + ' ms' +
+        (w.x === undefined ? '' : ' at x=' + w.x.toFixed(0) + ' z=' + w.z.toFixed(0)) +
+        ', ' + Math.round((Date.now() - w.at) / 1000) + ' s ago, background ' +
+        w.shared.toFixed(0) + ' ms';
+    }));
+  }
+
   /* Unique materials currently in the scene: per-draw state cost
      (program switches, texture binds) shows up here, not in triangles. */
   function countMaterials() {
@@ -177,8 +181,7 @@ window.addEventListener('DOMContentLoaded', function () {
       'Real Car diagnostics',
       'version: ' + (RC.version || 'unknown'),
       'build: ' + (RC.build || 'dev'),
-      'fps driving: ' + (drive ? drive.fps.toFixed(1) + ' avg, ' + drive.ms.toFixed(1) +
-        ' ms/frame, last 2 s before the pause' : 'not measured, drive for 2 s first'),
+    ].concat(playLines(), [
       'fps paused: ' + fps.toFixed(1) + ' avg, ' + frameMs.toFixed(1) + ' ms/frame over ' +
         seconds.toFixed(1) + ' s',
       'draw calls: ' + (info ? info.calls : 'n/a'),
@@ -193,7 +196,7 @@ window.addEventListener('DOMContentLoaded', function () {
       'protocol: ' + window.location.protocol,
       'user agent: ' + navigator.userAgent,
       'time: ' + new Date().toISOString()
-    ];
+    ]);
     return lines.concat(poseLines()).join('\n');
   }
 

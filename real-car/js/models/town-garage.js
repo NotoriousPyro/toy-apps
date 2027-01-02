@@ -35,7 +35,7 @@
   /* small things show in the near level only, the biggest in all three */
   var SMALL = 0, MIDDLE = 1, BIG = 2;
 
-  var LAMPS = [[-2.9, -2.6], [-2.9, 1.9], [2.1, -3.6], [2.1, 3.4], [7.1, -2.6], [7.1, 1.9]];
+  var LAMPS = [[-2.9, -2.6], [-2.9, 1.9], [2.1, -3.6], [2.1, -0.2], [2.1, 3.4], [7.1, -2.6], [7.1, 1.9]];
   var OFFICE_LAMP = [-7.8, 0.8];
 
   /* ---- maps ---- */
@@ -136,6 +136,87 @@
     });
   }
 
+  /* The floor of the two working bays, painted once into the halves of one
+   * picture (ART.bayOpen, ART.bayLift): the mat a car parks on, saw-cut
+   * seams, tire wear at the door, oil, and the strip lights reflected in
+   * the concrete. Each half is 512 px across 4.2 m and 1024 px along the
+   * 9.5 m of the bay, from the back wall (top) to the door (bottom). */
+  function bayFloorMap() {
+    return paint(1024, 1024, function (g, rnd) {
+      function half(at, x0, lamps, parked) {
+        g.save();
+        g.translate(at[0], at[1]);
+        g.beginPath(); g.rect(0, 0, 512, 1024); g.clip();
+        var X = function (x) { return (x - x0) / 4.2 * 512; };
+        var Y = function (z) { return (z + 4.75) / 9.5 * 1024; };
+        g.fillStyle = '#d2d0c9'; g.fillRect(0, 0, 512, 1024);
+        blots(g, rnd, 30, 512, 1024, 30, 110, '90,88,80', 0.14);
+        blots(g, rnd, 20, 512, 1024, 20, 80, '255,255,250', 0.18);
+        speckle(g, rnd, 6000, 512, 1024, 0.1, 1.6);
+        /* saw-cut seams */
+        g.strokeStyle = 'rgba(70,68,62,0.5)'; g.lineWidth = 3;
+        [-1.6, 2.1].forEach(function (z) {
+          g.beginPath(); g.moveTo(0, Y(z)); g.lineTo(512, Y(z)); g.stroke();
+        });
+        g.beginPath(); g.moveTo(X(x0 + 2.1), 0); g.lineTo(X(x0 + 2.1), 1024); g.stroke();
+        /* a tube's reflection: a soft warm streak running along the bay */
+        function streak(z, alpha) {
+          g.save(); g.translate(X(x0 + 2.1), Y(z)); g.scale(1, 2.2);
+          var f = g.createRadialGradient(0, 0, 0, 0, 0, 95);
+          f.addColorStop(0, 'rgba(255,246,222,' + alpha + ')');
+          f.addColorStop(0.5, 'rgba(255,244,216,' + (alpha * 0.45).toFixed(3) + ')');
+          f.addColorStop(1, 'rgba(255,244,216,0)');
+          g.fillStyle = f; g.fillRect(-95, -95, 190, 190);
+          g.restore();
+        }
+        lamps.forEach(function (z) { streak(z, 0.32); });
+        if (parked) {
+          /* the mat the car parks on, and the faint sheen the tube leaves
+             on its rubber */
+          var mx0 = X(-4.5), mx1 = X(-1.3), my0 = Y(-1.0), my1 = Y(4.2);
+          g.fillStyle = '#33363b';
+          g.fillRect(mx0, my0, mx1 - mx0, my1 - my0);
+          g.strokeStyle = '#4d5157'; g.lineWidth = 5;
+          g.strokeRect(mx0 + 3, my0 + 3, mx1 - mx0 - 6, my1 - my0 - 6);
+          for (var i = 0; i < 250; i++) {
+            g.fillStyle = 'rgba(255,255,255,' + (rnd() * 0.05).toFixed(3) + ')';
+            g.fillRect(mx0 + rnd() * (mx1 - mx0), my0 + rnd() * (my1 - my0), 2, 2);
+          }
+          streak(1.9, 0.10);
+        } else {
+          /* the oil pool under the car on the lift */
+          var ox = X(2.1), oy = Y(-0.2);
+          var f = g.createRadialGradient(ox, oy, 0, ox, oy, 95);
+          f.addColorStop(0, 'rgba(28,26,22,0.32)');
+          f.addColorStop(1, 'rgba(28,26,22,0)');
+          g.fillStyle = f;
+          g.fillRect(ox - 95, oy - 95, 190, 190);
+        }
+        /* tire wear where the cars roll in over the door end */
+        (parked ? [[-3.85, -3.55], [-2.25, -1.95]] : [[1.3, 1.9], [2.3, 2.9]]).forEach(function (b) {
+          var f = g.createLinearGradient(X(b[0]), 0, X(b[1]), 0);
+          f.addColorStop(0, 'rgba(40,38,34,0)');
+          f.addColorStop(0.5, 'rgba(40,38,34,0.20)');
+          f.addColorStop(1, 'rgba(40,38,34,0)');
+          g.fillStyle = f;
+          g.fillRect(X(b[0]), Y(2.6), X(b[1]) - X(b[0]), Y(4.7) - Y(2.6));
+        });
+        /* drips */
+        (parked ? [[-1.7, 0.3, 26], [-4.3, 2.6, 18], [-2.2, -0.6, 14]]
+                : [[1.2, 1.4, 20], [3.1, -1.6, 16]]).forEach(function (p) {
+          var f = g.createRadialGradient(X(p[0]), Y(p[1]), 0, X(p[0]), Y(p[1]), p[2]);
+          f.addColorStop(0, 'rgba(28,26,22,0.30)');
+          f.addColorStop(1, 'rgba(28,26,22,0)');
+          g.fillStyle = f;
+          g.fillRect(X(p[0]) - p[2], Y(p[1]) - p[2], p[2] * 2, p[2] * 2);
+        });
+        g.restore();
+      }
+      half(ART.bayOpen, -5, [-2.6, 1.9], true);
+      half(ART.bayLift, 0, [-3.6, -0.2, 3.4], false);
+    });
+  }
+
   /* 1.6 m by 1.6 m of painted block wall, also the wear on painted metal */
   function blockMap() {
     return paint(256, 256, function (g, rnd) {
@@ -169,13 +250,15 @@
   }
 
   /* All lettering and the tool board on one picture; ART gives the places
-     in pixels [x, y, w, h] of 1024 by 1024. */
+     in pixels [x, y, w, h] of 1024 by 1024. bayOpen and bayLift belong to
+     bayFloorMap below, not to artMap. */
   var ART = {
     main: [0, 0, 1024, 124], pylon: [0, 130, 330, 460], office: [340, 130, 330, 80],
     open: [340, 220, 220, 100], n1: [690, 130, 90, 90], n2: [790, 130, 90, 90], n3: [890, 130, 90, 90],
     tools: [0, 600, 700, 400], hours: [570, 230, 150, 200], poster: [730, 230, 150, 200],
     clock: [890, 230, 120, 120], label: [720, 600, 290, 90], dials: [720, 700, 200, 100],
-    drain: [340, 340, 200, 100]
+    drain: [340, 340, 200, 100], coil: [340, 450, 220, 140],
+    bayOpen: [0, 0, 512, 1024], bayLift: [512, 0, 512, 1024]
   };
 
   function spanner(g, x, y, l, w) {
@@ -271,6 +354,17 @@
         g.fillStyle = '#76797b';
         for (var i = 0; i < 14; i++) g.fillRect(4 + i * 14, 6, 7, h - 12);
         g.strokeStyle = '#76797b'; g.lineWidth = 8; g.strokeRect(2, 2, w - 4, h - 4);
+      });
+      area('coil', '#e9e6dc', function (w, h) {
+        /* a coiled air line on its hook, and the coupler hanging off it */
+        g.fillStyle = '#6b7076'; g.fillRect(w / 2 - 6, 4, 12, 24);
+        g.strokeStyle = '#2b2f33'; g.lineWidth = 9;
+        for (var i = 0; i < 4; i++) {
+          g.beginPath(); g.ellipse(w / 2, h / 2 + 8, 30 + i * 15, 20 + i * 11, 0, 0, 7); g.stroke();
+        }
+        g.strokeStyle = '#8a8f94'; g.lineWidth = 6;
+        g.beginPath(); g.moveTo(w / 2 + 72, h / 2 - 14); g.lineTo(w / 2 + 72, h / 2 + 26); g.stroke();
+        g.fillStyle = '#c9a23a'; g.fillRect(w / 2 + 64, h / 2 + 26, 16, 20);
       });
       area('tools', '#b98f5c', function (w, h) {
         g.fillStyle = 'rgba(50,30,12,0.55)';
@@ -386,12 +480,13 @@
       sign: glow.sign, lens: glow.lens, halo: glow.halo,
       glass: new THREE.MeshPhongMaterial({ color: 0x9db4bb, specular: 0x99aabb, shininess: 90,
         transparent: true, opacity: 0.22, depthWrite: false }),
-      inWall: inside(blockMap()), inFloor: inside(concrete), inMetal: inside(wear), inArt: inside(art)
+      inWall: inside(blockMap()), inFloor: inside(concrete), inMetal: inside(wear), inArt: inside(art),
+      inBay: inside(bayFloorMap()), inBack: inside(brickMap())
     };
     return materials;
   }
   /* metres that one tile covers */
-  var TILE = { brick: 1.8, sheet: 1.2, metal: 1.5, yard: 3, inWall: 1.6, inFloor: 3, inMetal: 1.5 };
+  var TILE = { brick: 1.8, sheet: 1.2, metal: 1.5, yard: 3, inWall: 1.6, inFloor: 3, inMetal: 1.5, inBack: 1.8 };
 
   /* ---- light of the inside at one point ---- */
 
@@ -410,6 +505,9 @@
       /* the shade under the raised car */
       var ux = Math.max(0, Math.abs(x - LIFT.x) - 0.6), uz = Math.max(0, Math.abs(z - LIFT.z) - 1.8);
       sum *= 1 - 0.45 * Math.exp(-(ux * ux + uz * uz) / 0.5);
+      /* and under the service cart */
+      var kx = Math.max(0, Math.abs(x + 1.45) - 0.35), kz = Math.max(0, Math.abs(z - 0.5) - 0.5);
+      sum *= 1 - 0.3 * Math.exp(-(kx * kx + kz * kz) / 0.35);
     }
     return Math.min(1.25, sum);
   }
@@ -433,10 +531,20 @@
       box: function (mat, tint, w, h, d, x, y, z, rx, ry, rz) {
         add(mat, place(new THREE.BoxGeometry(w, h, d), x, y, z, rx, ry, rz), tint);
       },
-      /* x0..x1, y0..y1, z0..z1 */
-      block: function (mat, tint, x0, x1, y0, y1, z0, z1) {
-        add(mat, place(new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0),
-          (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), tint);
+      /* x0..x1, y0..y1, z0..z1; omit drops one box face (0 +x, 1 -x, 2 +y,
+         3 -y, 4 +z, 5 -z): the room side of a wall the fracture reads is
+         left to the leaf behind it, so a breach cuts through */
+      block: function (mat, tint, x0, x1, y0, y1, z0, z1, omit) {
+        var geo = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0);
+        if (omit !== undefined && geo.groups[omit]) {
+          var g = geo.groups[omit], idx = geo.index.array, keep = [];
+          for (var i = 0; i < idx.length; i++) {
+            if (i < g.start || i >= g.start + g.count) keep.push(idx[i]);
+          }
+          geo.setIndex(keep);
+          geo.clearGroups();
+        }
+        add(mat, place(geo, (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), tint);
       },
       rod: function (mat, tint, r, l, x, y, z, rx, ry, rz, r2, n) {
         add(mat, place(new THREE.CylinderGeometry(r2 === undefined ? r : r2, r, l, n || 12), x, y, z, rx, ry, rz), tint);
@@ -513,7 +621,11 @@
     /* brick up to the band of steel sheet, which hides a flat roof */
     c.block('brick', WHITE, L, L + T, 0, 4, BACK, f);
     c.block('brick', WHITE, R - T, R, 0, 4, BACK, f);
-    c.block('brick', WHITE, L + T, R - T, 0, 4, BACK, BACK + T);
+    /* the back wall: a skin one fracture deep, its room-side face left to the
+       leaf behind, which is its own mesh so a breach cuts through to the room */
+    var SKIN = 0.14;
+    c.block('brick', WHITE, L + T, R - T, 0, 4, BACK, BACK + SKIN, 4);
+    c.block('inBack', WHITE, L + T, R - T, 0, 4, BACK + SKIN, BACK + T);
     c.block('brick', WHITE, L + T, R - T, DOOR, 4, f - T, f);
     [[L + T, -9.55], [SPLIT - 0.1, -5], [-0.8, 0], [4.2, 5], [9.2, R - T]].forEach(function (p) {
       c.block('brick', WHITE, p[0], p[1], 0, DOOR, f - T, f);
@@ -773,6 +885,10 @@
     c.size(BIG);
     c.sheet('inFloor', 0xb2b0a8, w, d, mid, FLOOR, zm, -Math.PI / 2, 0, 2);
     c.sheet('inFloor', 0xb2b0a8, w, T + 0.01, mid, FLOOR, FRONT - T / 2, -Math.PI / 2, 0, 2);
+    /* the working floors: parking mat, seams, wear and the strip lights
+       reflected in the concrete, painted into one picture per bay */
+    c.sheet('inBay', WHITE, 4.2, 9.5, -2.9, FLOOR + 0.004, 0, -Math.PI / 2, 0, 3, 'bayOpen');
+    c.sheet('inBay', WHITE, 4.2, 9.5, 2.1, FLOOR + 0.004, 0, -Math.PI / 2, 0, 3, 'bayLift');
     c.sheet('inMetal', 0xc9ccca, w, d, mid, CEIL, zm, Math.PI / 2, 0, 1);
     /* walls: a blue dado under white paint */
     function wall(len, x, z, turn, nx, nz) {
@@ -801,11 +917,18 @@
     [-4.75, -1.05].forEach(function (x) { c.sheet('inFloor', YELLOW, 0.1, 6.6, x, FLOOR + 0.008, 1.4, -Math.PI / 2, 0, 1); });
     c.sheet('inFloor', YELLOW, 3.8, 0.1, -2.9, FLOOR + 0.008, -1.9, -Math.PI / 2, 0, 1);
     c.sheet('inArt', WHITE, 0.9, 0.35, -2.9, FLOOR + 0.009, 2.6, -Math.PI / 2, 0, 1, 'drain');
+    /* the coiled air line on its hook above the bench, and the conduit
+       that feeds the strip lights, along the back wall */
+    c.size(MIDDLE);
+    c.sheet('inArt', WHITE, 0.55, 0.35, -3.6, 3.4, z0 + 0.03, 0, 0, 1, 'coil');
+    c.rod('inMetal', 0x6b7076, 0.02, 3.8, -2.9, 4.3, z0 + 0.06, 0, 0, Math.PI / 2);
+    c.size(BIG);
 
     bench(c, z0);
     tireRack(c, x0);
     lift(c);
     corner(c, x1, z0);
+    cart(c);
   }
 
   function bench(c, z0) {
@@ -967,6 +1090,41 @@
     c.rod('inMetal', DARK, 0.14, 0.05, x, 0.95, y + 1.27, Math.PI / 2, 0, 0, undefined, 16);
   }
 
+  /* the mechanic's cart, pulled up in the open bay beside where the car
+   * parks: drawers, a tray of tools and an impact wrench, on casters. It
+   * stands clear of the drive path, and walls() stops cars and walkers
+   * at it. */
+  function cart(c) {
+    var x = -1.45, z = 0.5, orange = 0xd2691e;
+    c.size(MIDDLE);
+    c.box('inMetal', orange, 0.6, 0.62, 0.85, x, 0.62, z);
+    c.box('inMetal', 0x8a4a12, 0.64, 0.05, 0.89, x, 0.95, z);
+    c.box('inMetal', 0x3a3d40, 0.56, 0.03, 0.8, x, 0.98, z);
+    [0.38, 0.62, 0.86].forEach(function (y) {
+      c.box('inMetal', 0xb5541a, 0.5, 0.16, 0.02, x, y, z + 0.43);
+      c.box('inMetal', 0xd4d8da, 0.2, 0.025, 0.03, x, y + 0.04, z + 0.45);
+    });
+    /* on the tray: a socket rail, an impact wrench, a spray bottle, a rag */
+    c.box('inMetal', 0x2b2f33, 0.3, 0.06, 0.2, x - 0.1, 1.02, z - 0.2);
+    for (var i = 0; i < 4; i++) {
+      c.rod('inMetal', 0xc9ced2, 0.022, 0.05, x - 0.2 + i * 0.07, 1.07, z - 0.2, 0, 0, 0, undefined, 8);
+    }
+    c.box('inMetal', 0x2b2f33, 0.1, 0.12, 0.26, x + 0.16, 1.05, z - 0.18, 0, 0.4);
+    c.rod('inMetal', 0x8a8f94, 0.03, 0.16, x + 0.2, 1.0, z - 0.05, 0, 0, Math.PI / 2);
+    c.rod('inMetal', 0x2563a8, 0.05, 0.2, x + 0.18, 1.09, z + 0.25, 0, 0, 0, undefined, 10);
+    c.rod('inMetal', 0xd8d8d8, 0.02, 0.08, x + 0.18, 1.22, z + 0.25, 0, 0, 0, undefined, 8);
+    c.box('inMetal', 0xb8b2a4, 0.18, 0.03, 0.24, x + 0.15, 1.0, z - 0.32, 0, 0.3);
+    /* the handle and the casters */
+    [-1, 1].forEach(function (k) {
+      c.rod('inMetal', 0x8a8f94, 0.018, 0.5, x + k * 0.26, 1.2, z - 0.4, 0.35);
+    });
+    c.rod('inMetal', 0x8a8f94, 0.02, 0.54, x, 1.42, z - 0.47, 0, 0, Math.PI / 2);
+    c.size(SMALL);
+    [[-0.22, -0.32], [0.22, -0.32], [-0.22, 0.32], [0.22, 0.32]].forEach(function (p) {
+      c.rod('inMetal', 0x1c1d1e, 0.05, 0.04, x + p[0], 0.05, z + p[1], 0, 0, Math.PI / 2, undefined, 8);
+    });
+  }
+
   function office(c) {
     var x0 = -W / 2 + T, x1 = SPLIT, z0 = -1.5, z1 = FRONT - T, mid = (x0 + x1) / 2, w = x1 - x0, d = z1 - z0;
     var zm = (z0 + z1) / 2, h = 2.9;
@@ -1024,6 +1182,8 @@
   }
 
   /* [middle x, middle z, whole x, whole z] of what stops a car */
+  var WALLS = 7;        /* the first of walls() are walls and piers */
+
   function walls() {
     var f = FRONT - T / 2;
     return [
@@ -1038,6 +1198,7 @@
       [LIFT.x + LIFT.post + 0.1, LIFT.z, 0.5, 0.4],
       [LIFT.x + 0.15, LIFT.z + 0.9, 0.5, 0.5],
       [6.9, -4.45, 3.4, 0.6], [6.2, 0, 1, 1.9], [W / 2 - 0.65, -0.8, 0.8, 4.2],
+      [-1.45, 0.5, 0.7, 0.95],                                        /* service cart */
       [-9.2, FRONT + 4.7, 0.6, 1.6]                                             /* road sign */
     ];
   }
@@ -1066,9 +1227,10 @@
 
     var stops = new THREE.Group();
     stops.name = 'garage-walls';
-    walls().forEach(function (w) {
+    walls().forEach(function (w, i) {
       var o = new THREE.Group();
       o.name = 'garage-wall';
+      o.userData.fitting = i >= WALLS;           /* benches, posts, the sign */
       o.position.set(w[0], 0, w[1]);
       o.userData.size = { x: w[2], z: w[3], height: CEIL };
       o.levels = [{ object: near }];      /* what a crash leaves its mark on */
@@ -1080,6 +1242,10 @@
     root.userData.doorSide = '+z';
     root.userData.floorY = FLOOR;
     root.userData.yard = YARD;
+    /* the room side of the shell's own levels: the rectangle the rooms fill
+       and the name its cuttable layers share, read by interior-damage.js */
+    root.userData.roomSide = { x0: -W / 2 + T, x1: W / 2 - T, z0: -D / 2 + T, z1: D / 2 - T, inner: 'garage-in' };
+    if (RC.businessParts) RC.businessParts.attach(root, 'town-garage');
     return root;
   };
 })();

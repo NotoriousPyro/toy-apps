@@ -9,7 +9,11 @@
  * Also shared: which buildings burn, which weapons lie taken, and the time of day. What a friend
  * earns in another's town is not written to his own save.
  *
- * RC.lanState = { init(), update(dt) } */
+ * RC.lanState = { init(), update(dt), pickUp(kind, i) }
+ *
+ * In a dedicated city a pickup is the server's to give: pickUp() asks for it,
+ * and the game hands it over (grant) only when the answer comes. kind 0 is
+ * a place of weapons.spots(), 1 one of extraWeapons.spots(). */
 window.RC = window.RC || {};
 RC.lanState = (function () {
   'use strict';
@@ -17,36 +21,24 @@ RC.lanState = (function () {
   var PERIOD = 0.05, BATCH = 4;      /* 80 blows a second at most */
   var MOST = 4000;                   /* blows kept: more than a town takes */
   var CLOCK = 2;                     /* s between times of day */
+  var BUNKER = -1;                   /* for 'restore': not a building but the bunker */
+  /* a blow on the bunker carries, as `only`, the roofs the host left open */
   /* numbers in each kind of blow */
-  var SIZE = { warhead: 4, blast: 5, hit: 7, porch: 6, post: 5, rotor: 9, furniture: 5, breach: 11, parked: 6, burnt: 2, retired: 2, restore: 1, skip: 0 };
+  var SIZE = { warhead: 4, wave: 4, blast: 5, hit: 7, porch: 6, post: 5, column: 3, rotor: 9, furniture: 5, bunker: 5, bunkerHit: 6, breach: 11, parked: 6, burnt: 2, retired: 2, restore: 1, skip: 0 };
 
   var own = {};                      /* the functions as they were */
   var log = [], epoch = 1, sent = {};
   var seen = { epoch: 0, next: 0, asked: false };
   var moved = [];                    /* parked cars still sliding or going over */
-  var bodies = null, taken = '', guns = '', burning = '', shown = [], elapsed = 0, since = 0;
+  var taken = '', guns = '', burning = '', shown = [], elapsed = 0, since = 0;
 
   function guest() { return RC.lan.role === 'guest' && !!RC.lan.id; }
 
-  /* every building, in an order that is the same on every machine */
-  function all() {
-    if (bodies) return bodies;
-    var found = [];
-    RC.core.scene.updateMatrixWorld();
-    RC.core.scene.traverse(function (o) {
-      if (!RC.buildingDamage.covers(o)) return;
-      var at = o.getWorldPosition(new THREE.Vector3());
-      found.push({ o: o, key: o.name + ' ' + at.x.toFixed(1) + ' ' + at.y.toFixed(1) + ' ' + at.z.toFixed(1) });
-    });
-    found.sort(function (a, b) { return a.key < b.key ? -1 : a.key > b.key ? 1 : 0; });
-    bodies = found.map(function (f) { return f.o; });
-    return bodies;
-  }
-
-  /* one number for a building, however many solids it is made of; the town
-     garage is only the walls of it in the list */
-  function indexOfBody(body) {
-    return all().findIndex(function (o) { return RC.buildingDamage.bodyOf(o) === body; });
+  /* the solid of building n, and the whole that it belongs to */
+  function solid(n) { return RC.buildingRegistry.find(n); }
+  function bodyAt(n) {
+    var o = solid(n);
+    return o ? RC.buildingDamage.bodyOf(o) : null;
   }
 
   function note(kind, data, only) {
@@ -56,6 +48,11 @@ RC.lanState = (function () {
 
   /* Do one blow from the list. */
   function apply(kind, d, only) {
+    /* a blow this town cannot take is not worth the game */
+    try { strike(kind, d, only); } catch (e) { console.warn('lan blow ' + kind, e); }
+  }
+
+  function strike(kind, d, only) {
     if (kind === 'warhead') {
       RC.blast.witness({ x: d[0], y: d[1], z: d[2] }, d[3]);
       return;
@@ -64,9 +61,16 @@ RC.lanState = (function () {
       RC.player.standBack(d[0], d[1]);
       return;
     }
+    if (kind === 'restore' && d[0] === BUNKER) {
+      if (RC.armyBunker) RC.armyBunker.mend();
+      return;
+    }
     if (kind === 'restore') {
-      var mended = all()[d[0]];
-      if (mended) RC.buildingRestoration.restore(RC.buildingDamage.bodyOf(mended));
+      var mended = bodyAt(d[0]);
+      /* nothing broken of the building itself: its furniture may still be */
+      if (mended && !RC.buildingRestoration.restore(mended) && RC.furnitureImpact) {
+        RC.furnitureImpact.restore(mended);
+      }
       return;
     }
     if (kind === 'parked') {
@@ -78,16 +82,28 @@ RC.lanState = (function () {
       return;
     }
     if (kind === 'blast') {
-      var list = only && only.map(function (i) { return all()[i] && RC.buildingDamage.bodyOf(all()[i]); });
-      own.blast({ x: d[0], y: d[1], z: d[2] }, d[3], d[4],
-        list ? function (body) { return list.indexOf(body) >= 0; } : undefined);
+      own.blast({ x: d[0], y: d[1], z: d[2] }, d[3], d[4], undefined,
+        only ? only.map(bodyAt).filter(Boolean) : undefined);
       return;
     }
-    if (kind === 'furniture') {
-      if (own.furniture) own.furniture({ x: d[0], y: d[1], z: d[2] }, d[3], d[4]);
+    if (kind === 'furniture' || kind === 'bunker') {
+      if (own[kind]) own[kind]({ x: d[0], y: d[1], z: d[2] }, d[3], d[4], only);
       return;
     }
-    var body = all()[d[0]];
+    if (kind === 'bunkerHit') {
+      /* a car against the bunker: [x, y, z, nx, nz, joules] */
+      if (own.bunkerHit) own.bunkerHit({ x: d[0], y: d[1], z: d[2] }, { x: d[3], z: d[4] }, d[5]);
+      return;
+    }
+    if (kind === 'wave') {
+      /* the dedicated city's: its warhead's front has got to building d[3] */
+      var reached = bodyAt(d[3]), at = { x: d[0], y: d[1], z: d[2] };
+      if (!reached) return;
+      var force = RC.warheadWave.blow(at, reached);
+      own.blast(at, force[0], force[1], undefined, [reached]);
+      return;
+    }
+    var body = solid(d[0]);
     if (!body) return;
     if (kind === 'breach') {
       if (own.open) own.open(body, d.slice(1));
@@ -96,6 +112,7 @@ RC.lanState = (function () {
     if (kind === 'hit') own.hit(body, { x: d[1], z: d[2], nx: d[3], nz: d[4] }, d[5], null, null, d[6] || undefined);
     else if (kind === 'porch') own.porch(body, { x: d[1], z: d[2], nx: d[3], nz: d[4] }, d[5]);
     else if (kind === 'post') own.post(body, d[1], d[2], { nx: d[3], nz: d[4] });
+    else if (kind === 'column') own.column(body, d[1], d[2]);
     else if (kind === 'rotor') {
       own.rotor(body, new THREE.Vector3(d[1], d[2], d[3]), new THREE.Vector3(d[4], d[5], d[6]), d[7], d[8]);
     }
@@ -109,16 +126,16 @@ RC.lanState = (function () {
   }
 
   function wrap() {
-    var damage = RC.buildingDamage, furniture = RC.furnitureImpact;
-    ['blast', 'hit', 'porch', 'post', 'rotor', 'clear'].forEach(function (name) { own[name] = damage[name]; });
-    damage.blast = function (p, radius, joules, sees) {
+    var damage = RC.buildingDamage;
+    ['blast', 'hit', 'porch', 'post', 'column', 'rotor', 'clear'].forEach(function (name) { own[name] = damage[name]; });
+    damage.blast = function (p, radius, joules, sees, among) {
       var d = [p.x, p.y, p.z, radius, joules];
       /* not the building the jet that bursts here flew into (blast-effects.js) */
-      if (guest()) return forward('blast', d, sees && sees.spared ? indexOfBody(sees.spared) : -1), 0;
+      if (guest()) return forward('blast', d, sees && sees.spared ? RC.buildingRegistry.idOf(sees.spared) : -1), 0;
       /* which buildings it reached, to forget one that is mended again */
       var reached = [];
       var count = own.blast(p, radius, joules, function (body, near) {
-        var yes = !sees || sees(body, near), i = yes ? indexOfBody(body) : -1;
+        var yes = !sees || sees(body, near), i = yes ? RC.buildingRegistry.idOf(body) : -1;
         if (i >= 0 && reached && reached.indexOf(i) < 0) {
           reached.push(i);
           /* too many to name: everything in reach, then */
@@ -126,34 +143,44 @@ RC.lanState = (function () {
           else if (reached.length > 100) reached.pop();
         }
         return yes;
-      });
+      }, among);
       note('blast', d, reached);
       return count;
     };
     damage.hit = function (obj, c, speed, spot, painted, mass) {
       /* below this every wall holds, those between rooms too: scraping
          along one is not news */
-      var d = speed >= 2.5 ? [all().indexOf(obj), c.x, c.z, c.nx, c.nz, speed, mass || 0] : null;
+      var d = speed >= 2.5 ? [RC.buildingRegistry.idOf(obj), c.x, c.z, c.nx, c.nz, speed, mass || 0] : null;
       if (d && d[0] >= 0 && forward('hit', d)) return;
       own.hit(obj, c, speed, spot, painted, mass);
       if (d && d[0] >= 0) note('hit', d);
     };
     damage.porch = function (home, c, speed) {
-      var d = [all().indexOf(home), c.x, c.z, c.nx, c.nz, speed];
+      var d = [RC.buildingRegistry.idOf(home), c.x, c.z, c.nx, c.nz, speed];
       if (d[0] >= 0 && speed >= 4 && forward('porch', d)) return;
       var result = own.porch(home, c, speed);
       if (d[0] >= 0 && speed >= 4) note('porch', d);
       return result;
     };
     damage.post = function (home, i, joules, c) {
-      var d = [all().indexOf(home), i, joules, c.nx, c.nz];
+      var d = [RC.buildingRegistry.idOf(home), i, joules, c.nx, c.nz];
       if (d[0] >= 0 && forward('post', d)) return 0;
       var cost = own.post(home, i, joules, c);
       if (cost && d[0] >= 0) note('post', d);
       return cost;
     };
+    damage.column = function (body, i, joules) {
+      /* what the column shrugs off is not news */
+      if (joules <= damage.shrug) return 0;
+      var d = [RC.buildingRegistry.idOf(body), i, joules];
+      if (d[0] >= 0 && forward('column', d)) return 0;
+      var was = damage.version(), cost = own.column(body, i, joules);
+      /* worn counts too, not only broken */
+      if (d[0] >= 0 && damage.version() !== was) note('column', d);
+      return cost;
+    };
     damage.rotor = function (obj, p, n, energy, torn) {
-      var d = [all().indexOf(obj), p.x, p.y, p.z, n.x, n.y, n.z, energy, torn || 0];
+      var d = [RC.buildingRegistry.idOf(obj), p.x, p.y, p.z, n.x, n.y, n.z, energy, torn || 0];
       if (d[0] >= 0 && forward('rotor', d)) return;
       own.rotor(obj, p, n, energy, torn);
       if (d[0] >= 0) note('rotor', d);
@@ -161,7 +188,6 @@ RC.lanState = (function () {
     /* a new town, so a new list */
     damage.clear = function () {
       own.clear();
-      bodies = null;
       moved = [];
       if (guest()) {
         seen.epoch = seen.next = 0;
@@ -181,10 +207,14 @@ RC.lanState = (function () {
       own.restore = mending.restore;
       mending.restore = function (body) {
         if (!own.restore(body)) return false;
-        var i = indexOfBody(body);
+        if (RC.armyBunker && body === RC.armyBunker.site) {
+          if (!guest()) mendedBunker();
+          return true;
+        }
+        var i = RC.buildingRegistry.idOf(body);
         if (i >= 0 && !guest()) {
           if (RC.lanStructural) RC.lanStructural.forget(log, i, body, function (n) {
-            return !!all()[n] && RC.buildingDamage.bodyOf(all()[n]) === body;
+            return bodyAt(n) === body;
           });
           note('restore', [i]);
         }
@@ -198,7 +228,7 @@ RC.lanState = (function () {
       own.open = breach.open;
       breach.open = function (shell, d) {
         if (!own.open(shell, d)) return false;
-        var full = [all().indexOf(shell)].concat(d);
+        var full = [RC.buildingRegistry.idOf(shell)].concat(d);
         if (full[0] >= 0 && !forward('breach', full)) note('breach', full);
         return true;
       };
@@ -234,15 +264,37 @@ RC.lanState = (function () {
         });
       };
     }
-    if (furniture) {
-      own.furniture = furniture.blast;
-      furniture.blast = function (p, radius, joules) {
+    /* what a blast also does, by a plan of its own: the host decides */
+    [['furniture', RC.furnitureImpact], ['bunker', RC.armyBunker]].forEach(function (also) {
+      var kind = also[0], part = also[1];
+      if (!part) return;
+      own[kind] = part.blast;
+      part.blast = function (p, radius, joules) {
         var d = [p.x, p.y, p.z, radius, joules];
-        if (forward('furniture', d)) return;
-        own.furniture(p, radius, joules);
-        note('furniture', d);
+        if (forward(kind, d)) return;
+        var open = own[kind](p, radius, joules);
+        note(kind, d, kind === 'bunker' ? open : undefined);
+      };
+    });
+    /* a car against the bunker: the host says what the blow wore */
+    var army = RC.armyBunker;
+    if (army && army.carHit) {
+      own.bunkerHit = army.carHit;
+      army.carHit = function (at, normal, joules) {
+        var d = [at.x, at.y, at.z, normal.x, normal.z, joules];
+        if (forward('bunkerHit', d)) return;
+        own.bunkerHit(at, normal, joules);
+        note('bunkerHit', d);
       };
     }
+  }
+
+  /* one who comes later is not shown the blows on a bunker since mended */
+  function mendedBunker() {
+    log.forEach(function (op, n) {
+      if (op[0] === 'bunker' || op[0] === 'bunkerHit') log[n] = ['skip', []];
+    });
+    note('restore', [BUNKER]);
   }
 
   /* A parked car of the map burnt out: friends are told by its spot there. */
@@ -304,6 +356,7 @@ RC.lanState = (function () {
     if (RC.player && RC.player.standBack) RC.player.standBack();
     own.clear();
     if (RC.furnitureImpact) RC.furnitureImpact.clear();
+    if (RC.armyBunker) RC.armyBunker.mend();
     if (RC.warheadWave) RC.warheadWave.reset();
     if (RC.warheadEffects) RC.warheadEffects.reset();
   }
@@ -318,8 +371,14 @@ RC.lanState = (function () {
 
   function blow(kind, d) {
     return Object.prototype.hasOwnProperty.call(SIZE, kind) && numbers(d, SIZE[kind]) &&
+      /* which building, and which of its columns */
+      !(/^(hit|porch|post|column|rotor|breach)$/.test(kind) && !(Number.isInteger(d[0]) && d[0] >= 0)) &&
+      !(kind === 'post' && !(Number.isInteger(d[1]) && d[1] >= 0 && d[1] < 64)) &&
+      !(kind === 'column' && !(Number.isInteger(d[1]) && d[1] >= 0 && d[1] < 1024)) &&
       /* no bigger than the biggest bomb */
-      !((kind === 'blast' || kind === 'furniture') && (d[3] > 520 || d[4] > 2200000)) &&
+      !(/^(blast|furniture|bunker)$/.test(kind) && (d[3] > 520 || d[4] > 2200000)) &&
+      /* a car's blow on the bunker: no harder than a crash can be */
+      !(kind === 'bunkerHit' && (d[5] > 200000 || Math.hypot(d[3], d[4]) > 1.5)) &&
       /* no wider than an aeroplane's body tears */
       !(kind === 'rotor' && !(d[8] >= 0 && d[8] <= 4.5)) &&
       /* no wider than a long car sideways */
@@ -385,8 +444,10 @@ RC.lanState = (function () {
     if (elapsed < PERIOD) return;
     since += elapsed;
     elapsed = 0;
-    pickups();
-    longGuns();
+    if (!dedicated()) {            /* there the server keeps them */
+      pickups();
+      longGuns();
+    }
     if (RC.lan.role !== 'host') return;
     fires();
     RC.lan.peers.forEach(function (id) {
@@ -406,15 +467,45 @@ RC.lanState = (function () {
     }
   }
 
+  var ASKS = 200;                  /* ms before asking for the same one again */
+  var asked = {};
+
+  function dedicated() { return !!(RC.lan && RC.lan.id && RC.lan.dedicated); }
+
+  /* true: a dedicated city decides, so do not take it here */
+  function pickUp(kind, i) {
+    if (!dedicated()) return false;
+    var key = kind + ':' + i, now = performance.now();
+    if (!(now - asked[key] < ASKS)) {
+      asked[key] = now;
+      RC.lan.send('pickup', [kind, i]);
+    }
+    return true;
+  }
+
   function init() {
     window.addEventListener('rc:vehicle-destroyed', burnt);
     var lan = RC.lan;
     wrap();
     lan.define('op', { valid: validOp });
+    lan.define('alarm', { valid: function (d) {
+      return Array.isArray(d) && d.length === 2 && typeof d[0] === 'string' && d[0].length <= 48 &&
+        d[1] >= 0 && d[1] < 600 ? d : null;
+    } });
+    lan.on('alarm', function (d) { if (lan.dedicated && RC.burglary) RC.burglary.remote(d[0], d[1]); });
     lan.define('blow', { valid: function (m) { return Array.isArray(m) && blow(m[0], m[1]) ? m : null; } });
     lan.define('again', { valid: function (d) { return d === 1 ? d : null; } });
     lan.define('from', { valid: function (d) { return Number.isSafeInteger(d) && d >= 0 ? d : null; } });
     lan.define('clock', { valid: function (d) { return typeof d === 'number' && d >= 0 && d < 1e8 ? d : null; } });
+    lan.define('pickup', { valid: function (d) {
+      return Array.isArray(d) && d.length === 2 && (d[0] === 0 || d[0] === 1) &&
+        Number.isInteger(d[1]) && d[1] >= 0 && d[1] < 60 ? d : null;
+    } });
+    lan.on('pickup', function (d) {
+      if (!lan.dedicated) return;
+      var owner = d[0] ? RC.extraWeapons : RC.weapons;
+      if (owner) owner.handOver(d[1]);
+    });
     lan.define('spots', { relay: true, valid: function (d) {
       return Array.isArray(d) && d.length <= 60 && numbers(d, d.length) ? d : null;
     } });
@@ -436,15 +527,19 @@ RC.lanState = (function () {
     lan.on('op', receive);
     lan.on('blow', function (m) {
       /* only the host sets one off */
-      if (lan.role !== 'host' || m[0] === 'warhead' || m[0] === 'parked' || m[0] === 'burnt' ||
+      if (lan.role !== 'host' || m[0] === 'warhead' || m[0] === 'wave' || m[0] === 'parked' || m[0] === 'burnt' ||
           m[0] === 'restore' || m[0] === 'retired' || m[0] === 'skip') return;
       var d = m[1];
       if (m[0] === 'blast') {
         var at = { x: d[0], y: d[1], z: d[2] };
-        var spared = all()[m[2]] && RC.buildingDamage.bodyOf(all()[m[2]]);
+        var spared = m[2] >= 0 ? bodyAt(m[2]) : null;
         RC.buildingDamage.blast(at, d[3], d[4], RC.blast && function (body, near) {
           return body !== spared && RC.blast.clear(at, near, body);
         });
+      }
+      /* the host's own blow on it notes what it left open */
+      else if (m[0] === 'bunker' && RC.armyBunker) {
+        RC.armyBunker.blast({ x: d[0], y: d[1], z: d[2] }, d[3], d[4]);
       }
       else {
         apply(m[0], d);
@@ -486,5 +581,6 @@ RC.lanState = (function () {
     });
   }
 
-  return { init: init, retired: retired, update: update };
+  /* blow: also what the dedicated server accepts (lan-host/dedicated/) */
+  return { init: init, retired: retired, update: update, blow: blow, pickUp: pickUp };
 })();

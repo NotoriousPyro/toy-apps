@@ -14,10 +14,13 @@ RC.save = (function () {
     showFPS: true,
     fpsOnByDefault: true, /* saves without it are from when FPS was off by default */
     cameraMode: 'chase',
+    physicsDetail: 'auto', /* small rubble: js/physics-detail.js */
     cameraDistance: null, /* m behind the car he chose with V or the wheel; null: tuning default */
     ammoCaches: null,     /* { seed } of js/ammo-caches.js */
     aimView: 'first',     /* on foot: 'first' person sights or over the 'shoulder' */
     introSeen: false,
+    /* the mission whose tracking is switched off (js/mission-guide.js) */
+    trackingOff: null,
     controlsSeen: false,
     wallet: 200,          /* starting cash; restocks and fines draw from it */
     ownedCars: [],        /* dealership records: id, model, variant and pose */

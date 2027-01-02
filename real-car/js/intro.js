@@ -1,6 +1,9 @@
 /* Real Car — js/intro.js: the intro sequence player (cards 1-4).
  *
- * RC.intro = { start(), stop(), update(dt) } — exact signature the app
+ * RC.intro.prepare() readies card 1 before it is asked for, a step a call
+ * while the menu is up, and says true when nothing is left.
+ *
+ * RC.intro = { prepare(), start(), stop(), update(dt) } — exact signature the app
  * state machine hooks (app.js New-game -> start() when the
  * intro has not been seen; app update loop -> update(dt) while in the
  * intro state; stop() if the intro is aborted).
@@ -80,6 +83,7 @@
   var scene = null;
   var vigGroup = null;
   var vigCamera = null;
+  var ready = null;           /* card 1, built ahead; { group, meshes } */
   var savedCamera = null;
   var hidden = [];            /* [{ obj, visible }] restored on cleanup */
   var cardEl = null;
@@ -398,21 +402,20 @@
     flashTime = 0;
   }
 
-  function showCard(i) {
+  /* what card i shows, not yet in any scene */
+  function buildCard(i) {
     var d = cardData(i);
-    if (!d || !scene) return;
-    disposeGroup(vigGroup);
-    vigGroup = new THREE.Group();
-    vigGroup.name = 'intro-vignette';
+    var group = new THREE.Group();
+    group.name = 'intro-vignette';
 
     /* sky dome + textured ground under the vignette (the live world is
        hidden, so these are never coplanar with it); the dome follows the
        camera so the gradient always surrounds the view */
     var t = d.camera.target;
     var cp = d.camera.pos;
-    vigGroup.add(buildSkyDome(cp.x, cp.y, cp.z));
-    vigGroup.add(buildGround(t.x, t.z, i));
-    if (d.road) vigGroup.add(buildRoad(d.road));
+    group.add(buildSkyDome(cp.x, cp.y, cp.z));
+    group.add(buildGround(t.x, t.z, i));
+    if (d.road) group.add(buildRoad(d.road));
 
     var props = (d.props || []).slice();
     /* card 3: dadSeated in the passenger seat at the cockpit origin
@@ -431,7 +434,7 @@
     for (var k = 0; k < props.length; k++) {
       var obj = buildProp(props[k]);
       if (!obj) continue;
-      vigGroup.add(obj);
+      group.add(obj);
       /* blob contact shadow sized from the prop's footprint; big props
          (house, fence run) sit on the ground itself — a disc under them
          would read as a dark stain, so they skip it */
@@ -456,13 +459,44 @@
       if (covered) continue;
       var blob = buildBlobShadow(sh.x, sh.z, sh.r);
       if (blob) {
-        vigGroup.add(blob);
+        group.add(blob);
         placed.push(sh);
       }
     }
+    return group;
+  }
+
+  /* The first drawing of a card builds its shaders and sends its pictures
+     to the graphics card: done here one mesh a call, it costs nothing when
+     New game is pressed. */
+  function prepare() {
+    var renderer = RC.core && RC.core.renderer, camera = RC.camera && RC.camera.camera;
+    if (active || !cardData(0) || !renderer || !camera) return true;
+    if (!ready) {
+      ready = { group: buildCard(0), meshes: [] };
+      ready.group.traverse(function (o) { if (o.material) ready.meshes.push(o); });
+      return false;
+    }
+    var mesh = ready.meshes.pop();
+    if (!mesh) return true;
+    [].concat(mesh.material).forEach(function (m) { if (m.map) renderer.initTexture(m.map); });
+    /* in the town's scene, for the same lights and fog, without being in it */
+    var part = Object.create(RC.core.scene);
+    part.traverse = function (visit) { visit(mesh); };
+    renderer.compile(part, camera);
+    return !ready.meshes.length;
+  }
+
+  function showCard(i) {
+    var d = cardData(i);
+    if (!d || !scene) return;
+    disposeGroup(vigGroup);
+    vigGroup = i === 0 && ready ? ready.group : buildCard(i);
+    ready = null;
     flashes = [];
     if (i === 1) takeCover(vigGroup);
     scene.add(vigGroup);
+
 
     /* vignette camera from the data; the wideCamera takes over above
        aspect 1.1 — from there its inside view frames the pinned content
@@ -595,6 +629,21 @@
     scene = null;
   }
 
+  /* Everything but the lights: shaders are built for a number of lights, so
+     one hidden with the group it sits in, such as a headlight, makes the
+     first frame of the drive build shadow shaders it will never use. */
+  function hide(o) {
+    if (o.isLight) return;
+    if (o.children.some(holdsLight)) {
+      o.children.forEach(hide);
+      return;
+    }
+    hidden.push({ obj: o, visible: o.visible });
+    o.visible = false;
+  }
+
+  function holdsLight(o) { return o.isLight || o.children.some(holdsLight); }
+
   function start() {
     if (active) return;
     if (!RC.core || !RC.core.scene || typeof THREE === 'undefined') return;
@@ -610,15 +659,9 @@
       try { RC.app.setState('intro'); } catch (e) {}
     }
 
-    /* hide every non-light scene child (live world, car, traffic...) */
+    /* hide the live world, car, traffic... */
     hidden = [];
-    var kids = scene.children.slice();
-    for (var i = 0; i < kids.length; i++) {
-      var c = kids[i];
-      if (c.isLight) continue;
-      hidden.push({ obj: c, visible: c.visible });
-      c.visible = false;
-    }
+    scene.children.slice().forEach(hide);
 
     /* vignette camera swapped into the core render loop */
     var renderer = RC.core.renderer;
@@ -668,6 +711,8 @@
   }
 
   function stop() {
+    if (ready) disposeGroup(ready.group);
+    ready = null;
     if (!active && !vigGroup && !cardEl) return;
     cleanup();
   }
@@ -695,6 +740,7 @@
   }
 
   RC.intro = {
+    prepare: prepare,
     start: start,
     stop: stop,
     update: update,

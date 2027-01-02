@@ -5,6 +5,8 @@
  * RC.helicopterControls.fly(c, k, dt, hurt)  one step; returns the climb in
  * m/s. k is what js/flight-dynamics.js takes; hurt(c, damage, dt) is called
  * for a damaged rotor before the controls act.
+ * RC.helicopterControls.readiness(c)  how near the rotor is to lifting,
+ * 0..1: at 1 it does.
  *
  * The cyclic (keys and stick) banks and pitches the airframe, progressively;
  * the pedals (k.yaw) swing the nose on their own, so it pivots over its spot;
@@ -19,6 +21,7 @@ RC.helicopterControls = (function () {
   'use strict';
 
   var G = 9.81, CEILING = 160;
+  var LIFT_SPIN = 0.9;                          /* share of full rotor speed */
   var BANK = 0.85, ROLL_RATE = 2.4;            /* rad of bank, and rad/s toward it */
   var PITCH_FWD = 0.5, PITCH_BACK = 0.42, PITCH_RATE = 1.8;
   var YAW_RATE = 1.3, PEDAL_RATE = 6;           /* pedals: rad/s, and onset per s */
@@ -45,13 +48,15 @@ RC.helicopterControls = (function () {
     return clamp(c.keyTurn + (k.stick || 0), -1, 1);
   }
 
+  function readiness(c) { return Math.min(1, c.spin / LIFT_SPIN); }
+
   function fly(c, k, dt, hurt) {
     var p = c.mesh.position, turn = command(c, k, dt);
     c.power = 1;
     c.slideX = c.slideX || 0;
     c.slideZ = c.slideZ || 0;
     var previousClimb = c.climb, damage = c.mesh.userData.rotorDamage;
-    var up = c.spin > 0.9 && (!damage || damage.lift > 0.75);
+    var up = readiness(c) >= 1 && (!damage || damage.lift > 0.75);
     if (damage) hurt(c, damage, dt);
 
     /* The collective sets what the rotor lifts with, in g; the airframe
@@ -110,5 +115,5 @@ RC.helicopterControls = (function () {
     return c.climb;
   }
 
-  return { fly: fly };
+  return { fly: fly, readiness: readiness };
 })();

@@ -167,21 +167,6 @@ RC.models.trafficIndicators = (function () {
     return turned > CORNER ? 'left' : turned < -CORNER ? 'right' : null;
   }
 
-  /* A LAN guest has no curves, only where the host's cars head: signal
-     while one swings round as sharply as at a corner. */
-  function ofHeading(v, now) {
-    var was = v.courseAt, h = v.h;
-    v.courseAt = now;
-    var rate = was === undefined || now <= was ? 0 : angle(h - v.course) / (now - was);
-    v.course = h;
-    /* eased, as pictures from the host come in steps */
-    v.swing = (v.swing || 0) + (rate - (v.swing || 0)) * Math.min(1, (now - was || 0) * 8);
-    if (v.speed < 1) return null;
-    var enough = v.netSide ? 0.18 : 0.45;
-    v.netSide = v.swing > enough ? 'left' : v.swing < -enough ? 'right' : null;
-    return v.netSide;
-  }
-
   function show(mesh, side, on) {
     var lamps = lampsOf(mesh);
     lamps.left.forEach(function (l) { l.visible = on && side === 'left'; });
@@ -195,7 +180,7 @@ RC.models.trafficIndicators = (function () {
     /* what was asked for ends with the corner it was for */
     if (v.intentCurve && v.intentCurve !== curve) v.indicatorIntent = v.intentCurve = null;
     if (v.indicatorIntent && curve) v.intentCurve = curve;
-    if (working) side = v.indicatorIntent || (curve ? ofTurn(curve) : v.net ? ofHeading(v, now) : null);
+    if (working) side = v.indicatorIntent || (curve ? ofTurn(curve) : null);
     var mesh = v.mesh;
     if (!side) {
       v.signal = null;

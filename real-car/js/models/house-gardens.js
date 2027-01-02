@@ -9,7 +9,7 @@
  *   plan   -> [{ id, district, upkeep, items: [{ kind, x, z, w, d, turn }] }]
  *          in the world's x and z; the same plots give the same gardens
  *   build  -> [Group], one to a piece of town. userData.solids holds the
- *          sheds and tree trunks. The small things are left out far off. */
+ *          tree trunks (a shed stops a car itself). The small things are left out far off. */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
 RC.models.houseGardens = (function () {
@@ -248,10 +248,6 @@ RC.models.houseGardens = (function () {
       blob(big, leaf, 1.25, 1.05, 1.25, 0, tall + 0.7, 0);
       blob(big, pick(GREENS), 0.85, 0.75, 0.85, 0.65, tall + 0.4, 0.25);
       blob(big, pick(GREENS), 0.8, 0.8, 0.8, -0.55, tall + 1.15, -0.2);
-    } else if (item.kind === 'shed') {
-      var shed = RC.models.outbuildings.plan('shed', w, d);
-      RC.models.outbuildings.walls(shed, pick([0x7a5b3e, 0x5f6b55, 0x8a6f52]), 0xd9d2c0, 0x3d3f42)
-        .forEach(function (b) { box(big, b[0], b[1], b[2], b[3], b[4], b[5] + b[2] / 2, b[6]); });
     } else if (item.kind === 'patio') {
       var stone = pick([0xa8a29a, 0x9c7b66, 0xb3ac9b]);
       var across = Math.max(2, Math.round(w / 0.7)), along = Math.max(2, Math.round(d / 0.7));
@@ -338,14 +334,12 @@ RC.models.houseGardens = (function () {
           big: new Batch(), small: new Batch(), solids: [], sheds: [] });
         draw(item, piece.big, piece.small, piece.x, piece.z, r);
         if (item.kind === 'shed') {
+          var walls = [0x7a5b3e, 0x5f6b55, 0x8a6f52];
           piece.sheds.push(RC.models.outbuildings.spec('shed', item.x, item.z, item.turn, item.w, item.d,
-            { door: 0x6e4f36, trim: 0xd9d2c0 }));
+            { wall: walls[Math.floor(r() * walls.length)], roof: 0x3d3f42, door: 0x6e4f36, trim: 0xd9d2c0 }));
         }
-        if (item.kind === 'shed' || item.kind === 'tree') {
-          var across = Math.abs(Math.sin(item.turn)) > 0.5, shed = item.kind === 'shed';
-          piece.solids.push({ x: item.x - piece.x, z: item.z - piece.z,
-            hx: shed ? (across ? item.d : item.w) / 2 : 0.18, hz: shed ? (across ? item.w : item.d) / 2 : 0.18,
-            hollow: shed });
+        if (item.kind === 'tree') {
+          piece.solids.push({ x: item.x - piece.x, z: item.z - piece.z, hx: 0.18, hz: 0.18 });
         }
       });
     });

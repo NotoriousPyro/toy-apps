@@ -28,6 +28,9 @@ RC.lanFoot = (function () {
 
   function host() { return RC.lan.role === 'host'; }
 
+  /* the highest seat: a city seats more than four, and nobody in its seat 1 */
+  function top() { return RC.lan.capacity + (RC.lan.dedicated ? 1 : 0); }
+
   /* on foot, out of doors and on his feet; else null */
   function there(id) {
     var w = RC.lanMotion.player(id);
@@ -152,10 +155,10 @@ RC.lanFoot = (function () {
   function friends() {
     var list = [];
     if (!RC.lan.id) return list;
-    [1, 2, 3, 4].forEach(function (id) {
+    for (var id = 1; id <= top(); id++) {
       var a = id !== RC.lan.id && RC.lanWorld.avatar(id);
       if (a && a.root.visible && !a.fall) list.push(a);
-    });
+    }
     return list;
   }
 
@@ -175,14 +178,14 @@ RC.lanFoot = (function () {
   function init() {
     var lan = RC.lan;
     lan.define('fist', { valid: function (a) { return whole(a, 0, 3) ? a : null; } });
+    function aSeat(n, low) { return whole(n, low, top()); }
     lan.define('swing', { valid: function (d) {
-      return Array.isArray(d) && d.length === 2 && whole(d[0], 1, 4) && whole(d[1], 0, 3) ? d : null;
+      return Array.isArray(d) && d.length === 2 && aSeat(d[0], 1) && whole(d[1], 0, 3) ? d : null;
     } });
     lan.define('punched', { valid: function (d) {
-      var limits = [[1, 4], [0, 4], [0, 1], [0, 1], [0, 100], [0, 1], [-1000, 1000], [-1000, 1000]];
-      return Array.isArray(d) && d.length === 8 && limits.every(function (l, i) {
-        return whole(d[i], l[0], l[1]);
-      }) ? d : null;
+      var limits = [[0, 1], [0, 1], [0, 100], [0, 1], [-1000, 1000], [-1000, 1000]];
+      return Array.isArray(d) && d.length === 8 && aSeat(d[0], 1) && aSeat(d[1], 0) &&
+        limits.every(function (l, i) { return whole(d[i + 2], l[0], l[1]); }) ? d : null;
     } });
     /* a guest's word is only about himself; only the host's is about others */
     lan.on('fist', function (a, from) { if (host()) act(from, a); });

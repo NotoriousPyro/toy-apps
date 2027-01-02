@@ -55,7 +55,9 @@ RC.lanArms = (function () {
   function shot(gun, shots) {
     if (!RC.lan.id || !shots.length) return;
     var held = RC.player.heldPistol, from = shots[0].origin, ps = RC.player.state;
-    if (held) from = held.userData.muzzle.getWorldPosition(new THREE.Vector3());
+    var out = RC.driveBy && RC.driveBy.muzzle(new THREE.Vector3());
+    if (out) from = out;
+    else if (held) from = held.userData.muzzle.getWorldPosition(new THREE.Vector3());
     else if (ps.mode === 'driving') {
       var car = RC.car.state.pos;
       from = { x: car.x, y: (car.y || 0) + 1.1, z: car.z };
@@ -163,6 +165,7 @@ RC.lanArms = (function () {
   }
 
   function dispose(a) {
+    RC.lanDriveBy.leave(a);
     var f = a.arms;
     if (!f) return;
     delete figures[f.seat];
@@ -199,7 +202,9 @@ RC.lanArms = (function () {
     var from = new THREE.Vector3(d[1], d[2], d[3]).multiplyScalar(0.01);
     var first = new THREE.Vector3(d[4], d[5], d[6]).multiplyScalar(0.01);
     var a = RC.lanWorld.avatar(seat), held = false;
-    if (a && a.root.visible && !a.fall) {
+    /* at their wheel: the gun out of the window kicks and flashes */
+    if (RC.lanDriveBy.shot(a, seat, GUNS[d[0]], from)) held = true;
+    else if (a && a.root.visible && !a.fall) {
       /* from his chest: a muzzle poked into a car is already past what it hits */
       var f = figure(a, seat), way = first.clone().sub(a.root.position);
       way.y -= 1.4;
@@ -233,6 +238,7 @@ RC.lanArms = (function () {
 
   function update(dt) {
     clock += dt;
+    RC.lanDriveBy.update(dt);
     streaks.forEach(function (s) { if (s.mesh.visible && clock >= s.until) s.mesh.visible = false; });
     if (!RC.lan.id) return;
     var d = mine(), text = d.join();
@@ -249,6 +255,7 @@ RC.lanArms = (function () {
 
   function init() {
     var lan = RC.lan;
+    RC.lanDriveBy.init();
     lan.define('arms', { relay: true, valid: function (d) {
       return whole(d) && d.length === 4 && d[0] >= -1 && d[0] < GUNS.length ? d : null;
     } });

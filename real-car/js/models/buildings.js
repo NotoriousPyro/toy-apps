@@ -148,18 +148,26 @@
    * distances, switched automatically by the renderer from the camera
    * distance to the placed origin. userData is copied from the full
    * level, so placement code sees the same metadata as before. */
+  /* one level's geometry, in the materials of that distance */
+  function atBand(band, build) {
+    buildingBand = band;
+    var g = build(band);
+    neutralUndersides(g);
+    buildingBand = 'full';
+    return g;
+  }
+
   function buildingLOD(name, buildLevel) {
     var lod = new THREE.LOD();
     lod.name = name;
     var full = null;
-    [['full', 0], ['mid', LOD_MID], ['far', LOD_FAR]].forEach(function (level) {
-      buildingBand = level[0];
-      var g = buildLevel(level[0]);
-      neutralUndersides(g);
+    var bands = [['full', 0], ['mid', LOD_MID], ['far', LOD_FAR]];
+    /* where nothing is ever drawn (lan-host/dedicated) nothing is far off */
+    (RC.headless ? bands.slice(0, 1) : bands).forEach(function (level) {
+      var g = atBand(level[0], buildLevel);
       if (level[0] === 'full') full = g;
       lod.addLevel(g, level[1]);
     });
-    buildingBand = 'full';
     for (var key in full.userData) {
       lod.userData[key] = full.userData[key];
     }
@@ -536,8 +544,9 @@
         'float roughnessFactor = vPartRoughness;');
   }
 
-  /* Plain parts share a material per type, metalness and side.
-   * Textured and transparent parts retain their material settings.
+  /* Plain parts share a material per type, metalness and side, as do
+   * tinted parts of one picture (onOnePicture). Other textured and the
+   * transparent parts retain their material settings.
    * look names everything that shapes the parts: buildings of one look
    * draw the same merged geometry, each with materials of its own.
    * Whoever cuts or bends such a building works on a copy. */
@@ -552,13 +561,13 @@
       var rough = m.roughness === undefined ? '-' : m.roughness;
       var metal = m.metalness === undefined ? '-' : m.metalness;
       var key, vc = false;
-      if (m.map || m.transparent) {
+      if (m.transparent || m.map && !m.userData.tinted) {
         key = m.type + '|' + (m.color ? m.color.getHexString() : '-') + '|' + rough + '|' +
           metal + '|' + (m.map ? m.map.uuid : 'nomap') + '|' +
           (m.transparent ? 'T' + m.opacity : 'O') + '|' + m.side;
       } else {
         vc = true;
-        key = 'vc|' + m.type + '|' + metal + '|' + m.side;
+        key = 'vc|' + m.type + '|' + metal + '|' + m.side + '|' + (m.map ? m.map.uuid : 'nomap');
       }
       if (!groups[key]) groups[key] = { mat: m, meshes: [], vc: vc };
       groups[key].meshes.push(o);
@@ -587,12 +596,14 @@
         if (buildingBand === 'far') {
           mat = new THREE.MeshLambertMaterial({
             vertexColors: true,
+            map: grp.mat.map,
             side: grp.mat.side
           });
           mat.onBeforeCompile = nightShader;
         } else {
           mat = new THREE.MeshStandardMaterial({
             vertexColors: true,
+            map: grp.mat.map,
             metalness: grp.mat.metalness === undefined ? 0.02 : grp.mat.metalness,
             side: grp.mat.side
           });
@@ -872,6 +883,7 @@
     var glass = mat('#78b7ca', 0.2);
     glass.transparent = true;
     glass.side = THREE.DoubleSide;
+    glass.forceSinglePass = true;
     glass.opacity = 0.22;
     glass.depthWrite = false;
     var panes = new THREE.Group();
@@ -899,7 +911,7 @@
     g.add(panes);
 
     /* The canopy stands apart from the wall, in pieces that break one by
-       one (models/landmark-damage.js): each half of the roof, each column,
+       one (models/canopy-parts.js): each half of the roof, each column,
        the sign, and the lamps that hang from the middle. */
     var canopy = {};
     function piece(name) {
@@ -1034,11 +1046,16 @@
     var W = 10, D = 12, H = 5, T = 0.3, GROUND = 3.7, FLOOR = 0.08;
     var css = '#d9b48a', plain = mat(css, 0.8);
     var glass = new THREE.MeshStandardMaterial({ color: '#7fa0b4', roughness: 0.08,
-      metalness: 0.4, transparent: true, opacity: 0.25, depthWrite: false, side: THREE.DoubleSide });
+      metalness: 0.4, transparent: true, opacity: 0.25, depthWrite: false, side: THREE.DoubleSide,
+      forceSinglePass: true });
     /* ground floor: hollow walls with a real door and shopfront window */
-    g.add(box(0.3, GROUND, D, plain, -W / 2 + T / 2, 0, 0));            /* left */
-    g.add(box(0.3, GROUND, D, plain, W / 2 - T / 2, 0, 0));             /* right */
-    g.add(box(W - 2 * T, GROUND, T, plain, 0, 0, -D / 2 + T / 2));       /* back */
+    /* Side and back walls face out only: the room brings its own, and an inner
+       side here would still stand across a hole rammed through the wall. */
+    [[D, -Math.PI / 2, -W / 2, 0], [D, Math.PI / 2, W / 2, 0], [W, Math.PI, 0, -D / 2]].forEach(function (w) {
+      var skin = facePlane(w[0], GROUND, plain, w[2], GROUND / 2, w[3]);
+      skin.rotation.y = w[1];
+      g.add(skin);
+    });
     /* front (+z): stall riser under the window, wall between window and
        door, wall right of the door, lintel over the door */
     g.add(box(5.0, 1.0, T, plain, -2.2, 0, D / 2 - T / 2));
@@ -1078,6 +1095,7 @@
     g.userData.size = { x: W, z: D, height: H };
     g.userData.doorSide = '+z';
     g.userData.overhang = { awning: 1.9 };
+    g.userData.construction = { walls: 'masonry', windows: 'shopfront', doors: 'timber' };
     g.userData.premises = {
       trade: 'CORNER SHOP',
       plan: plan,
@@ -1115,10 +1133,6 @@
     /* platform deck + canopy on +X (faces the road) */
     var cw = 5;
     g.add(box(cw, 0.3, D - 4, mat('#c8c4b8', 0.8), W / 2 + cw / 2, 0, 0));
-    g.add(box(cw, 0.4, D - 4, mat('#7a6a4a', 0.7), W / 2 + cw / 2, 4.5, 0));
-    [-1, 0, 1].forEach(function (i) {
-      g.add(cyl(0.35, 4.2, mat('#5a4a3a', 0.6), W / 2 + cw - 0.5, 0.3, i * (D / 2 - 3), 8));
-    });
     var sm = facePlane(8, 1.4, signMat('STATION', '#2f3a5a', '#f5f0e0'), W / 2 + 0.07, 5.7, 0);
     sm.rotation.y = Math.PI / 2;
     g.add(sm);
@@ -1159,11 +1173,38 @@
     g.userData.size = { x: W, z: D, height: H };
     g.userData.doorSide = '+x';
     g.userData.canopy = { side: '+x', width: cw };
-    /* Plain parts (roof boxes, deck, canopy, columns, door) merge into
-       one vertex-colored draw with each part's roughness baked in, the
-       same pattern as the houses; the facade box (array material),
-       sign and clock keep their own materials. 14 draws become 6. */
+    /* Plain parts (roof boxes, deck, door) merge into one vertex-colored
+       draw with each part's roughness baked in, the same pattern as the
+       houses; the facade box (array material), sign and clock keep their
+       own materials. */
     mergeStaticParts(g);
+    /* The canopy stands apart from the wall, in pieces that break one by
+       one (models/canopy-parts.js): each span of the roof and each column.
+       Built apart from g and added after its merge, so the pieces stay
+       separate draws that the damage can take out one by one. */
+    var canopy = {};
+    function piece(name) {
+      if (!canopy[name]) {
+        canopy[name] = new THREE.Group();
+        canopy[name].userData.canopyPart = name;
+      }
+      return canopy[name];
+    }
+    var half = (D - 4) / 2;
+    [-1, 1].forEach(function (s) {
+      piece(s < 0 ? 'roof0' : 'roof1')
+        .add(box(cw, 0.4, half, mat('#7a6a4a', 0.7), W / 2 + cw / 2, 4.5, s * half / 2));
+    });
+    [-1, 0, 1].forEach(function (i) {
+      piece('column' + (i + 1))
+        .add(cyl(0.35, 4.2, mat('#5a4a3a', 0.6), W / 2 + cw - 0.5, 0.3, i * (D / 2 - 3), 8));
+    });
+    Object.keys(canopy).forEach(function (name) {
+      var group = canopy[name];
+      mergeStaticParts(group);
+      group.traverse(function (o) { o.userData.canopy = true; });
+      g.add(group);
+    });
     return g;
   }
 
@@ -1289,10 +1330,13 @@
      optionally its shutters' colour, the { half, peak } of its street gable
      and exterior(level, house), which adds its own chimney (and its own
      entry, where style says 'own') */
-  function house(variant, heightM, look) {
+  function house(variant, heightM, look, bay) {
     var lod = buildingLOD('house', function (band) {
-      return houseLevel(variant, heightM, band, look);
+      return houseLevel(variant, heightM, band, look, bay);
     });
+    /* the house's own, not its levels': a porch is broken as one */
+    lod.userData.porch = lod.levels[0].object.userData.porch;
+    lod.levels.forEach(function (level) { delete level.object.userData.porch; });
     /* the furnished ground floor, for homes.js: needs models/interiors.js */
     var size = lod.userData.size;
     if (RC.models.interiors) {
@@ -1312,13 +1356,18 @@
      impact rays locate a pane from these coordinates. The outer ring is
      wall, the next two form a projecting casing and a deep reveal. The pane
      is a hole here: the glass in it is g.userData.glass (see glaze). */
-  function addHouseWalls(g, w, h, d, wall, base, style) {
+  /* bay: the side of the door whose ground-floor window is a bay, or 0 */
+  function addHouseWalls(g, w, h, d, wall, base, style, bay) {
     var facade = facadeMat(3, h, wall, style);
     var floors = Math.max(1, Math.round(h / 3)), storey = (h - base) / floors;
     var points = [], uv = [], faces = [], glass = g.userData.glass = { at: [], uv: [] },
       trim = mat(style.frameCss, 0.74), shutter = mat(style.shutter || style.door, 0.7);
+    /* the openings drawn on each floor, as a plan lists windows: its walls
+       are built of members round them (residential-parts.js) */
+    var levels = g.userData.windowLevels = [];
+    for (var l = 0; l < floors; l++) levels.push([]);
     function face(nx, nz, width, depth) {
-      function bayWindow(col, row, x, bay) {
+      function bayWindow(col, row, x, bay, projects) {
         var bottom = base + row * storey;
         function ring(left, low, high, offset) {
           var first = points.length / 3;
@@ -1338,10 +1387,21 @@
           }
           return first;
         }
-        ring(0, 0, 64, 0);
+        /* an upper row laps a few mm over the one below: their windows are
+           spaced differently, and edges that only touch let the dark through */
+        ring(0, row ? -0.1 : 0, 64, 0);
         ring(12, 12, 56, 0);
         ring(13, 13, 55, 0.055);
         ring(15, 15, 53, 0.055);
+        var centre = x + bay / 2;
+        levels[row].push([nx * depth / 2 + nz * centre, nz * depth / 2 - nx * centre,
+          bay / 2, storey * 36 / 64, storey * 16 / 64]);
+        if (projects) {                  /* a bay is built round the opening */
+          bayOn(g, { x: x + bay / 2, z: depth / 2, nx: 0, nz: 1 }, bay / 2,
+            bottom + storey * 16 / 64, bottom + storey * 52 / 64,
+            mat(wall, 0.8), trim, mat(style.roof, 0.82));
+          return;
+        }
         var pane = ring(16, 16, 52, -0.095);
         [0, 1, 2, 0, 2, 3].forEach(function (k) {
           glass.at.push(points[(pane + k) * 3], points[(pane + k) * 3 + 1], points[(pane + k) * 3 + 2]);
@@ -1389,9 +1449,11 @@
         var gap = nz === 1 && !j ? 1.68 : 0;
         var spacing = style.trim === 'sash' ? 3.8 : style.trim === 'shutters' ? 3.4 : 3;
         var bays = gap ? (width === 10 ? 2 : 4) : Math.round(width / spacing);
-        var bay = (width - gap) / bays;
+        var wide = (width - gap) / bays;
+        /* the window next to the door, on that side */
+        var next = gap && bay ? bays / 2 - (bay < 0 ? 1 : 0) : -1;
         for (var i = 0; i < bays; i++) {
-          bayWindow(i, j, i * bay - width / 2 + (i < bays / 2 ? 0 : gap), bay);
+          bayWindow(i, j, i * wide - width / 2 + (i < bays / 2 ? 0 : gap), wide, i === next);
         }
       }
     }
@@ -1403,6 +1465,14 @@
     geo.setIndex(faces);
     geo.computeVertexNormals();
     g.add(prep(new THREE.Mesh(geo, facade)));
+  }
+
+  /* A bay window round a front opening (neighbourhood-houses.js), glazed
+     with the house's other panes. */
+  function bayOn(g, at, w, y0, y1, wall, trim, roof) {
+    RC.models.neighbourhoodHouses.bay(g, { x: at.x, z: at.z, w: w, y0: y0, y1: y1,
+      wall: wall, trim: trim, roof: roof,
+      pane: function (wide, tall, face, y) { pane(g.userData.glass, wide, tall, face, y, 0); } });
   }
 
   /* Bars across the panes, in 64ths of a window bay: x0, y0, x1, y1. */
@@ -1441,8 +1511,10 @@
         g.fill();
       }
     });
+    /* a pane is one flat sheet: drawing its back and its front one after the
+       other would cost twice, and each would pass for the front */
     clearGlass = new THREE.MeshStandardMaterial({ transparent: true, depthWrite: false,
-      roughness: 0.06, metalness: 0.25, side: THREE.DoubleSide });
+      roughness: 0.06, metalness: 0.25, side: THREE.DoubleSide, forceSinglePass: true });
     /* from inside, hardly anything of it shows */
     clearGlass.onBeforeCompile = function (shader) {
       shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>',
@@ -1485,7 +1557,7 @@
      what stands on the roof and how the entrance is sheltered. */
   var houseStyles = [
     ['#c8bca1', '#4b5054', '#f5ebd3', '#36524d', 'lap', 'sash', 'hip', 0.43, 'dormers', 'portico'],
-    ['#995747', '#453e3b', '#e7d9bd', '#263948', 'brick', 'casement', 'front', 0.57, '', 'deep'],
+    ['#995747', '#453e3b', '#e7d9bd', '#263948', 'lap', 'casement', 'front', 0.57, '', 'deep'],
     ['#85999b', '#3f454b', '#f2efe1', '#8d4130', 'lap', 'shutters', 'side', 0.53, 'gable', 'veranda'],
     ['#e0ceac', '#854a37', '#685045', '#643326', 'stucco', 'sill', 'gambrel', 0.62, '', 'canopy'],
     ['#a1a895', '#554841', '#ebe6d6', '#3a4441', 'lap', 'casement', 'hip', 0.55, 'gable', 'veranda'],
@@ -1494,7 +1566,7 @@
     ['#a2aeb8', '#424550', '#efe6d3', '#633b30', 'lap', 'shutters', 'side', 0.67, 'dormers', 'canopy'],
     ['#98a99e', '#49494a', '#faf1dc', '#435649', 'lap', 'casement', 'mansard', 0, 'dormers', 'deep'],
     ['#d7b584', '#794536', '#593f33', '#70412b', 'stucco', 'sill', 'hip', 0.61, '', 'veranda'],
-    ['#ae6550', '#454652', '#f5dfbb', '#333c47', 'brick', 'sash', 'side', 0.46, 'dormers', 'deep'],
+    ['#ae6550', '#454652', '#f5dfbb', '#333c47', 'lap', 'sash', 'side', 0.46, 'dormers', 'deep'],
     ['#e5d6b6', '#88513d', '#fff5da', '#315050', 'stucco', 'shutters', 'gambrel', 0.58, '', 'portico']
   ];
 
@@ -1673,12 +1745,37 @@
      and what reaches the ground hugs the wall. */
   function houseEntry(g, w, front, style, base, floorH, fan) {
     var trim = mat(style.frameCss, 0.72), roof = mat(style.roof, 0.82), wall = mat(style.wall, 0.8);
+    var CLEAR = 0.1;                   /* m, past the shutters */
     var head = base + HOME_DOOR.h + 0.15, clear = (fan ? 2.52 + fan + 0.1 : head + 0.05);
     /* what stands on the ground either side of the door is solid */
     function jambs(near, far, out) {
       g.userData.jambs = [
         { x0: -far, x1: -near, z0: front, z1: front + out },
         { x0: near, x1: far, z0: front, z1: front + out }];
+    }
+    /* What can be broken of it, as models/structural-parts.js takes it: a
+       support for each side of the door, and what they hold up. span and
+       deep are a support's reach across and out from the wall; one that is
+       hung on the wall has no foot on the ground. canopy: [x0, x1, y0, y1,
+       z0, z1] of what comes down, onto its front edge. Nothing of the wall or
+       of the shutters on it goes with that or with a support on the ground:
+       both stand CLEAR of the wall, the canopy under a ledger that stays. */
+    function ledger(wide, high, material, y) {
+      g.add(box(wide, high, CLEAR - 0.01, material, 0, y, front + (CLEAR - 0.01) / 2));
+    }
+    function porch(supports, span, deep, y0, y1, made, canopy) {
+      var tip = 0.3, out = canopy[5] - front;
+      canopy = canopy.slice(0, 4).concat(front + CLEAR - 0.005, canopy[5]);
+      g.userData.porch = {
+        posts: supports.map(function (x) {
+          return { x: x, z: front + deep / 2, r: Math.max(span, deep) / 2, w: span, y0: y0, y1: y1,
+            brick: made === 'masonry', hung: y0 > 0,
+            box: [x - span / 2, x + span / 2, y0 - 0.02, y1 + 0.02,
+              y0 > 0 ? front - 0.01 : front + CLEAR - 0.005, front + deep] };
+        }),
+        roof: canopy, hinge: front, tip: tip,
+        sink: canopy[2] - out * Math.sin(tip) - 0.02
+      };
     }
     function brace(x, y, long) {
       var b = box(0.085, 0.09, long, trim, x, y, front + long * 0.5);
@@ -1688,51 +1785,63 @@
     if (style.entry === 'veranda') {
       /* a porch roof with its own gutter board, on deep brackets */
       var y = Math.max(clear, base + floorH - 0.12), wide = 3.9;
-      var slope = box(wide, 0.16, 1.36, roof, 0, y + 0.1, front + 0.62);
+      var slope = box(wide, 0.16, 1.36, roof, 0, y + 0.1, front + 0.8);
       slope.rotation.x = 0.24;
       g.add(slope);
-      g.add(box(wide, 0.22, 0.1, trim, 0, y - 0.16, front + 1.25));
-      g.add(box(wide - 0.1, 0.05, 1.2, trim, 0, y - 0.05, front + 0.62));
+      g.add(box(wide, 0.22, 0.1, trim, 0, y - 0.16, front + 1.35));
+      ledger(wide, 0.16, trim, y + 0.2);
+      g.add(box(wide - 0.1, 0.05, 1.2, trim, 0, y - 0.05, front + 0.72));
       [-1, 1].forEach(function (s) {
-        g.add(box(0.1, 0.22, 1.24, trim, s * (wide / 2 - 0.05), y - 0.16, front + 0.62));
+        g.add(box(0.1, 0.22, 1.24, trim, s * (wide / 2 - 0.05), y - 0.16, front + 0.73));
         [0.98, wide / 2 - 0.1].forEach(function (x) {
           brace(s * x, y - 0.42, 1.05);
           g.add(box(0.11, 0.8, 0.09, trim, s * x, y - 0.86, front + 0.045));
         });
       });
+      porch([-(wide / 2 - 0.1), -0.98, 0.98, wide / 2 - 0.1], 0.17, 1.06, y - 0.87, y - 0.01, 'timber',
+        [-wide / 2 - 0.05, wide / 2 + 0.05, y - 0.17, y + 0.45, front, front + 1.55]);
     } else if (style.entry === 'portico') {
       [-1, 1].forEach(function (s) {
-        g.add(box(0.26, clear, 0.22, trim, s * 0.98, 0, front + 0.11));
-        g.add(box(0.36, 0.22, 0.3, trim, s * 0.98, 0, front + 0.15));
+        g.add(box(0.26, clear, 0.22, trim, s * 0.98, 0, front + CLEAR + 0.11));
+        g.add(box(0.36, 0.22, 0.3, trim, s * 0.98, 0, front + CLEAR + 0.15));
       });
-      g.add(box(2.5, 0.26, 0.66, trim, 0, clear, front + 0.33));
-      var pediment = gableRoof(2.6, 0.7, 0.55, roof, false);
-      pediment.position.set(0, clear + 0.26, front + 0.34);
+      g.add(box(2.5, 0.26, 0.66, trim, 0, clear, front + CLEAR + 0.33));
+      ledger(2.5, 0.26, trim, clear);
+      var pediment = gableRoof(2.6, 0.22, 0.55, roof, false);
+      pediment.position.set(0, clear + 0.26, front + CLEAR + 0.41);
       g.add(pediment);
-      jambs(0.8, 1.16, 0.3);
-      g.add(prep(new THREE.Mesh(flat([new THREE.Vector3(-1.15, clear + 0.26, front + 0.67),
-        new THREE.Vector3(1.15, clear + 0.26, front + 0.67),
-        new THREE.Vector3(0, clear + 0.75, front + 0.67)], 1), trim)));
+      jambs(0.8, 1.16, 0.4);
+      porch([-0.98, 0.98], 0.38, 0.41, 0, clear, 'timber',
+        [-1.75, 1.75, clear - 0.04, clear + 1, front, front + 1.1]);
+      g.add(prep(new THREE.Mesh(flat([new THREE.Vector3(-1.15, clear + 0.26, front + 0.93),
+        new THREE.Vector3(1.15, clear + 0.26, front + 0.93),
+        new THREE.Vector3(0, clear + 0.75, front + 0.93)], 1), trim)));
     } else if (style.entry === 'deep') {
       /* cheeks and a slab: the door stands back in their shadow */
       [-1, 1].forEach(function (s) {
-        g.add(box(0.3, clear, 0.62, wall, s * 1.02, 0, front + 0.31));
-        g.add(box(0.36, 0.14, 0.7, trim, s * 1.02, 0, front + 0.33));
-        g.add(box(0.06, clear, 0.66, trim, s * 0.86, 0, front + 0.33));
+        g.add(box(0.3, clear, 0.62, wall, s * 1.02, 0, front + CLEAR + 0.31));
+        g.add(box(0.36, 0.14, 0.7, trim, s * 1.02, 0, front + CLEAR + 0.35));
+        g.add(box(0.06, clear, 0.66, trim, s * 0.86, 0, front + CLEAR + 0.33));
       });
-      g.add(box(2.5, 0.34, 0.8, wall, 0, clear, front + 0.4));
-      g.add(box(2.66, 0.1, 0.9, trim, 0, clear + 0.34, front + 0.43));
-      jambs(0.83, 1.2, 0.68);
+      g.add(box(2.5, 0.34, 0.8, wall, 0, clear, front + CLEAR + 0.4));
+      ledger(2.5, 0.34, wall, clear);
+      g.add(box(2.66, 0.1, 0.9, trim, 0, clear + 0.34, front + CLEAR + 0.45));
+      jambs(0.83, 1.2, 0.8);
+      porch([-1.02, 1.02], 0.4, 0.81, 0, clear, 'masonry',
+        [-1.4, 1.4, clear - 0.01, clear + 0.46, front, front + 1.02]);
     } else if (style.entry !== 'own') {
       var lift = (fan ? fan + 0.16 : 0) + 0.18;
-      var hood = box(1.7, 0.12, 0.74, roof, 0, 2.31 + lift, front + 0.35);
+      var hood = box(1.7, 0.12, 0.74, roof, 0, 2.31 + lift, front + CLEAR + 0.37);
       hood.rotation.x = 0.14;
       g.add(hood);
+      ledger(1.7, 0.12, roof, 2.31 + lift);
       [-1, 1].forEach(function (s) { brace(s * 0.61, 2.03 + lift, 0.69); });
+      porch([-0.61, 0.61], 0.17, 0.8, 1.79 + lift, 2.34 + lift, 'timber',
+        [-0.87, 0.87, 2.24 + lift, 2.5 + lift, front, front + 0.86]);
     }
   }
 
-  function houseLevel(variant, heightM, band, look) {
+  function houseLevel(variant, heightM, band, look, bay) {
     var hsh = hashVariant(variant);
     var W = look ? look.x : 10 + (hsh % 3) * 2;
     var D = look ? look.z : 8 + ((hsh >> 3) % 3) * 2;
@@ -1751,7 +1860,8 @@
     var base = 0.28, trim = mat(style.frameCss, 0.72);
     /* a hair under the floor of the rooms, which lies at base */
     g.add(box(W + 0.1, base - 0.006, D + 0.1, mat('#a9a49a', 0.85), 0, 0, 0));
-    addHouseWalls(g, W, H, D, style.wall, base, style);
+    /* a veranda's brackets come down where a bay's roof would be */
+    addHouseWalls(g, W, H, D, style.wall, base, style, style.entry === 'veranda' ? 0 : bay);
     houseRoof(g, W, D, H, style, number);
     var front = D / 2, floorH = (H - base) / Math.max(1, Math.round(H / 3));
     /* the wall round the doorway */
@@ -1774,6 +1884,7 @@
     });
     g.add(box(1.48, 0.15, 0.26, trim, 0, head, front + 0.1));
     if (fan) {
+      g.userData.windowLevels[0].push([0, front, HOME_DOOR.w, fan, 2.52 - base]);
       pane(g.userData.glass, HOME_DOOR.w, fan, { x: 0, z: front, nx: 0, nz: 1 }, 2.52, 0.05);
       g.add(box(1.28, 0.07, 0.14, trim, 0, 2.52 + fan, front + 0.07));
       [-1, 1].forEach(function (s) {
@@ -1823,6 +1934,7 @@
    *   outline   corners of the outer walls, front left first, going right
    *   rooms     [name, x0, z0, x1, z1] on the wall centre lines
    *   windows   [x, z, width, height, sill above the floor], on a wall
+   *   bays      indices of the windows with room for a bay, left to right
    *   front     the front door: x, z
    *   doors     [x, z, width], openings inside; wider than 1.1 has no leaf
    * userData.frontDoor moves the front door and tells where it is (see
@@ -1842,6 +1954,7 @@
         [-4.7, -2.2, 1.1, 1.1, 1.1], [-1.3, -4, 1.4, 1.0, 1.15], [4.7, 1.9, 1.3, 1.35, 0.8],
         [4.7, -2.5, 0.7, 0.8, 1.4]],
       doors: [[-2.4, -0.4, 1.7], [1.2, 0.5, 0.86], [2.2, -0.9, 0.8]],
+      bays: [0, 1],
       paints: [{ wall: '#e9e1cd', trim: '#fbfaf5', roof: '#6d4a40', door: '#8c2f2b', shutter: '#3f5a52' },
         { wall: '#b9cbd3', trim: '#fbfaf5', roof: '#4b4f57', door: '#d8a13c', shutter: '#2f4358' }]
     },
@@ -1867,6 +1980,7 @@
         [-3.6, -4.1, 1.5, 1.0, 1.15], [0.5, -4.1, 1.7, 1.4, 0.75], [4.1, 2.1, 1.7, 1.4, 0.75],
         [6.1, 0.3, 1.3, 1.4, 0.75], [6.1, -2.8, 0.7, 0.8, 1.4]],
       doors: [[-1.2, 0.8, 1.6], [-1.2, -2.3, 1.6], [2.2, 0.9, 0.86], [2.2, -2.0, 0.8]],
+      bays: [0],
       paints: [{ wall: '#f2f1ec', trim: '#ffffff', roof: '#33373d', door: '#2f2a28', shutter: '#2f3338', batten: true },
         { wall: '#9c3f34', trim: '#f6f2e8', roof: '#4a4744', door: '#f0ead8', shutter: '#f6f2e8', batten: true }]
     },
@@ -1881,6 +1995,7 @@
         [0.9, -3.9, 1.6, 1.0, 1.15], [-2.25, -3.9, 0.5, 1.35, 0.8]],
       doors: [[1.4, -0.8, 1.9], [-1.6, 1.4, 1.0], [-2.9, 1.7, 0.86], [-2.9, -0.3, 0.8], [-2.9, -2.5, 0.86]],
       garage: 5.55,
+      bays: [1],           /* the others have a porch in the way */
       paints: [{ wall: '#ffffff', brick: '#a5604a', trim: '#f4efe2', roof: '#5b5a58', door: '#345a78', shutter: '#e8e2d2' },
         { wall: '#ffffff', brick: '#c9b08e', trim: '#fdfbf4', roof: '#6a4436', door: '#7c2f2b', shutter: '#5a4334' }]
     }
@@ -2042,7 +2157,7 @@
   function weathered(css, rough) {
     var m = mat(css, rough);
     var picture = shared('weathered', function () {
-    var cv = makeCanvas(128, 256, function (g, w, h) {
+    var cv = makeCanvas(WHITE.w, WHITE.h, function (g, w, h) {
       var seed = 11;
       function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
       g.fillStyle = '#f4f4f4';
@@ -2060,11 +2175,32 @@
         g.fillStyle = 'rgba(70,55,40,' + (0.15 + rnd() * 0.3) + ')';
         g.fillRect(rnd() * w, h - rnd() * rnd() * h * 0.45, 1 + rnd() * 2.5, 1 + rnd() * 1.5);
       }
+      g.fillStyle = '#ffffff';
+      g.fillRect(0, 0, WHITE.px, WHITE.px);
     });
     return cv && texFrom(cv);
     });
     if (picture) { picture.needsUpdate = true; m.map = picture; }
     return m;
+  }
+
+  /* a corner of the weathered paint picture left pure white */
+  var WHITE = { px: 8, w: 128, h: 256 };
+
+  /* Lets the parts of one group share a draw with its painted ones: the
+     bare ones take the same picture at its white corner, which leaves their
+     colour as it was, and every part's colour goes into the vertices. */
+  function onOnePicture(group, picture) {
+    var u = WHITE.px / 2 / WHITE.w, v = 1 - WHITE.px / 2 / WHITE.h;
+    group.children.forEach(function (o) {
+      if (!o.material.map) {
+        var uv = o.geometry.attributes.uv;
+        for (var i = 0; i < uv.count; i++) uv.setXY(i, u, v);
+      }
+      o.material = o.material.clone();       /* brass is on the jamb too */
+      o.material.map = picture;              /* one texture, not a twin each */
+      o.material.userData.tinted = true;
+    });
   }
 
   /* The front door in its doorway: jamb, stop, sill, hinges and strike plate
@@ -2114,8 +2250,16 @@
     part(0.004, 0.16, 0.026, steel, dw, 0.93, 0);
     part(0.012, 0.022, 0.014, brass, dw + 0.004, 1.0, 0);               /* latch bolt */
     if (near) part(dw - 0.08, 0.2, 0.004, steel, dw / 2, 0.035, 0.0245); /* kick plate */
+    if (leaf.map) onOnePicture(hinge, leaf.map);
     mergeStaticParts(hinge, 'door|' + [fx, fz, F, paint.trim, paint.door, !!paint.plain].join('|'));
+    shades(hinge, false);
     return hinge;
+  }
+
+  /* A shut leaf stands back in its doorway and its shadow shows nowhere: it
+     is left out of the shadow map, which draws each thing once more. */
+  function shades(hinge, open) {
+    hinge.traverse(function (o) { if (o.isMesh) o.castShadow = open; });
   }
 
   /* What homes.js needs of the door, in the house's own coordinates.
@@ -2132,7 +2276,7 @@
       get angle() { return hinges[0].rotation.y; },
       set angle(a) {
         a = Math.max(0, Math.min(door.maxAngle, a));
-        hinges.forEach(function (h) { h.rotation.y = a; h.updateMatrixWorld(true); });
+        hinges.forEach(function (h) { h.rotation.y = a; h.updateMatrixWorld(true); shades(h, a > 0); });
       },
       bounds: function () {
         var h = hinges[0], c = Math.cos(h.rotation.y), s = Math.sin(h.rotation.y);
@@ -2150,13 +2294,14 @@
     return door;
   }
 
-  function home(kind, paintIndex) {
+  /* bay: the side of the door a bay window is wanted on, -1 or 1, or 0 */
+  function home(kind, paintIndex, bay) {
     var plan = HOMES[kind] || HOMES.cottage;
     var paint = plan.paints[(paintIndex || 0) % plan.paints.length];
     /* one set for all the houses of this kind and paint */
     var maps = paint.maps || (paint.maps = homeMaps(plan, paint));
     var lod = buildingLOD('home', function (band) {
-      return homeLevel(HOMES[kind] ? kind : 'cottage', plan, paint, maps, band);
+      return homeLevel(HOMES[kind] ? kind : 'cottage', plan, paint, maps, band, bay);
     });
     neutralUndersides(lod);
     lod.userData.frontDoor = doorControl(lod, plan);
@@ -2164,7 +2309,7 @@
     return lod;
   }
 
-  function homeLevel(kind, plan, paint, maps, band) {
+  function homeLevel(kind, plan, paint, maps, band, bay) {
     var g = new THREE.Group();
     g.name = 'home-' + kind;
     var F = HOME_FLOOR, top = F + HOME_WALL;
@@ -2362,6 +2507,7 @@
     }
 
     /* ---- walls ---- */
+    var fitted = bay && plan.bays ? plan.bays[bay < 0 ? 0 : plan.bays.length - 1] : -1;
     var n = plan.outline.length;
     for (var i = 0; i < n; i++) {
       var p = plan.outline[i], q = plan.outline[(i + 1) % n];
@@ -2378,6 +2524,10 @@
         var u = along(w[0], w[1]);
         if (u === null) return;
         holes.push({ u0: u - w[2] / 2, u1: u + w[2] / 2, y0: F + w[4], y1: F + w[4] + w[3] });
+        if (k === fitted) {
+          bayOn(g, at(w[0], w[1]), w[2], F + w[4], F + w[4] + w[3], wallMat, trimMat, roofMat);
+          return;
+        }
         windowOn(at(w[0], w[1]), w[2], w[3], F + w[4],
           kind === 'cottage' && w[1] === plan.front.z ? 'flowers' : '');
       });
@@ -2542,6 +2692,7 @@
     g.userData.wallHeight = HOME_WALL;
     g.userData.wallFinish = brickWall ? 'brick' : paint.batten ? 'batten' : 'lap';
     g.userData.wallColour = paint.brick || paint.wall;
+    g.userData.construction = { walls: brickWall ? 'masonry' : 'timber' };
     g.userData.trimColour = paint.trim;
     g.userData.roofColour = paint.roof;
     g.userData.chimneys = chimneys;
@@ -2565,7 +2716,7 @@
     /* for models/residential-detail.js */
     kit: { mat: mat, matte: matte, box: box, prep: prep, makeCanvas: makeCanvas, texFrom: texFrom,
       merge: mergeStaticParts, glaze: glaze,
-      plane: facePlane, door: frontDoor, doorControl: doorControl, canvas: makeCanvas, texture: texFrom, lod: buildingLOD, undersides: neutralUndersides, lit: litShader },
+      plane: facePlane, door: frontDoor, doorControl: doorControl, canvas: makeCanvas, texture: texFrom, lod: buildingLOD, atBand: atBand, undersides: neutralUndersides, lit: litShader },
     setNight: setNight
   };
 })();
