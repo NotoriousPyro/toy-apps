@@ -5,20 +5,25 @@
  *   now would leave the muzzle and burst; tank-drive.js feeds them.
  *
  * Two reticles, distinct and independent — nothing snaps to anything:
- * - the centre sight, a fixed crosshair at the screen centre: where the
- *   camera looks. Built here, shown by css while body.in-tank.
+ * - the centre sight, a small crosshair near the screen centre: where the
+ *   camera looks. It leads a fine move of the mouse or a finger by a few
+ *   pixels and settles back to the middle, so the hand sees its own
+ *   adjustment before the camera has followed. Built here, shown by css
+ *   while body.in-tank.
  * - the impact sight, a ring in the world where the gun currently points
  *   (the shell's predicted burst), plus an edge cue — an arrow at the
  *   screen edge pointing to it — whenever that point is off-screen.
  *
  * Classic script, self-registers on window.RC, touches THREE only inside
  * function bodies. One ring and two small elements: nothing per frame
- * but a projection and a style write while the impact is off-screen. */
+ * but a projection and a style write. */
 window.RC = window.RC || {};
 RC.tankSights = (function () {
   'use strict';
 
   var centre = null, cue = null, ring = null, shown = false;
+  /* pixels the centre sight leads a move by, and how fast it settles back */
+  var lead = { x: 0, y: 0 }, LEAD = 0.5, LEAD_MAX = 18, LEAD_EASE = 9;
 
   function build() {
     centre = document.createElement('div');
@@ -43,11 +48,21 @@ RC.tankSights = (function () {
   function show(on) {
     if (!centre) build();
     shown = on;
+    lead.x = lead.y = 0;
+    centre.style.transform = '';
     if (on) RC.core.scene.add(ring);
     else {
       RC.core.scene.remove(ring);
       cue.classList.remove('on');
     }
+  }
+
+  /* a move of the mouse or a finger: the sight leads it by a few pixels.
+     camera.js feeds the same deltas that turn the view. */
+  function nudge(dx, dy) {
+    if (!shown) return;
+    lead.x = Math.max(-LEAD_MAX, Math.min(LEAD_MAX, lead.x + dx * LEAD));
+    lead.y = Math.max(-LEAD_MAX, Math.min(LEAD_MAX, lead.y + dy * LEAD));
   }
 
   /* where a world point projects on the screen: on it, or the way to it.
@@ -62,7 +77,13 @@ RC.tankSights = (function () {
   }
 
   function update(dt, view) {
-    if (!shown || !view || !view.to) return;
+    if (!shown) return;
+    /* the lead settles back to the middle once the hand rests */
+    var k = Math.exp(-dt * LEAD_EASE);
+    lead.x = Math.abs(lead.x * k) < 0.05 ? 0 : lead.x * k;
+    lead.y = Math.abs(lead.y * k) < 0.05 ? 0 : lead.y * k;
+    centre.style.transform = 'translate(' + lead.x.toFixed(1) + 'px, ' + lead.y.toFixed(1) + 'px)';
+    if (!view || !view.to) return;
     var camera = view.camera;
     camera.updateMatrixWorld();
     ring.position.copy(view.to);
@@ -83,5 +104,5 @@ RC.tankSights = (function () {
     cue.classList.add('on');
   }
 
-  return { update: update, show: show };
+  return { update: update, show: show, nudge: nudge };
 })();

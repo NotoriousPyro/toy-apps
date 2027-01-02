@@ -265,12 +265,22 @@ RC.world = (function () {
        only those vertices, still well behind the 0.1 m near plane. */
     var survey;
     W.lawnSurvey = function () { return survey || (survey = lawnMap()); };
+    /* Lush to dry, worn to earth by the road, darker where paved over: one
+       colouring for the ground and the blades that stand on it. Needs the
+       survey's texel in `turf`. */
+    W.lawnTint = [
+      'float dry = smoothstep(0.26, 0.75, turf.g);',
+      'float wear = turf.r * (0.28 + 0.55 * dry);',
+      'vec3 tint = mix(vec3(0.62,0.50,0.72), vec3(1.25,0.70,0.90), dry);',
+      'diffuseColor.rgb *= mix(tint, vec3(1.80,0.45,0.66), wear) * (1.0 - 0.52 * turf.b);'
+    ].join('\n');
     mat.onBeforeCompile = function (shader) {
       if (RC.core && RC.core.renderer && !RC.core.renderer.shadowMap.enabled) {
         shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>',
           '#include <project_vertex>\n' +
           'if (abs(gl_Position.w) < 0.0001) gl_Position = projectionMatrix * vec4(mvPosition.xy, -0.001, 1.0);');
       }
+      if (RC.gardenPools) RC.gardenPools.cut(shader);
       if (!mat.map) return;
       /* First compile follows road and house placement. The plane spans
          4800 m, past what a pilot at the edge of the flight area sees,
@@ -285,13 +295,12 @@ RC.world = (function () {
           /* Don't stretch the outermost texels across the backdrop. */
           'vec2 border = abs(lawnUV - 0.5);',
           'turf = mix(turf, vec3(0.0, 0.5, 0.0), smoothstep(0.46, 0.5, max(border.x, border.y)));',
-          'float dry = smoothstep(0.26, 0.75, turf.g);',
-          'float wear = turf.r * (0.28 + 0.55 * dry);',
-          'vec3 tint = mix(vec3(0.52,0.48,0.52), vec3(1.32,0.72,0.48), dry);',
-          'diffuseColor.rgb *= mix(tint, vec3(1.85,0.43,0.59), wear) * (1.0 - 0.52 * turf.b);'
+          W.lawnTint
         ].join('\n'));
     };
-    var ground = new THREE.Mesh(new THREE.PlaneGeometry(4800, 4800, 128, 128), mat);
+    var shape = RC.roadMesh && RC.roadProfile && RC.roadProfile.init(W.graph) ?
+      RC.roadMesh.terrain(4800, 128) : new THREE.PlaneGeometry(4800, 4800, 128, 128);
+    var ground = new THREE.Mesh(shape, mat);
     /* Tessellated: a single 2-triangle quad interpolates depth across its
        whole span, which beats the road ribbons (y=0.02) at grazing
        angles and flickers grass through the asphalt in the distance. */
@@ -473,60 +482,105 @@ RC.world = (function () {
 
   /* ---------------- init ---------------- */
 
-  function init(s) {
-    if (built) return;
-    built = true;
-    W.scene = s;
-    W.root = new THREE.Group();
-    W.root.name = 'world';
-    W.graph = (RC.data && RC.data.graph) || null;
-    computeStart();
-    applyAtmosphere();
-    buildSky();
-    buildGround();
-    var roadsGroup = null;
-    if (W.graph && RC.roads && typeof RC.roads.build === 'function') {
-      prepGraph();
-      roadsGroup = RC.roads.build(W.graph);
-      markings.textureRoads(roadsGroup);
-      W.root.add(roadsGroup);
-      buildSegments(roadsGroup);
-      buildWalk();
-      if (RC.models && RC.models.decals &&
-          typeof RC.models.decals.intersectionMarkings === 'function') {
-        W.intersectionMarks = RC.models.decals.intersectionMarkings();
-      }
-      markings.buildMarkings(roadsGroup);
-      markings.batchRoads(roadsGroup);
-      signals.buildTrafficLights();
-      street.buildGuardrails();
-      street.buildGantries();
-      street.buildBarriers();
-      street.buildStreetlights();
-      placement.buildParkedCars();
-    }
-    hills.buildBackdrop();
-    placement.buildPlacements();
-    placement.buildGuardedExtras();
+  var pending = null;   /* what is left of a town half built */
+
+  /* The town in stages, in the order they depend on each other. */
+  function stages() {
+    var roadsGroup = null, roaded = false;
+    function roads(fn) { return function () { if (roaded) return fn(); }; }
+    return RC.startupWork.stages([
+      ['Shaping the land', function () {
+        W.root = new THREE.Group();
+        W.root.name = 'world';
+        W.graph = (RC.data && RC.data.graph) || null;
+        computeStart();
+        applyAtmosphere();
+        buildSky();
+        buildGround();
+        roaded = !!(W.graph && RC.roads && typeof RC.roads.build === 'function');
+      }],
+      ['Laying the roads', roads(function () {
+        prepGraph();
+        roadsGroup = RC.roads.build(W.graph);
+      })],
+      /* the pavements, before they are merged, onto the sloping land */
+      ['Fitting the roads to the land', roads(function () {
+        if (RC.roadMesh) return RC.roadMesh.drapeWork(roadsGroup);
+      })],
+      ['Surfacing the roads', roads(function () {
+        markings.textureRoads(roadsGroup);
+        W.root.add(roadsGroup);
+        buildSegments(roadsGroup);
+        buildWalk();
+      })],
+      ['Painting road markings', roads(function () {
+        if (RC.models && RC.models.decals &&
+            typeof RC.models.decals.intersectionMarkings === 'function') {
+          W.intersectionMarks = RC.models.decals.intersectionMarkings();
+        }
+        markings.buildMarkings(roadsGroup);
+        markings.batchRoads(roadsGroup);
+      })],
+      ['Putting up lights, rails and signs', roads(function () {
+        signals.buildTrafficLights();
+        street.buildGuardrails();
+        street.buildGantries();
+        street.buildBarriers();
+        street.buildStreetlights();
+      })],
+      ['Parking cars', roads(function () { return placement.buildParkedCars(); })],
+      ['Raising the hills', function () { hills.buildBackdrop(); }],
+      ['Building houses, shops and gardens', function () { return placement.buildPlacements(); }],
+      ['Building the airport and landmarks', function () { return placement.buildGuardedExtras(); }],
+      ['Settling the town onto the land', function () {
+        if (RC.roadMesh) return RC.roadMesh.drapeWork(W.root, roadsGroup);
+      }],
+      ['Opening the town', open]
+    ]);
+  }
+
+  function open() {
+    placement.settleParked();
     if (W.scene) {
       W.scene.add(W.root);
       /* Band assignment rides the render itself: once per rendered
          frame, with the exact camera the renderer is about to use. */
       W.scene.onBeforeRender = function (renderer, sc, camera) {
         hills.updateBackdropBatch(camera);
-        hills.updateMenuNature(camera);
         grass.update(sc, camera);
         signals.updateTrafficLightBatches(camera);
         street.updateStreetlightBatch(camera);
         RC.sceneryQuality.before(camera);
+        RC.blockBatches.before(camera);
+        if (camera === RC.camera.camera) RC.lotResources.update(camera);
       };
-      W.scene.onAfterRender = RC.sceneryQuality.after;
+      W.scene.onAfterRender = function () {
+        RC.blockBatches.after();
+        RC.sceneryQuality.after();
+      };
     }
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(tick);
   }
 
+  /* The town built a piece at each call of next(); the same work whoever asks
+     again, so that it is built once. */
+  function initWork(s) {
+    if (!built) {
+      built = true;
+      W.scene = s;
+      pending = stages();
+    }
+    return pending;
+  }
+
+  /* all of it now, or what is left of it */
+  function init(s) {
+    RC.startupWork.run(initWork(s));
+  }
+
   return {
     init: init,
+    initWork: initWork,
     startPose: startPose,
     nearestRoad: nearestRoad,
     /* the drawn centre lines, [{ ax, az, bx, bz, cls, edge: [a, b] }] */

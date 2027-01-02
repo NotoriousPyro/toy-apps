@@ -319,6 +319,14 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
 }
 .controls-overlay { z-index: 30; }
 .lan-overlay { z-index: 45; }
+.lan-players { list-style: none; margin: 0; padding: 0; text-align: left; display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 2px 14px; }
+.lan-players li { display: flex; justify-content: space-between; gap: 8px; padding: 4px 8px;
+  background: rgba(151, 176, 194, 0.1); border-radius: 6px; overflow-wrap: anywhere; }
+.lan-players small { opacity: 0.7; white-space: nowrap; }
+.lan-players-held { position: fixed; inset: 0; z-index: 35; display: flex; align-items: center;
+  justify-content: center; pointer-events: none; }
+.lan-players-held .menu-box { width: min(680px, 86vw); max-height: 76vh; overflow-y: auto; }
 .lan-overlay .menu-box { overflow-y: auto; }
 .lan-overlay .menu-box > * { flex-shrink: 0; }
 .lan-code { width: 100%; resize: none; font: 11px monospace; word-break: break-all; padding: 6px;
@@ -930,7 +938,8 @@ body.inside-home .hud > .shop-msg { top: 25%; }
   #trip-map { grid-row: 2; }
   #trip > header button { padding: 0 8px; }
 }
-#trip > header strong { min-width: 0; overflow-wrap: anywhere; }
+#trip > header { flex-wrap: wrap; justify-content: flex-end; }
+#trip > header strong { flex: 1 1 130px; min-width: 0; overflow-wrap: anywhere; }
 #trip > header button { flex: none; }
 
 /* On foot the weapon selector sits beside the cash and ammo readout. */
@@ -1315,4 +1324,73 @@ body.in-tank #tank-cue.on { display: block; }
 @media (max-height: 440px) and (min-width: 500px) {
   #pause-menu .menu-box { display: grid; grid-template-columns: 1fr 1fr; width: 440px; }
   #pause-menu .title, #btn-resume { grid-column: 1 / -1; }
+}
+
+/* Routine prompts share one compact left-edge area (js/hud-notices.js).
+   Important positions also cover separately mounted hints and inline toast
+   styles. The owner keeps display state; standby only hides the prompt that
+   lost this frame's priority/nearest-place choice. Interactive prompts never
+   receive these classes, and full menus keep their own accessible status. */
+.hud-notice {
+  position: fixed !important;
+  left: calc(env(safe-area-inset-left, 0px) + 12px) !important;
+  right: auto !important;
+  top: 42% !important;
+  bottom: auto !important;
+  transform: translateY(-50%) !important;
+  box-sizing: border-box !important;
+  width: max-content !important;
+  max-width: min(340px, calc(100vw - 32px)) !important;
+  margin: 0 !important;
+  padding: 6px 10px !important;
+  border: 1px solid rgba(151, 176, 194, 0.28) !important;
+  border-radius: 8px !important;
+  background: rgba(5, 12, 20, 0.86) !important;
+  color: #f0f4f8 !important;
+  font-family: inherit !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  line-height: 1.35 !important;
+  text-align: left !important;
+  white-space: pre-line !important;
+  overflow-wrap: anywhere !important;
+  pointer-events: none !important;
+  z-index: 11 !important;
+}
+.hud-notice-danger {
+  background: rgba(110, 20, 16, 0.94) !important;
+  border-color: rgba(255, 180, 160, 0.55) !important;
+  font-weight: 700 !important;
+}
+/* a panel stands on the left: the line goes to the other edge */
+.hud-notice.hud-notice-aside {
+  left: auto !important;
+  right: calc(env(safe-area-inset-right, 0px) + 12px) !important;
+  max-width: min(260px, 42vw) !important;
+}
+/* a phone has its Exit button at that edge */
+@media (max-width: 760px), (pointer: coarse) {
+  .hud-notice.hud-notice-aside { right: calc(env(safe-area-inset-right, 0px) + 84px) !important; }
+}
+/* upright and narrow, the panel takes the middle: the line goes above it */
+@media (max-width: 760px) and (orientation: portrait) {
+  .hud-notice.hud-notice-aside {
+    left: 8px !important;
+    right: auto !important;
+    top: 100px !important;
+    transform: none !important;
+    max-width: calc(100vw - 16px) !important;
+  }
+}
+.hud-notice-standby { visibility: hidden !important; }
+@media (max-width: 760px), (pointer: coarse) {
+  .hud-notice {
+    left: calc(env(safe-area-inset-left, 0px) + 8px) !important;
+    max-width: min(340px, calc(100vw - 96px)) !important;
+    padding: 5px 8px !important;
+    font-size: 12px !important;
+  }
+}
+@media (max-height: 500px) {
+  .hud-notice { top: 44% !important; }
 }

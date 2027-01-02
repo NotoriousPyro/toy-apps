@@ -113,6 +113,7 @@ RC.weaponWheel = (function () {
 
   function may() {
     return RC.player.state.mode === 'foot' && RC.weapons.state.equipped && RC.weapons.canAct() &&
+      !(RC.flight && RC.flight.active()) &&
       !(RC.arrest && RC.arrest.active);
   }
 

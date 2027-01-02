@@ -51,6 +51,7 @@ RC.roadblockLifetime = (function () {
     rb.z += a.z * step;
     rb.mesh.position.x = rb.x;
     rb.mesh.position.z = rb.z;
+    if (RC.parkedGround) RC.parkedGround.pose(rb.mesh);
   }
 
   return { open: open, removable: removable, due: due, room: room };

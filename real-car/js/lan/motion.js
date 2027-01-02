@@ -217,6 +217,39 @@ RC.lanMotion = (function () {
     });
   }
 
+  /* The town started over here and every door is back as built. The host's
+     town is the shared one, so he tells the others; a guest puts the doors
+     back the way the others still have them. */
+  function cleared() {
+    if (!RC.lan.id) return;
+    Object.keys(doors).forEach(function (key) {
+      var d = doors[key];
+      if (RC.lan.role === 'host') {
+        dirty[key] = [d[0], d[1], d[2], 0];
+        return;
+      }
+      var h = RC.homes.list.find(function (home) { return home.id === d[0]; });
+      if (h) set(h, d);
+    });
+  }
+
+  /* a friend's door as he has it, if this machine has built that floor */
+  function set(h, d) {
+    if (d[2] < 0) {
+      var front = h.shell.userData.frontDoor;
+      front.angle = front.maxAngle * d[3] / 100;
+      return;
+    }
+    var floor = floors(h)[d[1]], leaf = floor && floor.userData.doors[d[2]];
+    if (leaf) RC.interiorDoors.setRemote(h, floor.userData, leaf, d[3] / 100);
+  }
+
+  /* the others who are about on foot */
+  function walkers() {
+    return Object.keys(players).map(function (id) { return players[id]; })
+      .filter(function (w) { return w.m; });
+  }
+
   function occupied(h) {
     for (var id in players) if (players[id].m && players[id].room === h) return true;
     return false;
@@ -241,12 +274,7 @@ RC.lanMotion = (function () {
     }
     var key = d.slice(0, 3).join(':');
     doors[key] = d;
-    if (from !== RC.lan.id) {
-      if (d[2] < 0) {
-        var front = h.shell.userData.frontDoor;
-        front.angle = front.maxAngle * d[3] / 100;
-      } else if (leaf) RC.interiorDoors.setRemote(h, floor.userData, leaf, d[3] / 100);
-    }
+    if (from !== RC.lan.id) set(h, d);
     if (host) RC.lan.peers.forEach(function (id) {
       if (id !== from) RC.lan.send('leaf', d, id);
     });
@@ -355,6 +383,6 @@ RC.lanMotion = (function () {
     });
   }
 
-  return { stride: stride, restore: restore, occupied: occupied, init: init, update: update, sample: sample, clean: clean, door: door, place: place, ride: ride,
+  return { stride: stride, restore: restore, occupied: occupied, cleared: cleared, walkers: walkers, init: init, update: update, sample: sample, clean: clean, door: door, place: place, ride: ride,
     player: function (id) { return id === RC.lan.id ? local() : players[id] || null; } };
 })();

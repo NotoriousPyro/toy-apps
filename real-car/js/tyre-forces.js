@@ -8,6 +8,7 @@
  * override the family sedan. frontMu/rearMu allow a split surface, and
  * frontBias, drag (a factor) and recovery (of a rear slide) the car's kind.
  * stiffness (a factor) is how soon the fitted tyres build cornering force.
+ * rimMax (m/s) is the fastest the engine can turn a driven wheel.
  *
  * Returned speed, lateral and yawRate are ready for the next step. Move
  * heading by yaw radians. ax, ay are body accelerations from forces, not
@@ -18,6 +19,10 @@
 window.RC = window.RC || {};
 RC.tyreForces = (function () {
   'use strict';
+
+  /* a driven wheel may turn this much faster than the ground for SPIN_FREE
+     seconds and longer; past that the excess dies away over SPIN_EASE */
+  var SPIN_MPS = 1.5, SPIN_SHARE = 0.08, SPIN_FREE = 0.4, SPIN_EASE = 0.25, SPIN_FLARE = 12;
 
   function clamp(x, lo, hi) { return Math.max(lo, Math.min(hi, x)); }
   function resist(v, loss) { return Math.sign(v) * Math.max(0, Math.abs(v) - loss); }
@@ -31,7 +36,7 @@ RC.tyreForces = (function () {
   }
 
   function axle() {
-    return { loadN: 0, fx: 0, fy: 0, omega: 0, angle: 0, slip: 0, slipAngle: 0 };
+    return { loadN: 0, fx: 0, fy: 0, omega: 0, angle: 0, slip: 0, slipAngle: 0, spin: 0 };
   }
 
   function create() {
@@ -88,11 +93,7 @@ RC.tyreForces = (function () {
           x = along >= 0 ? Math.max(locked, x) : Math.min(locked, x);
         }
         x = clamp(x, -limit, limit);
-        var next = resist(rim + h * (motor - x) / wheelMass, h * brakeForce / wheelMass);
-        w.slip = (next - along) / reference;
         w.slipAngle = Math.atan2(cross, reference);
-        w.omega = next / radius;
-        w.angle += (rim + next) * 0.5 * h / radius;
 
         // Lateral compliance includes rotation about the mass centre.
         // At combined slip, braking or wheelspin consumes cornering grip.
@@ -101,7 +102,10 @@ RC.tyreForces = (function () {
         var corner = normal * (arm > 0 ? 11 : 17) * (input.stiffness || 1);
         var lateralMassInv = 1 / mass + arm * arm / inertia;
         var demand = -corner * w.slipAngle / (1 + h * corner * lateralMassInv / reference);
-        var available = Math.sqrt(Math.max(0, limit * limit - x * x));
+        /* A pulling wheel asks for both at once and shares the one limit
+           below; any other leaves to cornering what braking has not taken. */
+        var pulling = !lock && motor * x > 0;
+        var available = pulling ? limit : Math.sqrt(Math.max(0, limit * limit - x * x));
         // The heavily loaded outside front tyre scrubs sooner. Let
         // force taper past peak slip instead of adding yaw indefinitely.
         var scrub = clamp((Math.abs(w.slipAngle) - 0.13) / 0.22, 0, 1);
@@ -115,6 +119,26 @@ RC.tyreForces = (function () {
           available *= 1 - help * drift * Math.min(1, rear.loadN / (weight * (1 - share)));
         }
         var y = available ? available * Math.tanh(demand / available) : 0;
+        if (pulling) {
+          var over = Math.hypot(x, y) / (limit || 1);
+          if (over > 1) { x /= over; y /= over; }
+        }
+        var next = resist(rim + h * (motor - x) / wheelMass, h * brakeForce / wheelMass);
+        /* the limiter: the engine turns a wheel no faster than rimMax */
+        var top = input.rimMax;
+        if (motor && top) next = clamp(next, Math.min(-top, rim), Math.max(top, rim));
+        /* A spin may flare, but one that goes on is reined in to where the
+           tyre still pulls as hard, and the engine's revs with it. */
+        var excess = motor ? (next - along) * Math.sign(motor) : 0;
+        var grip = SPIN_MPS + SPIN_SHARE * Math.abs(along);
+        w.spin = excess > grip * 0.99 ? w.spin + h : Math.max(0, w.spin - 2 * h);
+        if (w.spin > SPIN_FREE) {
+          var allowed = grip + SPIN_FLARE * Math.exp((SPIN_FREE - w.spin) / SPIN_EASE);
+          if (excess > allowed) next = along + allowed * Math.sign(motor);
+        }
+        w.slip = (next - along) / reference;
+        w.omega = next / radius;
+        w.angle += (rim + next) * 0.5 * h / radius;
         // A locked wheel slides against its actual path. Even a rear
         // skid still opposes sideways motion as the car rotates.
         if (lock && next === 0) {

@@ -26,7 +26,13 @@ RC.data.inputMap = {
     brake: ['KeyS', 'ArrowDown'],
     steerLeft: ['KeyA', 'ArrowLeft'],
     steerRight: ['KeyD', 'ArrowRight'],
+    throttleUp: ['KeyW', 'ArrowUp'],      /* aircraft */
+    throttleDown: ['KeyS', 'ArrowDown'],
+    yawLeft: ['KeyQ'],                    /* aircraft rudder */
+    yawRight: ['KeyE'],
+    flaps: ['KeyG'],                      /* aircraft: up, half, full */
     camera: ['KeyZ'],
+    cameraDistance: ['KeyV'],   /* near or far chase view; wheel or pinch between */
     lookAround: ['PointerDrag'],
     enterExit: ['KeyF'],
     crouch: ['KeyC'],

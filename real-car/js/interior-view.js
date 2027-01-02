@@ -38,6 +38,12 @@ RC.interiorView = (function () {
     return over[kind];
   }
 
+  /* the wall over a shop's, shed's or garage's doorway */
+  function lintel(home) {
+    var door = home.front;
+    return [{ x0: door.x - 0.5, x1: door.x + 0.5, z0: door.z - 0.15, z1: door.z, bottom: 2.08 }];
+  }
+
   /* where the line a + u t enters (or leaves) the box, or Infinity if it
      passes it by */
   function entry(a, ux, uz, far, box, grow, leaving) {
@@ -75,7 +81,7 @@ RC.interiorView = (function () {
          up to this distance it still passes over the near edge */
       best = Math.min(best, Math.max(t, rise > 0 ? t * rise / above : 0));
     });
-    lintels(home.kind).forEach(function (box) {
+    (home.commercial || home.shell.userData.plan.outbuilding ? lintel(home) : lintels(home.kind)).forEach(function (box) {
       var under = floor + box.bottom - grow - a.y;
       if (rise <= under) return;         /* the camera is below it */
       var t = entry(a, ux, uz, far, box, grow);

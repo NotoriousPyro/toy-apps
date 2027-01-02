@@ -236,7 +236,14 @@ RC.fire = (function () {
   function stepParts(fire) {
     var q = RC.effectsQuality, off = q && !q.particles;
     var flames = off ? STILL : q ? q.count(fire.flames) : fire.flames;
-    var smoke = off ? STILL : q ? q.count(24) : 24;
+    var smoke = off ? STILL : q ? q.count(24) : 24, wide = 1;
+    if (fire.column && !off) {
+      var share = RC.smokeBudget.detail(fire.column, camera), whole = smoke;
+      flames = RC.smokeBudget.part(flames, share.flame, 10);
+      smoke = RC.smokeBudget.part(smoke, share.smoke, 4);
+      /* fewer puffs, each a little wider, so the column has no gaps */
+      if (smoke) wide = Math.min(1.5, Math.sqrt(whole / smoke));
+    }
     for (var n = 0; n < fire.parts.length; n++) {
       var p = fire.parts[n];
       if (p.i >= (p.kind === 'flame' ? flames : smoke)) {
@@ -252,6 +259,7 @@ RC.fire = (function () {
         p.mesh.material.blending = THREE.AdditiveBlending;
       }
       stepParticle(fire, p);
+      if (p.kind === 'smoke') p.mesh.scale.multiplyScalar(wide);
     }
   }
 
@@ -267,6 +275,11 @@ RC.fire = (function () {
       time: 0, group: new THREE.Group(), parts: []
     };
     fire.group.position.set(x, 0, z);
+    if (RC.smokeBudget) {
+      fire.column = RC.smokeBudget.column(true);
+      fire.column.x = x;
+      fire.column.z = z;
+    }
 
     var flameCount = fire.flames = 44 + Math.min(16, Math.round(s * 2));
     for (var i = 0; i < flameCount; i++) {
@@ -455,6 +468,7 @@ RC.fire = (function () {
   }
 
   function disposeFire(fire) {
+    if (fire.column) RC.smokeBudget.drop(fire.column);
     if (scene) scene.remove(fire.group);
     for (var p = 0; p < fire.parts.length; p++) {
       if (fire.parts[p].mesh) fire.parts[p].mesh.material.dispose();

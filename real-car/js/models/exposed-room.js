@@ -12,6 +12,8 @@
  *   opts.base   the height of the ground floor
  *   opts.real   true where the ground floor is the house's own furnished one
  *   opts.storey the height from floor to floor, 2.7 unless given
+ *   opts.laid   true where the building has real floors of its own: these
+ *               lie under them, and only the top storey gets a ceiling
  *   opts.bare   floors and torn edges only: no paint, no furniture */
 (function () {
   'use strict';
@@ -53,35 +55,42 @@
       if (bay.fallen) return;
       var open = SIDES.filter(function (side) {
         var other = opts.next(bay, side);
-        return other && other.fallen;
+        return other && (other.fallen || other.top !== bay.top);
       });
       if (!open.length) return;
       seed = 23 + bay.i * 131 + bay.j * 1777;
-      var is = {};
-      open.forEach(function (side) { is[side[0]] = true; });
       /* clear of the outer walls, right up to the break elsewhere */
       var x0 = bay.x0 + (opts.next(bay, SIDES[0]) ? 0 : 0.14), x1 = bay.x1 - (opts.next(bay, SIDES[1]) ? 0 : 0.14);
       var z0 = bay.z0 + (opts.next(bay, SIDES[2]) ? 0 : 0.14), z1 = bay.z1 - (opts.next(bay, SIDES[3]) ? 0 : 0.14);
       var cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, w = x1 - x0, d = z1 - z0;
-      for (var level = 0, y = opts.base; y + 1.4 < opts.top; level++, y += STOREY) {
+      var standing = bay.top == null ? Infinity : bay.top;
+      for (var level = 0, y = opts.base; level < standing && y + 1.4 < opts.top; level++, y += STOREY) {
+        var openAt = SIDES.filter(function (side) {
+          var other = opts.next(bay, side);
+          return other && (other.fallen || other.top != null && other.top <= level);
+        }), isAt = {};
+        openAt.forEach(function (side) { isAt[side[0]] = true; });
         var high = Math.min(STOREY - 0.22, opts.top - y), css = PAINT[(level + bay.i * 2 + bay.j) % PAINT.length];
         var own = opts.real && !level;        /* the real room is there */
         if (!own) {
           box(cx, y - 0.1, cz, w, 0.18, d, '#8d8578');
           box(cx, y + 0.005, cz, w, 0.03, d, level % 2 ? '#8b6540' : '#a27a4e');
-          box(cx, y + high + 0.02, cz, w, 0.04, d, '#dcd8ce', 1.5);
+          if (!opts.laid || y + STOREY + 1.4 >= opts.top) {
+            box(cx, y + high + 0.02, cz, w, 0.04, d, '#dcd8ce', 1.5);
+          }
           /* no paper left standing where the wall itself has gone */
           var lined = function (k) {
-            var wall = !level && bay.walls && bay.walls[k];
-            return !opts.bare && !is[k] && !(wall && wall.broken);
+            var walls = level ? bay.upper && bay.upper[level - 1] : bay.walls;
+            var wall = walls && walls[k];
+            return !opts.bare && !isAt[k] && !(wall && wall.broken);
           };
           if (lined('x0')) box(x0 + 0.03, y + high / 2, cz, 0.06, high, d, css, 0.86);
           if (lined('x1')) box(x1 - 0.03, y + high / 2, cz, 0.06, high, d, css, 0.86);
           if (lined('z0')) box(cx, y + high / 2, z0 + 0.03, w, high, 0.06, css, 0.72);
           if (lined('z1')) box(cx, y + high / 2, z1 - 0.03, w, high, 0.06, css, 0.72);
         }
-        open.forEach(function (side) { torn(side, y, high, own); });
-        if (!own && !opts.bare) furnish(open[0], y, level);
+        openAt.forEach(function (side) { torn(side, y, high, own); });
+        if (!own && !opts.bare && openAt.length) furnish(openAt[0], y, level);
       }
 
       /* the break: the wall's own thickness, ragged, and what carried it */

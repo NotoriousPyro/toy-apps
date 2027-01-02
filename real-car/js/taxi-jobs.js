@@ -206,7 +206,6 @@ RC.taxi = (function () {
     feel(0);
     empty = standing = 0;
     moved = false;
-    RC.satnav.start(state.place.id);
   }
 
   /* No ride and no offer any more. The passenger inside gets out. */
@@ -218,8 +217,6 @@ RC.taxi = (function () {
       state.person = RC.pedestrians.alight(look, spot.x, spot.z, c.heading - Math.PI / 2);
       t = 0;
       state.phase = 'leaving';
-      var s = RC.satnav.state;
-      if (s.target && s.target.id === state.place.id) RC.satnav.stop();
     } else {
       if (state.person) RC.pedestrians.release(state.person);
       if (door) swingDoor(false);
@@ -323,6 +320,10 @@ RC.taxi = (function () {
         state.person = null;
         state.phase = 'none';
       }
+    },
+    pickup: function () {
+      var p = state.phase === 'offer' && state.person;
+      return p ? { x: p.x, z: p.z, name: state.name } : null;
     },
     prompt: function () {
       if (state.phase === 'offer' && gap() < REACH * 2) {

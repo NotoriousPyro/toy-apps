@@ -25,20 +25,12 @@ RC.motorbike = (function () {
     brakeDecel: 10.5,
     steerLowSpeed: 2.0,
     steerHighSpeed: 0.75,
-    gears: [
-      { upAt: 7, ratio: 3.4 },
-      { upAt: 14, ratio: 2.3 },
-      { upAt: 22, ratio: 1.7 },
-      { upAt: 30, ratio: 1.3 },
-      { upAt: 40, ratio: 1.0 },
-      { upAt: 55, ratio: 0.82 }
-    ],
     bodyRoll: 0
   };
 
   var PROFILE_KEYS = [
     'mass', 'maxSpeed', 'accelCurve', 'brakeDecel',
-    'steerLowSpeed', 'steerHighSpeed', 'gears', 'bodyRoll'
+    'steerLowSpeed', 'steerHighSpeed', 'bodyRoll'
   ];
 
   var installed = false;

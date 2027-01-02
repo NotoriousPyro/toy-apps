@@ -182,9 +182,9 @@
       var y = Math.floor(i / 4 / size);
       var tone = (noise(x / 64, y / 64, 8, asphaltSeed) - 0.5) * 5 +
         (noise(x / 2, y / 2, 256, asphaltSeed + 17) - 0.5) * 20 + (random() - 0.5) * 26;
-      data[i] = 79 + tone;
-      data[i + 1] = 83 + tone;
-      data[i + 2] = 85 + tone;
+      data[i] = 52 + tone;
+      data[i + 1] = 54 + tone;
+      data[i + 2] = 58 + tone;
       data[i + 3] = 255;
     }
     context.putImageData(image, 0, 0);
@@ -226,17 +226,16 @@
     var canvas = makeCanvas(size);
     var context = canvas.getContext('2d');
     var random = randomSource(300);
-    noiseImage(context, size, [65, 110, 55], 42, 31, [0.75, 1.15, 0.65]);
-    for (var i = 0; i < 1000; i++) {
+    noiseImage(context, size, [66, 106, 55], 36, 31, [0.75, 1.15, 0.65]);
+    /* Short blades lying every way: all one way, they read as streaks. */
+    for (var i = 0; i < 1600; i++) {
       var x = random() * size;
       var y = random() * size;
-      var length = 3 + random() * 5;
-      var color = random() > 0.48 ? 'rgba(32,78,35,0.56)' : 'rgba(145,174,82,0.50)';
-      wrappedLine(context, size, x, y, x + (random() - 0.5) * 3, y - length, color, 0.70 + random() * 0.60);
-    }
-    for (var j = 0; j < 34; j++) {
-      wrappedCircle(context, size, random() * size, random() * size, 0.65 + random() * 0.75,
-        'rgba(224,215,137,0.38)');
+      var length = 2 + random() * 3;
+      var way = random() * Math.PI * 2;
+      var color = random() > 0.45 ? 'rgba(32,70,34,0.50)' : 'rgba(122,146,78,0.38)';
+      wrappedLine(context, size, x, y, x + Math.cos(way) * length, y + Math.sin(way) * length,
+        color, 0.70 + random() * 0.60);
     }
     var texture = finish(canvas, 'grass');
     /* Grass blades must stay fine at grazing (driving) angles: without

@@ -202,6 +202,54 @@ RC.models.characters = (function () {
   function crispMap(shader) {
     shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>',
       THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D( map, vMapUv, -2.0 )'));
+    finishes(shader);
+  }
+
+  /* Skin, hair and cloth are told apart by their colour on the colormap
+   * (before any dye), and each takes the light its own way. Weave and soft
+   * creases are drawn on the figure at rest, so they stay put on a limb that
+   * swings, and the weave fades out before it would shimmer. skinTone is the
+   * person's own, 1 for the painted one. */
+  function finishes(shader) {
+    shader.uniforms.skinTone = { value: new THREE.Vector3(1, 1, 1) };
+    shader.vertexShader = 'varying vec3 restAt;\n' + shader.vertexShader.replace(
+      '#include <begin_vertex>', '#include <begin_vertex>\nrestAt = position;');
+    shader.fragmentShader = [
+      'uniform vec3 skinTone; varying vec3 restAt;',
+      'float grain(vec3 p) {',
+      '  vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);',
+      '  vec4 n = dot(i, vec3(1.0, 57.0, 113.0)) + vec4(0.0, 1.0, 57.0, 58.0);',
+      '  vec4 a = fract(sin(n) * 43758.5453), b = fract(sin(n + 113.0) * 43758.5453);',
+      '  vec4 c = mix(a, b, f.z); vec2 d = mix(c.xz, c.yw, f.x);',
+      '  return mix(d.x, d.y, f.y) - 0.5;',
+      '}'
+    ].join('\n') + '\n' + shader.fragmentShader
+      .replace('#include <color_fragment>', [
+        'float isSkin = 0.0, isHair = 0.0;',
+        '#ifdef USE_MAP',
+        '{',
+        '  vec3 raw = pow(diffuseColor.rgb, vec3(1.0 / 2.2));',
+        '  float warm = raw.r / max(raw.g, 0.004);',
+        '  float hue = smoothstep(1.11, 1.18, warm) * (1.0 - smoothstep(1.7, 1.9, warm)) *',
+        '    smoothstep(0.04, 0.09, raw.r - raw.b);',
+        '  isSkin = hue * smoothstep(0.38, 0.48, raw.r);',
+        '  isHair = hue * (1.0 - smoothstep(0.30, 0.40, raw.r));',
+        '}',
+        '#endif',
+        '#include <color_fragment>'
+      ].join('\n'))
+      .replace('#include <roughnessmap_fragment>', [
+        '#include <roughnessmap_fragment>',
+        'roughnessFactor = mix(mix(0.94, 0.66, isSkin), 0.58, isHair);',
+        'float worn_ = 1.0 - max(isSkin, isHair);',
+        'float weave = grain(restAt * 160.0) * (1.0 - smoothstep(0.35, 0.9, length(fwidth(restAt)) * 160.0));',
+        'float crease = grain(restAt * vec3(13.0, 34.0, 13.0));',
+        'diffuseColor.rgb *= 1.0 + worn_ * (weave * 0.22 + crease * 0.20);',
+        'diffuseColor.rgb *= 1.0 + isHair * grain(restAt * vec3(240.0, 40.0, 240.0)) * 0.35;',
+        /* a little under the painted value, so a face in the sun keeps its shape */
+        'diffuseColor.rgb *= mix(vec3(1.0), skinTone * 0.92, isSkin);'
+      ].join('\n'))
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = 0.0;');
   }
 
   /* The green ground bounce overpowers the cream under a raised arm.

@@ -96,8 +96,9 @@ window.addEventListener('DOMContentLoaded', function () {
     range.step = 5;
     var scale = row('scale', 'Render scale', range);
     var effects = [['shadows', 'Shadows'], ['mirrors', 'Mirrors'], ['reflections', 'Reflections'],
-      ['spill', 'Light spill'], ['particles', 'Particles'], ['scenery', 'Scenery detail']].map(function (e) {
-      return row(e[0], e[1], select([['off', 'Off'], ['low', 'Low'], ['high', 'High']]));
+      ['spill', 'Light spill'], ['particles', 'Particles'], ['scenery', 'Scenery detail'], ['distance', 'Detail distance']].map(function (e) {
+      return row(e[0], e[1], select(e[0] === 'distance' ? [['off', 'Near'], ['low', 'Medium'], ['high', 'Far']] :
+        [['off', 'Off'], ['low', 'Low'], ['high', 'High']]));
     });
 
     function patch(name, value) {
@@ -126,7 +127,7 @@ window.addEventListener('DOMContentLoaded', function () {
         (live.scale < saved.scale ? ' · Auto uses ' + percent(live.scale) : '');
       effects.forEach(function (r) {
         r.control.value = saved[r.name];
-        r.now.textContent = live[r.name] === saved[r.name] ? '' : 'Auto uses ' + title(live[r.name]);
+        r.now.textContent = live[r.name] === saved[r.name] ? '' : 'Auto uses ' + r.control.querySelector('[value=' + live[r.name] + ']').textContent;
       });
       var fps = graphics.fps;
       rate.textContent = fps === null ? 'Frame rate: measuring…' :
@@ -201,6 +202,42 @@ window.addEventListener('DOMContentLoaded', function () {
     cheatNote.textContent = 'Weapons added for this round.';
   });
   cheatPanel.appendChild(grantWeapons);
+  var grantCash = button('cheat-cash', 'Add $1,000,000', function () {
+    var added = RC.cheats.addCash();
+    syncCheats();
+    if (!added) cheatNote.textContent = 'Your wallet cannot hold more.';
+    grantCash.focus();
+  });
+  /* a held Enter would press it again and again */
+  grantCash.addEventListener('keydown', function (event) { if (event.repeat) event.preventDefault(); });
+  cheatPanel.appendChild(grantCash);
+  var balance = document.createElement('p');
+  balance.id = 'cheat-balance';
+  balance.style.whiteSpace = 'pre-line';
+  balance.setAttribute('role', 'status');
+  cheatPanel.appendChild(balance);
+  /* the sky, applied as it is picked */
+  var weatherRow = document.createElement('label');
+  weatherRow.className = 'graphics-row';
+  var weatherName = document.createElement('span');
+  weatherName.textContent = 'Weather';
+  var weatherPick = document.createElement('select');
+  weatherPick.id = 'cheat-weather';
+  [['auto', 'Auto'], ['clear', 'Clear'], ['rain', 'Rain'], ['storm', 'Thunderstorm'], ['fog', 'Fog'],
+    ['snow', 'Snow']].forEach(function (mode) {
+    var option = document.createElement('option');
+    option.value = mode[0];
+    option.textContent = mode[1];
+    weatherPick.appendChild(option);
+  });
+  weatherPick.addEventListener('change', function () { RC.weatherChoice.set(weatherPick.value); });
+  /* arrows change the list, not the car */
+  weatherPick.addEventListener('keydown', function (event) {
+    if (event.code !== 'Escape') event.stopPropagation();
+  });
+  weatherRow.appendChild(weatherName);
+  weatherRow.appendChild(weatherPick);
+  cheatPanel.appendChild(weatherRow);
   /* the picker takes the switches' place inside the same card */
   var spawnOpen = button('cheat-spawn', 'Spawn…', function () { showSpawn(true); });
   cheatPanel.appendChild(spawnOpen);
@@ -229,15 +266,22 @@ window.addEventListener('DOMContentLoaded', function () {
       choice.control.textContent = choice.label + ' · ' + (on ? 'On' : 'Off');
     });
     grantWeapons.disabled = !editable;
+    weatherPick.disabled = !editable;
+    weatherPick.value = RC.weatherChoice.mode();
     spawnOpen.disabled = !editable;
-    cheatNote.textContent = editable ? 'Applies to this session.' : 'Only the LAN host can change cheats.';
+    grantCash.disabled = !editable;
+    balance.textContent = 'Your money: $' + RC.save.wallet().toLocaleString('en-US') +
+      (RC.save.held() ? '\nNot kept after you leave this town.' : '\nAdded money is saved.');
+    cheatNote.textContent = editable ? 'Cheat switches apply to this session.' :
+      RC.lan.dedicated ? 'Only the server’s owner can change cheats.' : 'Only the LAN host can change cheats.';
   }
 
   function showSpawn(on) {
     spawnList.hidden = !on;
     cheatTitle.textContent = on ? 'Spawn' : 'Cheats';
     choices.forEach(function (choice) { choice.control.hidden = on; });
-    grantWeapons.hidden = spawnOpen.hidden = on;
+    grantWeapons.hidden = spawnOpen.hidden = grantCash.hidden = balance.hidden = on;
+    weatherRow.style.display = on ? 'none' : '';
     if (!on) {
       syncCheats();
       return;

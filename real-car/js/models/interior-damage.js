@@ -213,6 +213,7 @@ RC.models.interiorDamage = (function () {
     if (home && home.upper) home.upper.forEach(function (room) { if (room) room.traverse(take); });
     var real = RC.buildingDamage.indoors(body);
     if (real) real.children.forEach(take);
+    if (RC.buildingStream) RC.buildingStream.ensure(body);
     body.children.forEach(function (o) { if (o.name === 'distant-rooms') take(o); });
     return list;
   }

@@ -5,12 +5,13 @@
  * goes back there if it is still empty.
  *
  * RC.warhead = { update(dt), tick(dt), use(), recover(), reset(), hide(),
- *   spawn(at, heading), reach(pos), state, cases, bombs, net,
+ *   spawn(at, heading, placed), reach(pos), state, cases, bombs, net,
  *   heard(msg, from), left(seat), ended(), tell(seat) }
  *   state  'carried' (he has one), 'armed' (one is ticking), 'vault' (the
  *          cradle holds one), 'lent' (a friend has one) or 'spent'
  *   spawn  puts a fresh, unarmed case on the ground (the host's or his own
- *          game only); reach is the prompt for taking one up
+ *          game only); placed marks an already checked ground spot in at;
+ *          reach is the prompt for taking one up
  * tick(dt) is the clocks alone, for when he cannot act: update(dt) includes it.
  * In a LAN game the host says who has what and sets them off; net(msg, seat)
  * is how that is said (lan/bunker.js). */
@@ -152,9 +153,9 @@ RC.warhead = (function () {
     tell();
   }
 
-  function spawn(at, heading) {
+  function spawn(at, heading, placed) {
     if (guest()) return false;
-    var p = before(at, heading);
+    var p = placed ? [at.x, at.y + 0.2, at.z, heading + Math.PI / 2] : before(at, heading);
     cases.push({ id: next++, at: p, mesh: model(p) });
     tell();
     return true;
@@ -195,6 +196,11 @@ RC.warhead = (function () {
     if (bombs.length) {
       var soonest = Math.min.apply(null, bombs.map(function (b) { return b.left; }));
       return 'WARHEAD ARMED: ' + Math.ceil(soonest) + ' s. GET FAR AWAY';
+    }
+    var ps = RC.player.state;
+    if (ps.mode === 'foot' && ps.pos && !RC.player.down) {
+      var near = reach(ps.pos);
+      if (near) return touch ? 'Tap Take to pick up the warhead' : near.hint;
     }
     if (!free) return '';
     if (RC.combatInput.heavy === 'warhead') {

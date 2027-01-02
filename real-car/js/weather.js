@@ -1,12 +1,16 @@
 /* Real Car — weather: long clear spells, and now and then rain, a
  * thunderstorm, fog or snow.
  *
- * RC.weather = { stateAt(seconds), update(seconds), time(), state }
+ * RC.weather = { stateAt(seconds), update(seconds), time(), state,
+ *                choose(mode), adopt(choice), choice() }
  *
  * The weather is a pure function of the shared clock (the day cycle's, which
  * a LAN host sends round), so every machine has the same sky. It does not
  * depend on the time of day: js/daycycle.js lays it over whatever light there
- * is. state is one object, changed in place:
+ * is. A weather chosen by hand (Settings, Cheats) comes on from what there was
+ * and stays; 'auto' goes back to the natural spells. The choice is its time on
+ * that clock and what the sky was then, so every machine agrees on it too.
+ * state is one object, changed in place:
  *   name        'clear', 'rain', 'storm', 'fog', 'snow' or 'transition'
  *   from, to    the spells it is between, blend 0..1 of the way
  *   intensity   0..1, how hard it rains, snows or how thick it lies
@@ -23,6 +27,11 @@ RC.weather = (function () {
   'use strict';
 
   var spells = [], random = 0x2f6b1d;
+  var MODES = ['auto', 'clear', 'rain', 'storm', 'fog', 'snow'];
+  var CHANGE = 8;          /* s of play for a chosen weather to come on */
+  var HARD = 0.85;         /* how hard a chosen weather comes down */
+  var SKEW = 10;           /* s a friend's clock may lag behind the host's */
+  var chosen = null;       /* { mode, at, from: { kind and the numbers } } */
   var state = {};
 
   function data() { return RC.data.atmosphere.weather; }
@@ -109,7 +118,7 @@ RC.weather = (function () {
     };
   }
 
-  function stateAt(t) {
+  function natural(t) {
     t = Math.max(0, t);
     var i = spellAt(t), s = spells[i], p = spells[i - 1] || s;
     var since = t - s.start;
@@ -135,12 +144,77 @@ RC.weather = (function () {
 
   var NO_FOG = 2e7, clock = 0;
 
+  var NUMBERS = ['near', 'haze', 'sun', 'overcast', 'x', 'z', 'intensity'];
+
+  function numbers(s) {
+    return { near: s.fog.near, haze: s.fog.far >= NO_FOG ? 0 : 1 / s.fog.far, sun: s.sun,
+      overcast: s.overcast, x: s.wind.x, z: s.wind.z, intensity: s.intensity };
+  }
+
+  function stateAt(t) {
+    if (!chosen) return natural(t);
+    var w = data().ground, from = chosen.from, mode = chosen.mode;
+    var since = Math.max(0, t - chosen.at), k = clamp(since / CHANGE);
+    var own = natural(t), to, kind, on;
+    if (mode === 'auto') {
+      kind = own.to;
+      to = numbers(own);
+      /* what lies or stands on the ground goes away by degrees */
+      var snow = Math.max(own.snow, from.snow - since / w.thaw);
+      var melt = Math.min(0.6, from.snow - snow) - Math.max(0, since - from.snow * w.thaw) / w.dry;
+      on = { snow: snow, wetness: Math.max(own.wetness, from.wet - since / w.dry, melt) };
+    } else {
+      kind = mode;
+      var s = { kind: mode, intensity: mode === 'clear' ? 0 : HARD, bearing: 0.9,
+        wet: from.wet, snow: from.snow, hold: Infinity, change: 0 };
+      to = values(s);
+      to.intensity = s.intensity;
+      on = ground(s, since);
+    }
+    var v = {};
+    NUMBERS.forEach(function (key) { v[key] = from[key] + (to[key] - from[key]) * k; });
+    var far = v.haze > 1 / NO_FOG ? 1 / v.haze : NO_FOG;
+    var done = k >= 1;
+    return {
+      name: !done ? 'transition' : mode === 'auto' ? own.name : mode,
+      from: !done ? from.kind : mode === 'auto' ? own.from : mode,
+      to: kind,
+      blend: !done ? k : mode === 'auto' ? own.blend : 0,
+      intensity: done && mode === 'auto' ? own.intensity : v.intensity,
+      fog: done && mode === 'auto' ? own.fog :
+        { near: far === NO_FOG ? NO_FOG / 2 : Math.min(v.near, far * 0.3), far: far },
+      sun: done && mode === 'auto' ? own.sun : v.sun,
+      overcast: done && mode === 'auto' ? own.overcast : v.overcast,
+      wind: done && mode === 'auto' ? own.wind : { x: v.x, z: v.z },
+      wetness: on.wetness,
+      snow: on.snow
+    };
+  }
+
+  function adopt(choice) {
+    chosen = choice;
+    update(clock);
+  }
+
+  /* from whatever the sky is doing now */
+  function choose(mode) {
+    if (MODES.indexOf(mode) < 0 || mode === (chosen ? chosen.mode : 'auto')) return;
+    var now = stateAt(clock), from = numbers(now);
+    from.kind = now.blend < 0.5 ? now.from : now.to;
+    from.wet = now.wetness;
+    from.snow = now.snow;
+    adopt({ mode: mode, at: clock, from: from });
+  }
+
   function update(t) {
     clock = t;
+    /* a new round starts the clock again: what was chosen is already there */
+    if (chosen && t < chosen.at - SKEW) chosen.at = t - CHANGE;
     return Object.assign(state, stateAt(t));
   }
 
   update(0);
 
-  return { stateAt: stateAt, update: update, time: function () { return clock; }, state: state };
+  return { stateAt: stateAt, update: update, time: function () { return clock; }, state: state,
+    choose: choose, adopt: adopt, choice: function () { return chosen; }, modes: MODES };
 })();

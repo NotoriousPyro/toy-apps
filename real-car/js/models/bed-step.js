@@ -10,7 +10,8 @@
  *                  hips follow the shoes, not the root
  *                  keep(spot, dx, dz), optional, may move spot.x/z so that
  *                  the shoe from spot-0.6d to spot+d stays clear of anything
- *                  flight is the optional tread frame from homes.stairAt
+ *                  flight is the optional tread frame from homes.stairAt or
+ *                  hospitalFloors.stairAt
  *   step.active    the legs are (still partly) posed here
  *   step.feet      two of { x, y, z, load } while active, under the soles;
  *                  load is 0 in the air (for bed-support.js update)
@@ -86,7 +87,7 @@ RC.models.bedStep = (function () {
       else along = (index - 0.5) * stair.run - 0.035 * face;
       spot.x = stair.x + along * stair.dx - across * stair.dz;
       spot.z = stair.z + along * stair.dz + across * stair.dx;
-      spot.y = stair.base + index * stair.rise;
+      spot.y = stair.height ? stair.height(index) : stair.base + index * stair.rise;
       return spot;
     }
 

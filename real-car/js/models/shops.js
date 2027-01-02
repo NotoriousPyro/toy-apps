@@ -6,6 +6,13 @@ RC.models.shops = (function () {
   'use strict';
 
   function cashAndCarry() {
+    /* an LOD like the other buildings: shop-access.js reads shell.levels */
+    var kit = RC.models.buildings && RC.models.buildings.kit;
+    if (kit && kit.lod) return kit.lod('cash-and-carry', buildRoot);
+    return buildRoot('full');
+  }
+
+  function buildRoot(band) {
     var root = new THREE.Group();
     root.name = 'cash-and-carry';
     root.userData.size = { x: 10, z: 8, height: 4.8 };
@@ -90,10 +97,40 @@ RC.models.shops = (function () {
     masonry.colorSpace = THREE.SRGBColorSpace;
     masonry.wrapS = masonry.wrapT = THREE.RepeatWrapping;
     masonry.repeat.set(3, 2);
-    var walls = box(root, 10, 4.35, 8,
-      new THREE.MeshLambertMaterial({ map: masonry }), 0, 2.175, 0);
-    walls.castShadow = true;
-    box(root, 10.04, 0.45, 8.04, sill, 0, 0.225, 0);
+    /* the walls are hollow now: slabs around a room, with a real door
+       opening and a window beside it */
+    function slab(w, h, d, mat, x, yBottom, z) { return box(root, w, h, d, mat, x, yBottom + h / 2, z); }
+    function wallMat(faceW, h) {
+      var t = masonry.clone();
+      t.needsUpdate = true;
+      t.repeat.set(Math.max(1, Math.round(3 * faceW / 10)), Math.max(1, Math.round(2 * h / 4.35)));
+      return new THREE.MeshLambertMaterial({ map: t });
+    }
+    function wall(w, h, d, x, yBottom, z, faceW) {
+      var m = slab(w, h, d, wallMat(faceW || w, h), x, yBottom, z);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      return m;
+    }
+    wall(0.3, 4.35, 8, -4.85, 0, 0, 8);              /* left */
+    wall(0.3, 4.35, 8, 4.85, 0, 0, 8);               /* right */
+    wall(9.4, 4.35, 0.3, 0, 0, -3.85, 9.4);          /* back */
+    wall(7.87, 4.35, 0.15, -1.065, 0, 3.925, 7.87);  /* front, left of the door */
+    wall(0.96, 2.19, 0.15, 3.35, 2.16, 3.925, 0.96); /* over the door */
+    wall(1.17, 1.0, 0.15, 4.415, 0, 3.925, 1.17);    /* front right, under the window */
+    wall(1.17, 2.05, 0.15, 4.415, 2.3, 3.925, 1.17); /* front right, over the window */
+    wall(0.32, 1.3, 0.15, 3.99, 1.0, 3.925, 0.32);   /* window left post */
+    wall(0.15, 1.3, 0.15, 4.925, 1.0, 3.925, 0.15);  /* window right post */
+    /* the base course outside, interrupted at the door, and the floor inside */
+    box(root, 7.89, 0.45, 0.06, sill, -1.065, 0.225, 4.03);
+    box(root, 1.19, 0.45, 0.06, sill, 4.425, 0.225, 4.03);
+    box(root, 10.04, 0.45, 0.06, sill, 0, 0.225, -4.03);
+    box(root, 0.06, 0.45, 8, sill, -5.03, 0.225, 0);
+    box(root, 0.06, 0.45, 8, sill, 5.03, 0.225, 0);
+    box(root, 9.4, 0.08, 7.55, cream, 0, 0.04, 0.075);
+    /* the window beside the door, glass both ways */
+    box(root, 0.7, 1.3, 0.03, glass, 4.5, 1.65, 3.925);
+    box(root, 0.8, 0.06, 0.3, sill, 4.5, 0.97, 3.9);
     box(root, 10.26, 0.42, 8.26, roof, 0, 4.59, 0);
     box(root, 10.16, 0.1, 8.16, brass, 0, 4.29, 0);
     box(root, 1.35, 0.52, 0.91, sill, -2.7, 5.06, -2.3);
@@ -110,11 +147,6 @@ RC.models.shops = (function () {
     canopy.rotation.x = 0.12;
     box(front, 9.36, 0.16, 0.12, brass, 0, 3.06, 0.95);
 
-    box(front, 1.85, 2.9, 0.24, trim, 3.35, 1.45, 0.015);
-    box(front, 1.39, 2.07, 0.05, black, 3.35, 1.55, 0.15);
-    box(front, 1.26, 1.92, 0.023, glass, 3.35, 1.55, 0.19);
-    box(front, 1.39, 0.095, 0.08, trim, 3.35, 1.16, 0.19);
-    box(front, 0.062, 0.34, 0.13, brass, 3.84, 1.11, 0.25);
     box(front, 1.98, 0.076, 0.58, sill, 3.35, 0.038, 0.25);
     box(root, 2.08, 2.66, 0.09, sill, 2.7, 1.33, -4.015);
     box(root, 1.85, 2.47, 0.08, roof, 2.7, 1.29, -4.07);
@@ -126,6 +158,39 @@ RC.models.shops = (function () {
     }
     box(root, 0.07, 0.23, 0.16, brass, 1.98, 1.1, -4.11);
     mergePlain(root);
+
+    /* plaster on the inside of the front wall: the brick stays outside */
+    /* lit a little of its own: the sun never reaches it */
+    var plaster = new THREE.MeshLambertMaterial({ color: 0xe2ded2, emissive: 0x55534c });
+    slab(7.57, 3.9, 0.02, plaster, -0.915, 0, 3.84);
+    slab(0.96, 1.74, 0.02, plaster, 3.35, 2.16, 3.84);
+    slab(0.87, 1.0, 0.02, plaster, 4.265, 0, 3.84);
+    slab(0.87, 1.6, 0.02, plaster, 4.265, 2.3, 3.84);
+    slab(0.32, 1.3, 0.02, plaster, 3.99, 1.0, 3.84);
+
+    /* the way in: a hinged leaf in the front wall, and the room behind it.
+       The leaf is added after mergePlain so it stays free to swing. */
+    var plan = { commercial: true, floorY: 0.08, front: { x: 3.35, z: 4 }, stairs: null, doors: [],
+      windows: [[4.5, 4, 0.7, 1.3, 1.0]],
+      outline: [[-5, 4], [5, 4], [5, -4], [-5, -4]] };
+    var kit = RC.models.buildings && RC.models.buildings.kit;
+    if (kit) {
+      var hinge = kit.door(plan, { trim: '#e0c89d', door: '#214637', plain: true }, null, band,
+        function (w, h, d, material, x, y, z) { root.add(kit.box(w, h, d, material, x, y, z)); });
+      root.add(hinge);
+    }
+    root.userData.premises = {
+      trade: 'CASH & CARRY',
+      plan: plan,
+      jambs: [
+        { x0: -5, x1: -4.7, z0: -4, z1: 4 },
+        { x0: 4.7, x1: 5, z0: -4, z1: 4 },
+        { x0: -4.7, x1: 4.7, z0: -4, z1: -3.7 },
+        { x0: -5, x1: 2.87, z0: 3.85, z1: 4 },
+        { x0: 3.83, x1: 5, z0: 3.85, z1: 4 }
+      ],
+      room: { x0: -4.7, x1: 4.7, z0: -3.7, z1: 3.85, height: 3.9, corner: 0 }
+    };
     return root;
   }
 

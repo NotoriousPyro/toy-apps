@@ -5,6 +5,7 @@
  * map (either may be left out), for the driving code and for previews:
  *   grip, grass   tyre friction on the road and on grass (1 = stock)
  *   stiffness     how soon the tyres build cornering force
+ *   wet, snow     the tyres' share of the road's grip in weather
  *   turnIn        yaw inertia: under 1 turns in quicker
  *   front, rear   ride height, metres from stock
  *   spring, damping, roll   body springs, their damping, roll angle
@@ -16,9 +17,10 @@ RC.tuningChassis = (function () {
 
   /* A softer road tyre holds grass better than a race compound. */
   var TYRES = {
-    'tyres-road': { grip: 1.05, grass: 1.04, stiffness: 1.08 },
-    'tyres-sports': { grip: 1.12, grass: 0.95, stiffness: 1.22 },
-    'tyres-race': { grip: 1.22, grass: 0.78, stiffness: 1.45 }
+    'tyres-road': { grip: 1.05, grass: 1.04, stiffness: 1.08, wet: 1.08, snow: 1.15 },
+    'tyres-sports': { grip: 1.12, grass: 0.95, stiffness: 1.22, wet: 0.98, snow: 0.85 },
+    /* nearly no tread: fast when dry, and only then */
+    'tyres-race': { grip: 1.22, grass: 0.78, stiffness: 1.45, wet: 0.75, snow: 0.6 }
   };
   /* Where each kit starts; the settings are on top of it. */
   var KITS = {
@@ -28,7 +30,7 @@ RC.tuningChassis = (function () {
   var CG_HEIGHT = 0.55;
 
   function of(parts, settings) {
-    var tyre = TYRES[parts && parts.tyres] || { grip: 1, grass: 1, stiffness: 1 };
+    var tyre = TYRES[parts && parts.tyres] || { grip: 1, grass: 1, stiffness: 1, wet: 1, snow: 1 };
     var kit = KITS[parts && parts.suspension];
     var set = kit && settings || {};
     function share(key) { return kit ? kit[key] * (set[key] || 1) : 1; }
@@ -42,6 +44,9 @@ RC.tuningChassis = (function () {
       grip: tyre.grip * (1 + 0.04 * (bars - 1)),
       grass: tyre.grass * (1 - 0.15 * Math.max(0, spring - 1)),
       stiffness: tyre.stiffness,
+      /* how much of their grip they keep on water and on snow */
+      wet: tyre.wet,
+      snow: tyre.snow,
       /* a nose lower than the tail turns in quicker */
       turnIn: (1 + 1.5 * (front - rear)) / (1 + 0.15 * (bars - 1) + 0.1 * (spring - 1)),
       front: front,

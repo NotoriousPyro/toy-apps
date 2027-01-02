@@ -579,9 +579,7 @@
       c.block('metal', DARK, b[0] - 0.02, b[0] + 0.1, 0, DOOR, f - T - 0.02, f + 0.04);
       c.block('metal', DARK, b[1] - 0.1, b[1] + 0.02, 0, DOOR, f - T - 0.02, f + 0.04);
       c.block('metal', DARK, b[0], b[1], DOOR - 0.12, DOOR + 0.02, f - T - 0.02, f + 0.04);
-      if (n === 2) {
-        closedDoor(c, mid, w - 0.2);
-      } else {
+      if (n !== 2) {
         /* the door hangs open under the roof: its lowest section still shows */
         c.box('metal', 0xd8d6cd, w - 0.2, 0.34, 0.06, mid, DOOR - 0.27, f - 0.2);
         c.box('metal', DARK, w - 0.2, 0.04, 0.08, mid, DOOR - 0.45, f - 0.2);
@@ -654,7 +652,9 @@
     frame(-9.55, -7.25, 0.75, 2.75, 0.07);
     c.block('metal', DARK, -7.25, -7.05, 0, 2.75, z - 0.07, z + 0.07);
     frame(-7.05, -5.7, 2.2, 2.75, 0.06);
-    frame(-7.05, -5.7, 0.02, 2.2, 0.11);
+    /* posts either side of the door, whose leaf swings (officeDoor) */
+    frame(-7.05, -6.84, 0.02, 2.2, 0.05);
+    frame(-5.92, -5.7, 0.02, 2.2, 0.05);
     c.size(MIDDLE);
     c.box('metal', DARK, 0.05, 1.9, 0.06, -8.4, 1.75, z);
     c.box('metal', 0xb9b4a6, 2.5, 0.08, 0.26, -8.4, 0.75, FRONT + 0.06);
@@ -662,11 +662,61 @@
     c.sheet('sign', WHITE, 1.6, 0.39, -6.38, 3.1, FRONT + 0.03, 0, 0, 0, 'office');
     c.box('metal', DARK, 1.7, 0.48, 0.03, -6.38, 3.1, FRONT + 0.01);
     c.size(SMALL);
-    c.rod('metal', STEEL, 0.018, 0.9, -6.86, 1.1, z + 0.12);
-    [0.7, 1.5].forEach(function (y) { c.rod('metal', STEEL, 0.014, 0.1, -6.86, y, z + 0.08, Math.PI / 2); });
     c.box('metal', STEEL, 0.4, 0.06, 0.06, -5.98, 2.13, z + 0.08);
     c.sheet('art', WHITE, 0.33, 0.44, -6.3, 1.45, z + 0.012, 0, 0, 0, 'hours');
     c.sheet('sign', WHITE, 0.8, 0.36, -8.95, 2.35, z - 0.06, 0, 0, 0, 'open');
+  }
+
+  function officeDoor() {
+    var hinge = new THREE.Group(), frame = new THREE.MeshStandardMaterial({ color: DARK, roughness: 0.6 });
+    var pane = new THREE.MeshStandardMaterial({ color: 0x8fb4c4, transparent: true, opacity: 0.25,
+      depthWrite: false, roughness: 0.1 });
+    var steel = new THREE.MeshStandardMaterial({ color: STEEL, roughness: 0.35, metalness: 0.6 });
+    function part(w, h, d, m, x, y, z) {
+      var mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+      mesh.position.set(x, y, z);
+      hinge.add(mesh);
+    }
+    hinge.name = 'front-door';
+    hinge.position.set(-6.841, FLOOR, FRONT - 0.12);
+    [0.05, 0.872].forEach(function (x) { part(0.1, 2.16, 0.05, frame, x, 1.09, 0); });
+    [0.08, 2.12].forEach(function (y) { part(0.92, 0.12, 0.05, frame, 0.461, y, 0); });
+    part(0.74, 1.94, 0.012, pane, 0.461, 1.1, 0);
+    [-0.06, 0.06].forEach(function (z) { part(0.04, 0.7, 0.04, steel, 0.78, 1.1, z); });
+    return hinge;
+  }
+
+  /* The third bay's door rolls up for somebody who comes to it on foot. It
+     still stops cars (walls), so only a person brings it up. */
+  function rollerDoor(c) {
+    var built = collector();
+    closedDoor(built, (BAYS[2][0] + BAYS[2][1]) / 2, BAYS[2][1] - BAYS[2][0] - 0.2);
+    var levels = [SMALL, MIDDLE, BIG].map(function (size) { return built.level(size, c); });
+    var at = new THREE.Vector3(), open = 0, last = 0, TOP = DOOR - 0.12;
+    return function () {
+      var door = levels.shift();
+      levels.push(door);
+      door.name = 'garage-roller';
+      door.children[0].onBeforeRender = function () {
+        var now = performance.now(), dt = Math.min(0.1, (now - last) / 1000);
+        last = now;
+        var ps = RC.player && RC.player.state;
+        var who = RC.lanMotion ? RC.lanMotion.walkers() : [];
+        if (ps && ps.mode === 'foot' && ps.pos) who.push(ps.pos);
+        /* it comes up for a friend too */
+        var near = !!door.parent && who.some(function (w) {
+          door.parent.worldToLocal(at.set(w.x, w.y, w.z));
+          return at.x > BAYS[2][0] - 0.5 && at.x < BAYS[2][1] + 0.5 && Math.abs(at.z - FRONT) < 3;
+        });
+        open = Math.max(0, Math.min(1, open + (near ? dt : -dt) / 0.8));
+        var shut = 1 - 0.93 * open;
+        if (door.scale.y === shut) return;
+        door.scale.y = shut;
+        door.position.y = TOP * (1 - shut);
+        door.updateMatrixWorld(true);
+      };
+      return door;
+    };
   }
 
   function signs(c) {
@@ -1004,11 +1054,14 @@
       near.add(car);
       mid.add(car.clone());
     }
+    var roller = rollerDoor(mats);
     [near, mid, far].forEach(function (g, i) {
+      g.add(officeDoor());
       g.name = 'town-garage-' + ['near', 'mid', 'far'][i];
       g.children[0].onBeforeRender = followDay;
       root.addLevel(g, [0, MID, FAR][i]);
     });
+    [near, mid, far].forEach(function (g) { g.add(roller()); });
     followDay();
 
     var stops = new THREE.Group();

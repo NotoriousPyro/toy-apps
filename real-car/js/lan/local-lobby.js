@@ -24,6 +24,7 @@ RC.lanLocal = (function () {
   var found = 'none', probing = false, turn = 0, redraw = function () {}, tell = function () {};
   var games = [], others = [];
   var city = null;             /* the host program's own city */
+  var word = '';               /* its password, as typed */
   var mine = null;             /* hosting: { game, key } */
   var waiting = [];            /* who asks to join my game */
   var letting = null;          /* the one being let in: { ask, name, until } */
@@ -223,7 +224,7 @@ RC.lanLocal = (function () {
   /* the host program's own city: nobody has to let you in */
   function enter() {
     note = '';
-    try { RC.lan.enter('ws://' + location.host + '/city'); }
+    try { RC.lan.enter('ws://' + location.host + '/city', city && city.locked ? word : ''); }
     catch (e) { return say(e.message); }
     changed(true);
   }
@@ -252,7 +253,7 @@ RC.lanLocal = (function () {
      his name with what he has typed so far */
   function held(draw) {
     var was = document.activeElement, id = was && was.id;
-    var typed = id === 'lan-name' && [was.value, was.selectionStart, was.selectionEnd];
+    var typed = (id === 'lan-name' || id === 'lan-word') && [was.value, was.selectionStart, was.selectionEnd];
     draw();
     var next = id && document.getElementById(id);
     if (!next) return;
@@ -328,6 +329,19 @@ RC.lanLocal = (function () {
     box.appendChild(label);
     if (city) {
       var full = city.players >= city.capacity;
+      if (city.locked && !full) {
+        var lock = document.createElement('label');
+        lock.className = 'lan-row lan-name';
+        lock.textContent = 'Server password';
+        var secret = document.createElement('input');
+        secret.id = 'lan-word';
+        secret.type = 'password';
+        secret.maxLength = 32;
+        secret.value = word;
+        secret.addEventListener('input', function () { word = secret.value; });
+        lock.appendChild(secret);
+        box.appendChild(lock);
+      }
       var town = row('City “' + city.name + '” · ' + city.players + ' of ' + city.capacity + ' players' + (full ? ' · full' : ''));
       if (!full) town.appendChild(button('btn-lan-city', 'Join the city', '', enter));
     }

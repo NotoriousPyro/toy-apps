@@ -17,10 +17,6 @@
  * cap is the limiter). Coasting and drag belong to the driving module.
  * Steering: turn rate (rad/s) interpolates linearly from steerLowSpeed
  * at 0 m/s to steerHighSpeed at maxSpeed.
- * gears: automatic 5-speed. upAt = speed (m/s) to shift up; shift down
- * 2 m/s below upAt (hysteresis). ratio = gear ratio; suggested engine
- * rpm = 700 + speedMps * ratio * 140 (redline about 6500), so the note
- * rises with speed within a gear and drops on each upshift.
  * bodyRoll: maximum visual body roll in degrees towards the outside of
  * a turn, reached at full steering at maxSpeed, scaling with lateral
  * acceleration.
@@ -51,13 +47,6 @@ RC.data.tuning = {
     brakeDecel: 8.5,
     steerLowSpeed: 1.8,
     steerHighSpeed: 0.55,
-    gears: [
-      { upAt: 5.6, ratio: 3.2 },
-      { upAt: 11.1, ratio: 2.0 },
-      { upAt: 18.1, ratio: 1.4 },
-      { upAt: 26.4, ratio: 1.0 },
-      { upAt: 50, ratio: 0.78 }
-    ],
     bodyRoll: 4
   },
   camera: {

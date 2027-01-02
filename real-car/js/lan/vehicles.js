@@ -67,8 +67,9 @@ RC.lanVehicleSeats = function () {
 RC.lanVehicles = (function () {
   'use strict';
 
-  /* 'own' is a player's own sedan, red whoever draws it */
+  /* 'own' is a player's own sedan, red unless he had it resprayed */
   var TYPES = ['sedan', 'van', 'ambulance', 'firetruck', 'cruiser', 'own', 'motorbike'];
+  var CODES = 28 * 17;      /* paint: 28 factory, by up to 16 resprays over it */
   var PERIOD = 0.1, FASTEST = 90, SLACK = 6, REACH = 3.6, DOOR = 8;
 
   var cars = {};            /* by driver: another player's { row, mesh, at, speed, burst, burnt } */
@@ -77,8 +78,10 @@ RC.lanVehicles = (function () {
   var riders = [];          /* [rider, driver, seat] as the host has them */
   var seats = null;         /* host: the registry */
   var mine = null, boomed = false, elapsed = 0;
+  var latest = null;        /* my car the others have a copy of */
   var mySeat = 0, leaving = false;   /* my seat; out, the host not yet told */
   var QUIET = 500;          /* ms without word of a car: it counts as standing */
+  var STANDBY = -1;         /* the net number of the one standby ambulance */
   var BOUGHT = 0.5, SAME = 2.5;    /* s between tellings; m: that very car */
   var bought = {}, told = 0;       /* by owner: { stock number: { row, mesh, burnt } } */
 
@@ -131,7 +134,8 @@ RC.lanVehicles = (function () {
       /* the headlamps would light the town twice over */
       mesh.traverse(function (o) { if (o.isLight) o.visible = false; });
     } else if (TYPES[type] === 'motorbike') mesh = RC.models.motorbike.vehicle();
-    else mesh = RC.traffic.build(TYPES[type], colour);
+    else mesh = RC.traffic.build(TYPES[type], colour % 28);
+    if (RC.garagePaint) RC.garagePaint.decode(mesh, colour);
     mesh.userData.lanGhost = owner;
     RC.core.scene.add(mesh);
     return mesh;
@@ -169,6 +173,7 @@ RC.lanVehicles = (function () {
       if (r.length > 8 && RC.lanTuning) RC.lanTuning.pose(mesh, r[8], r[9]);
       mesh.position.set(r[3] / 100, r[4] / 100, r[5] / 100);
       mesh.rotation.y = r[6] / 1000;
+      if (RC.parkedGround) RC.parkedGround.pose(mesh);
       RC.car.addDynamicStatic(mesh);
       c = list[k] = { mesh: mesh, row: r };
       if (r[7]) {
@@ -219,12 +224,15 @@ RC.lanVehicles = (function () {
     if (performance.now() - c.at > QUIET) c.speed = 0;
     var m = c.mesh, r = c.row, k = Math.min(1, dt * 12);
     var x = r[2] / 100, z = r[4] / 100;
+    if (RC.aircraftContact) RC.aircraftContact.unload(m);
     if (Math.hypot(x - m.position.x, z - m.position.z) > 8) k = 1;
     m.position.x += (x - m.position.x) * k;
     m.position.y += (r[3] / 100 - m.position.y) * k;
     m.position.z += (z - m.position.z) * k;
     var turn = r[5] / 1000 - m.rotation.y;
     m.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * k;
+    /* a row has no tilt: the road here gives it, as under the driver */
+    if (RC.parkedGround) RC.parkedGround.pose(m, RC.car.groundHeight);
   }
 
   /* ---- the host decides ---- */
@@ -250,15 +258,27 @@ RC.lanVehicles = (function () {
 
   function footOf(id) { return RC.lanMotion.player(id); }
 
+  /* host: a guest at the wheel, as the garage follows him, or null. colour
+     is the code of the paint his car has now (garage-paint.js). */
+  function driven(id) {
+    var car = said[id];
+    if (!car || !car.row[6]) return null;
+    var r = car.row;
+    return { car: id + ':' + r[0] + ':' + r[7], mesh: cars[id] && cars[id].mesh, colour: r[1],
+      own: TYPES[r[0]] === 'own', pos: { x: r[2] / 100, y: r[3] / 100, z: r[4] / 100 } };
+  }
+
   /* A driver says where his car is. Returns false when it cannot be. */
   function accept(driver, r) {
     var old = said[driver], now = performance.now();
     var x = r[2] / 100, z = r[4] / 100;
+    /* Every driver keeps the movement check. Another car may be far from
+       the last only beside where they stood, including the host. */
     if (old && (r[6] || old.row[6])) {
       var far = Math.hypot(x - old.row[2] / 100, z - old.row[4] / 100);
       var most = FASTEST * Math.min(1, (now - old.at) / 1000) + SLACK;
       /* or another car, one the driver walked to */
-      var foot = !old.row[6] && driver !== 1 && footOf(driver);
+      var foot = !old.row[6] && footOf(driver);
       if (far > most && !(foot && Math.hypot(x - foot.x, z - foot.z) <= DOOR)) {
         if (driver !== 1) lan().send('fix', [old.row[2], old.row[4], old.row[5]], driver);
         return false;
@@ -295,6 +315,14 @@ RC.lanVehicles = (function () {
     lan().send('drive', [driver].concat(r));
     if (driver !== 1) show(driver, r);
     return true;
+  }
+
+  /* host: this driver started again elsewhere; where his car was no longer
+     bounds where it may be */
+  function startedAgain(driver) {
+    if (!said[driver]) return;
+    if (said[driver].row[6]) empty(driver);
+    delete said[driver];
   }
 
   /* a guest on foot again, never far from the car he left */
@@ -501,6 +529,7 @@ RC.lanVehicles = (function () {
     if (playing && ps.mode === 'driving' && ps.car) {
       var mesh = ps.car.mesh || RC.car.mesh;
       mine = { mesh: mesh, pos: RC.car.state.pos.clone(), heading: RC.car.state.heading };
+      latest = mesh;
       if (!boomed) report(row(mesh, mine.pos, mine.heading, true));
     } else if (mine && (ps.mode !== 'driving' || RC.app.getState() === 'dead' || RC.app.getState() === 'busted')) {
       if (!boomed) report(row(mine.mesh, mine.pos, mine.heading, false));
@@ -519,7 +548,8 @@ RC.lanVehicles = (function () {
   /* friends' cars that stand here with nobody in them */
   function abandoned() {
     return Object.keys(cars).filter(function (id) {
-      return !cars[id].row[6] && !riders.some(function (r) { return r[1] === Number(id); });
+      /* a player's own sedan is never cleared */
+      return !cars[id].row[6] && TYPES[cars[id].row[0]] !== 'own' && !riders.some(function (r) { return r[1] === Number(id); });
     }).map(function (id) { return { driver: id, mesh: cars[id].mesh }; });
   }
 
@@ -537,7 +567,7 @@ RC.lanVehicles = (function () {
       outside();
       RC.player.unride(RC.player.state.pos, RC.player.state.heading);
     }
-    said = {}; riders = []; mine = null; boomed = false; leaving = false;
+    said = {}; riders = []; mine = latest = null; boomed = false; leaving = false;
     seats = RC.lanVehicleSeats();
   }
 
@@ -548,17 +578,25 @@ RC.lanVehicles = (function () {
   }
 
   function validRow(r) {
-    var tuned = Array.isArray(r) && r.length === 20;
-    return whole(r, tuned ? 20 : 13) && (!tuned || !!RC.lanTuning && RC.lanTuning.valid(r.slice(13))) && r[0] >= 0 && r[0] < TYPES.length && r[1] >= 0 && r[1] <= 40 &&
+    var tuned = Array.isArray(r) && r.length === 21;
+    return whole(r, tuned ? 21 : 13) && (!tuned || !!RC.lanTuning && RC.lanTuning.valid(r.slice(13))) && r[0] >= 0 && r[0] < TYPES.length && r[1] >= 0 && r[1] < CODES &&
       Math.abs(r[2]) <= 150000 && Math.abs(r[4]) <= 150000 ? r : null;
   }
 
-  function player(d) { return d === 1 || d === 2 || d === 3 || d === 4; }
+  /* A browser room has seats 1 to 4. A city numbers its players from 2, as
+     many as it holds, and the cars of those who have left from 1000. */
+  function highest() { return lan().dedicated ? lan().capacity + 1 : 4; }
+  function player(d) { return Number.isInteger(d) && d >= 1 && d <= highest(); }
+  function owner(d) {
+    return player(d) || !!lan().dedicated && Number.isInteger(d) && d >= 1000 && d <= 1e9;
+  }
 
   /* the cars somebody drives, mine too, for a friend's gun (combat.js) */
   function occupied() {
     var list = [], ps = RC.player.state;
-    for (var id in cars) if (cars[id].row[6]) list.push({ driver: Number(id), mesh: cars[id].mesh });
+    for (var id in cars) if (cars[id].row[6]) {
+      list.push({ driver: Number(id), mesh: cars[id].mesh, vx: cars[id].vx, vz: cars[id].vz });
+    }
     if (ps.mode === 'driving' && ps.car) list.push({ driver: lan().id, mesh: ps.car.mesh || RC.car.mesh });
     return list;
   }
@@ -571,6 +609,18 @@ RC.lanVehicles = (function () {
       if (TYPES[c.row[0]] === 'motorbike') {
         list.push({ driver: Number(id), mesh: c.mesh, driven: !!c.row[6], burnt: !!c.burnt });
       }
+    }
+    return list;
+  }
+
+  /* the standby ambulance, driven or left by a friend (standby-ambulance.js) */
+  function standby() {
+    var list = [];
+    for (var id in cars) {
+      var c = cars[id], r = c.row;
+      if (r[7] !== STANDBY) continue;
+      list.push({ driver: Number(id), mesh: c.mesh, driven: !!r[6], burnt: !!c.burnt,
+        at: { x: r[2] / 100, z: r[4] / 100, h: r[5] / 1000 } });
     }
     return list;
   }
@@ -616,14 +666,14 @@ RC.lanVehicles = (function () {
     net.define('horn', { relay: true, valid: function (d) { return whole(d, 2) ? d : null; } });
     net.on('horn', function (d) { RC.audio.farHorn(d[0] / 10, d[1] / 10); });
     net.define('drive', { valid: function (d) {
-      return Array.isArray(d) && player(d[0]) && validRow(d.slice(1)) ? d : null;
+      return Array.isArray(d) && owner(d[0]) && validRow(d.slice(1)) ? d : null;
     } });
     net.define('fix', { valid: function (d) { return whole(d, 3) ? d : null; } });
     net.define('ride', { valid: function (d) {
       return whole(d, 3) && (d[0] === 0 || player(d[0])) ? d : null;
     } });
     net.define('seats', { valid: function (d) {
-      return Array.isArray(d) && d.length <= 3 && d.every(function (r) {
+      return Array.isArray(d) && d.length < highest() && d.every(function (r) {
         return whole(r, 3) && player(r[0]) && player(r[1]);
       }) ? d : null;
     } });
@@ -631,7 +681,7 @@ RC.lanVehicles = (function () {
       return Array.isArray(d) && d.length <= 7 && d.every(function (r) {
         var tuned = Array.isArray(r) && r.length === 10;
         return whole(r, tuned ? 10 : 8) && (!tuned || Math.abs(r[8]) <= 80 && Math.abs(r[9]) <= 80) && r[0] >= 0 && r[0] < 7 && r[1] >= 0 && r[1] < TYPES.length &&
-          r[2] >= 0 && r[2] <= 40 && Math.abs(r[3]) <= 150000 && Math.abs(r[5]) <= 150000;
+          r[2] >= 0 && r[2] < CODES && Math.abs(r[3]) <= 150000 && Math.abs(r[5]) <= 150000;
       }) ? d : null;
     } });
     net.on('bought', function (rows, from) { if (from !== net.id && RC.dealership) showBought(from, rows); });
@@ -648,7 +698,7 @@ RC.lanVehicles = (function () {
     net.on('ride', function (d, from) { if (host()) ask(from, d[0], d[1] / 100, d[2] / 100); });
     net.on('seats', function (list, from) { if (!host() && from === 1) applySeats(list); });
     /* it blew up before this friend came: the wreck, without the blast */
-    net.define('wreck', { valid: function (d) { return player(d) ? d : null; } });
+    net.define('wreck', { valid: function (d) { return owner(d) ? d : null; } });
     net.on('wreck', function (driver, from) {
       var c = cars[driver];
       if (!host() && from === 1 && c && !c.burnt) char(c);
@@ -663,7 +713,7 @@ RC.lanVehicles = (function () {
       Object.keys(said).forEach(function (driver) {
         var row = said[driver].row;
         /* a motorbike somebody got off is told by bikes.js, where it stands now */
-        if (TYPES[row[0]] === 'motorbike' && !row[6]) return;
+        if ((TYPES[row[0]] === 'motorbike' || row[7] === STANDBY) && !row[6]) return;
         net.send('drive', [Number(driver)].concat(said[driver].row), id);
         if (said[driver].burnt) net.send('wreck', Number(driver), id);
       });
@@ -692,9 +742,10 @@ RC.lanVehicles = (function () {
     });
   }
 
-  return { init: init, update: update, park: park, reach: reach, leave: leave,
+  return { startedAgain: startedAgain, init: init, update: update, park: park, reach: reach, leave: leave,
     occupied: occupied, moving: moving, carOf: carOf, meshOf: meshOf, meshes: meshes, sitting: sitting,
-    bikes: bikes, forget: drop, abandoned: abandoned, retire: retire,
+    bikes: bikes, driven: driven, standby: standby, forget: drop, abandoned: abandoned, retire: retire,
+    last: function () { return latest; },
     get riding() { return riding; },
     /* the car a passenger sits in, for what he hears (tuning.js) */
     ridden: function () { return riding === null ? null : cars[riding] || null; },

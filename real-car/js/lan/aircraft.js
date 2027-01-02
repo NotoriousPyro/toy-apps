@@ -4,21 +4,31 @@
  * so a building is hit once (state.js shares the blow) and everyone aboard
  * shares the end of it.
  *
- * A row is [craft, x, y, z, heading, pitch, roll, speed, flags], lengths in
- * centimetres and headings in milliradians; the flags carry the throttle in
- * tenths above their three bits. The craft are numbered in the order
- * flight.js finds them, the same on every machine.
+ * The rows and what of them can be true: aircraft-state.js, loaded first. The
+ * craft are numbered in the order flight.js finds them, the same on every
+ * machine.
  *
  * RC.lanAircraft = { init(), update(dt), rideable(craft), ride(craft),
- *                    leave(), riding, dials(own) } */
+ *                    leave(), riding, dials(own), hook(name, fn) }
+ *
+ * hook puts another module's work round one step; fn(next, ...) gets the step
+ * as it was and that step's own arguments:
+ *   row(craft no, piloted) -> row     what is sent; may append to it
+ *   where(row) -> pose                what a row means
+ *   glide(craft, dt)                  each frame, towards craft.to
+ *   sendMine()                        each tenth of a second, my own craft
+ *   show(seat, row)                   a row arrives; wrecks it if burnt
+ *   retired(craft no)                 host: a wreck is back on its stand
+ *   replay(seat)                      host: tell one who joins late */
 window.RC = window.RC || {};
 RC.lanAircraft = (function () {
   'use strict';
 
   /* SLACK covers rows that arrive bunched: a jet covers 10 m from one to the
      next, and a pilot refused is put out in mid-air */
-  var PERIOD = 0.1, FASTEST = 90, SLACK = 24, DOOR = 8, SEATS = 4;
-  var PILOTED = 1, GROUNDED = 2, BURNT = 4, THROTTLE = 8;
+  var PERIOD = 0.1, FASTEST = 90, SLACK = 24, DOOR = 8;
+  var state = RC.lanAircraftState, SEATS = state.SEATS;
+  var PILOTED = state.PILOTED, GROUNDED = state.GROUNDED, BURNT = state.BURNT;
 
   var said = {};            /* by craft: the last row heard or accepted, when, and whose */
   var crew = [];            /* [passenger, craft] as the host has them */
@@ -27,19 +37,16 @@ RC.lanAircraft = (function () {
   var mine = null;          /* the craft I fly, or wrecked: { i, burnt, rotor } */
   var rotors = {};          /* by craft: the last rotor damage heard */
   var elapsed = 0;
+  var toldStands = 0;
 
   function lan() { return RC.lan; }
+  function craftNo(v) { return Number.isInteger(v) && v >= 0 && v < 8; }
   function host() { return lan().role === 'host'; }
   function crafts() { return RC.flight.crafts(); }
   function cm(v) { return Math.round(v * 100); }
-  function mrad(v) { return Math.round(Math.atan2(Math.sin(v), Math.cos(v)) * 1000); }
 
-  function row(i, piloted) {
-    var c = crafts()[i], p = c.mesh.position, r = c.mesh.rotation;
-    return [i, cm(p.x), cm(p.y), cm(p.z), mrad(c.yaw), mrad(r.x), mrad(r.z), cm(c.speed),
-      (piloted ? PILOTED : 0) | (c.grounded ? GROUNDED : 0) | (c.burnt ? BURNT : 0) |
-      THROTTLE * Math.round((c.power || 0) * 10)];
-  }
+  function row(i, piloted) { return state.row(crafts()[i], i, piloted); }
+  function where(r) { return state.where(r); }
 
   function still(i) {
     /* as last said: what is drawn glides a little behind */
@@ -56,12 +63,6 @@ RC.lanAircraft = (function () {
 
   /* ---- what a row does to my town ---- */
 
-  function where(r) {
-    return { x: r[1] / 100, y: r[2] / 100, z: r[3] / 100, yaw: r[4] / 1000, pitch: r[5] / 1000,
-      roll: r[6] / 1000, speed: r[7] / 100, grounded: !!(r[8] & GROUNDED),
-      power: Math.floor(r[8] / THROTTLE) / 10 };
-  }
-
   function away(c, r) {
     return Math.hypot(r[1] / 100 - c.mesh.position.x, r[3] / 100 - c.mesh.position.z) > 1;
   }
@@ -73,8 +74,8 @@ RC.lanAircraft = (function () {
     crafts().forEach(function (c, i) {
       var s = said[i];
       if (!s || s.row[8] & (PILOTED | BURNT) || c.burnt || mine && mine.i === i || !away(c, s.row)) return;
-      if (!host()) return RC.flight.pose(c, where(s.row), 0);
-      var now = row(i, false);
+      if (!host()) return RC.flight.pose(c, parts.where(s.row), 0);
+      var now = parts.row(i, false);
       said[i] = { row: now, by: 1, at: performance.now() };
       lan().send('air', [1].concat(now));
     });
@@ -84,7 +85,7 @@ RC.lanAircraft = (function () {
   function retired(i) {
     if (!host()) return;
     delete rotors[i];
-    var now = row(i, false);
+    var now = parts.row(i, false);
     said[i] = { row: now, by: 1, at: performance.now() };
     lan().send('air', [1].concat(now));
   }
@@ -95,7 +96,7 @@ RC.lanAircraft = (function () {
     said[i] = { row: r, by: by, at: performance.now() };
     if (!c) return;            /* not stood up here yet: settle() puts it */
     c.remote = piloted ? by : null;
-    var to = where(r);
+    var to = parts.where(r);
     if (burnt) {
       if (c.burnt) return;
       RC.flight.pose(c, to, 0);
@@ -198,7 +199,7 @@ RC.lanAircraft = (function () {
     }
     lan().send('air', [id].concat(r));
     if (id !== 1) {
-      show(id, r);
+      parts.show(id, r);
       if (flags & PILOTED) RC.lanMotion.ride(id, x, z, r[4] / 1000);
       else if (held) {
         var at = doorOf(r);
@@ -332,21 +333,33 @@ RC.lanAircraft = (function () {
       }
       mine.rotor = text;
     }
-    if (c) report(row(mine.i, true));
+    if (c) report(parts.row(mine.i, true));
     else if (craft.burnt) {
       /* said once; the wreck stays mine until it is back on its stand */
-      if (!mine.burnt) report(row(mine.i, false));
+      if (!mine.burnt) report(parts.row(mine.i, false));
       mine.burnt = true;
     } else {
-      report(row(mine.i, false));
+      report(parts.row(mine.i, false));
       mine = null;
     }
   }
 
+  /* a city has no airfield of its own: it is told where the craft stand */
+  function tellStands() {
+    if (!lan().dedicated || toldStands === crafts().length) return;
+    toldStands = crafts().length;
+    lan().send('stands', crafts().map(function (c) {
+      var h = c.home;
+      return [cm(h.x), cm(h.y), cm(h.z), Math.round(c.homeYaw * 1000), cm(c.door.x), cm(c.door.z),
+        c.mesh.userData.jet ? 100 : 0];
+    }));
+  }
+
   function update(dt) {
     if (!lan().id || !crafts().length) return;
+    tellStands();
     settle();
-    crafts().forEach(function (c) { if (c.remote) glide(c, dt); });
+    crafts().forEach(function (c) { if (c.remote) parts.glide(c, dt); });
     /* a new round stood him up again */
     if (riding !== null && RC.player.state.mode !== 'passenger') {
       riding = null;
@@ -362,7 +375,7 @@ RC.lanAircraft = (function () {
     elapsed += dt;
     if (elapsed < PERIOD) return;
     elapsed = 0;
-    sendMine();
+    parts.sendMine();
   }
 
   function clear() {
@@ -372,7 +385,7 @@ RC.lanAircraft = (function () {
       c.remote = c.to = null;
       RC.flight.stand(c);
     });
-    said = {}; crew = []; rotors = {}; mine = null;
+    said = {}; crew = []; rotors = {}; mine = null; toldStands = 0;
     seats = RC.lanVehicleSeats();
   }
 
@@ -395,37 +408,34 @@ RC.lanAircraft = (function () {
     publishCrew();
   }
 
-  function whole(a, low, high) {
-    return Array.isArray(a) && a.length >= low && a.length <= high && a.every(function (v) {
-      return Number.isInteger(v) && Math.abs(v) <= 1e6;
-    });
+  function replay(id) {
+    if (host()) state.snapshot({ said: said, rotors: rotors, crew: crew }, lan().send, id);
   }
-  function craftNo(v) { return v >= 0 && v < 8; }
-  function player(v) { return v === 1 || v === 2 || v === 3 || v === 4; }
-  function validRow(r) { return whole(r, 9, 9) && craftNo(r[0]) && r[8] >= 0 && r[8] < THROTTLE * 11 ? r : null; }
-  function validRotor(d) { return whole(d, 6, 16) && craftNo(d[0]) ? d : null; }
+
+  var parts = { row: row, where: where, glide: glide, sendMine: sendMine, show: show,
+    retired: retired, replay: replay };
+  function hook(name, fn) {
+    var next = parts[name];
+    if (!next) throw new Error('RC.lanAircraft has no step ' + name);
+    parts[name] = function () { return fn.apply(null, [next].concat([].slice.call(arguments))); };
+  }
 
   function init() {
     var net = lan();
     seats = RC.lanVehicleSeats();
-    net.define('airmove', { valid: validRow });
-    net.define('air', { valid: function (d) {
-      return Array.isArray(d) && player(d[0]) && validRow(d.slice(1)) ? d : null;
-    } });
-    net.define('airfix', { valid: function (d) { return Number.isInteger(d) && craftNo(d) ? d : null; } });
+    net.define('airmove', { valid: state.validRow });
+    net.define('air', { valid: state.validAir });
+    net.define('airfix', { valid: function (d) { return craftNo(d) ? d : null; } });
     net.define('airride', { valid: function (d) {
-      return whole(d, 3, 3) && (d[0] === -1 || craftNo(d[0])) ? d : null;
+      return Array.isArray(d) && d.length === 3 && d.every(Number.isInteger) &&
+        Math.abs(d[1]) <= 1e6 && Math.abs(d[2]) <= 1e6 && (d[0] === -1 || craftNo(d[0])) ? d : null;
     } });
-    net.define('aircrew', { valid: function (d) {
-      return Array.isArray(d) && d.length <= 3 && d.every(function (s) {
-        return whole(s, 2, 2) && player(s[0]) && craftNo(s[1]);
-      }) ? d : null;
-    } });
-    net.define('airrotor', { valid: validRotor });
-    net.define('rotor', { valid: validRotor });
+    net.define('aircrew', { valid: state.validCrew });
+    net.define('airrotor', { valid: state.validRotor });
+    net.define('rotor', { valid: state.validRotor });
     net.on('airmove', function (r, from) { if (host()) accept(from, r); });
     net.on('air', function (d, from) {
-      if (!host() && from === 1 && d[0] !== net.id) show(d[0], d.slice(1));
+      if (!host() && from === 1 && d[0] !== net.id) parts.show(d[0], d.slice(1));
     });
     net.on('airfix', function (i, from) {
       if (host() || from !== 1 || !mine || mine.i !== i) return;
@@ -445,13 +455,7 @@ RC.lanAircraft = (function () {
     net.on('rotor', function (d, from) {
       if (!host() && from === 1 && !(mine && mine.i === d[0])) showRotor(d);
     });
-    net.on('join', function (id) {
-      Object.keys(said).forEach(function (i) {
-        net.send('air', [said[i].by].concat(said[i].row), id);
-        if (rotors[i]) net.send('rotor', rotors[i], id);
-      });
-      net.send('aircrew', crew, id);
-    });
+    net.on('join', function (id) { parts.replay(id); });
     net.on('welcome', clear);
     net.on('end', clear);
     net.on('leave', gone);
@@ -465,5 +469,5 @@ RC.lanAircraft = (function () {
       var c = crafts()[riding];
       return Object.assign({}, own, { pos: c.mesh.position, heading: c.yaw, speed: c.speed,
         aloft: true });            /* an aircraft has no gear to show */
-    }, retired: retired };
+    }, retired: function (i) { parts.retired(i); }, hook: hook };
 })();

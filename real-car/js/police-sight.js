@@ -95,7 +95,9 @@ RC.policeSight = (function () {
       var hit = ray.intersectObjects(b.meshes, false).find(opaque);
       if (hit) ray.far = Math.min(ray.far, hit.distance);
     }
-    return ray.far;
+    /* garden walls, panels and hedges (js/world/garden-boundaries.js) */
+    var wall = RC.gardenBoundaries && RC.gardenBoundaries.hidden(c.eye, ray.ray.at(ray.far, direction));
+    return wall === null || wall === undefined ? ray.far : Math.min(ray.far, wall);
   }
 
   function sees(c, point, ignore) {

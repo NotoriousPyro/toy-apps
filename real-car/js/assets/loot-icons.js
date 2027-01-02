@@ -101,6 +101,12 @@ RC.lootIcons = (function () {
       '<circle cx="34" cy="17.5" r="2.3" fill="#ffd64f"/><circle cx="34" cy="26.5" r="2.3" fill="#5fe08a"/>' +
       '<circle cx="29.5" cy="22" r="2.3" fill="#57b8ff"/><circle cx="38.5" cy="22" r="2.3" fill="#ff6a5e"/>'),
 
+    camera: icon(
+      '<rect x="4" y="13" width="40" height="27" rx="4" fill="#101a25" stroke="#dbe7f0" stroke-width="2"/>' +
+      '<path fill="#30353b" stroke="#dbe7f0" stroke-width="2" d="M15 13l3-6h12l3 6z"/>' +
+      '<circle cx="24" cy="27" r="10" fill="#bcc3c8"/><circle cx="24" cy="27" r="7" fill="#1c3a55"/>' +
+      '<circle cx="21" cy="24" r="2" fill="#b8edff"/><circle cx="39" cy="19" r="2" fill="#ff6a5e"/>'),
+
     phone: icon(
       '<rect x="12" y="2" width="24" height="44" rx="5" fill="#101a25" stroke="#dbe7f0" stroke-width="2"/>' +
       '<rect x="15" y="7" width="18" height="33" rx="1" fill="#276690"/>' +

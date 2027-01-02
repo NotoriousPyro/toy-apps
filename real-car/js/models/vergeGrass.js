@@ -83,8 +83,8 @@ RC.models.vergeGrass = (function () {
   function clump(kind, far) {
     var random = randomSource(kind * 31 + 5);
     var pos = [], nor = [], col = [], index = [];
-    var root = new THREE.Color(0x35592b), green = new THREE.Color(0x6f9145);
-    var straw = new THREE.Color(0xb5a566), seed = new THREE.Color(0xa88d58);
+    var root = new THREE.Color(0x24381f), green = new THREE.Color(0x637c41);
+    var straw = new THREE.Color(0xa39766), seed = new THREE.Color(0x8a7750);
     var mix = new THREE.Color();
 
     function vertex(x, y, z, nx, nz, color) {
@@ -112,8 +112,8 @@ RC.models.vergeGrass = (function () {
       both(c, d, vertex(ex, height, ez, nx, nz, tip));
       if (!head) return;
       /* the ear: a slim diamond seen from two sides, along the stalk */
-      var low = vertex(ex - dx * lean * 0.14, height * 0.86, ez - dz * lean * 0.14, nx, nz, middle);
-      var top = vertex(ex + dx * lean * 0.12, height * 1.1, ez + dz * lean * 0.12, nx, nz, straw);
+      var low = vertex(ex - dx * lean * 0.14, height * 0.91, ez - dz * lean * 0.14, nx, nz, middle);
+      var top = vertex(ex + dx * lean * 0.12, height * 1.06, ez + dz * lean * 0.12, nx, nz, straw);
       [0, Math.PI / 2].forEach(function (turn) {
         var hx = Math.cos(face + turn) * head, hz = Math.sin(face + turn) * head;
         var p = vertex(ex - hx, height * 0.96, ez - hz, nx, nz, seed);
@@ -141,7 +141,7 @@ RC.models.vergeGrass = (function () {
     for (var s = 0; s < stalks; s++) {
       var at = random() * Math.PI * 2, r = Math.sqrt(random()) * 0.36, tall = 0.5 + random() * 0.3;
       blade(Math.cos(at) * r, Math.sin(at) * r, tall, tall * (0.08 + random() * 0.25),
-        random() * Math.PI * 2, far ? 0.026 : 0.012, 0.7, far ? 0.028 : 0.017);
+        random() * Math.PI * 2, far ? 0.026 : 0.012, 0.7, far ? 0.021 : 0.011);
     }
 
     var geo = new THREE.BufferGeometry();

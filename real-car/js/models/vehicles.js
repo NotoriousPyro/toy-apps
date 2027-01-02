@@ -47,11 +47,11 @@
 
   function palette(bodyColor) {
     return {
-      body: material(bodyColor, 0.42, 0.18),
+      body: material(bodyColor, 0.34, 0.12),
       dark: material(0x252b31, 0.72, 0.08),
       rubber: material(0x111418, 0.96, 0),
       hub: material(0x8d989f, 0.32, 0.70),
-      glass: material(0x416575, 0.20, 0.28),
+      glass: material(0x4a6f7d, 0.12, 0.25),
       white: material(0xf2f3ee, 0.48, 0.08),
       red: material(0xc83932, 0.45, 0.12),
       yellow: material(0xf2b82e, 0.50, 0.08),
@@ -451,6 +451,10 @@
     var model = RC.models.roadCars.build(kind, color), data = model.userData;
     var group = new THREE.Group();
     group.add(model);
+    if (RC.vehicleCabins) {
+      /* not in userData: a clone would try to write the meshes out */
+      group.crew = RC.vehicleCabins.fit(model, kind);
+    }
     group.userData.wheels = data.wheels;
     group.userData.headlights = data.headlights;
     group.userData.paint = data.paint;

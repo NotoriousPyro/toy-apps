@@ -65,6 +65,12 @@ RC.wounds = (function () {
     return wound;
   }
 
+  /* a wound rolled elsewhere (lan/wounds.js), taken over as it is */
+  function add(state, wound, outcome) {
+    state.wounds.push(wound);
+    worse(state, outcome);
+  }
+
   function advance(state, dt) {
     if (state.outcome === 'dead' || !(dt > 0)) return null;
     state.wounds.forEach(function (w) {
@@ -152,7 +158,7 @@ RC.wounds = (function () {
   }
 
   return {
-    create: create, resolve: resolve, advance: advance, stop: stop, locate: locate,
+    create: create, resolve: resolve, add: add, advance: advance, stop: stop, locate: locate,
     DOWN: DOWN
   };
 })();

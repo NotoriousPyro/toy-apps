@@ -21,10 +21,14 @@ window.RC = window.RC || {};
 RC.data = RC.data || {};
 
 RC.data.atmosphere = {
+  /* the renderer's exposure at this time of day. By day it is low, so that
+     paving, walls and white cars keep their texture under a strong sun
+     with little fill; dusk and night are lit for the higher one */
+  exposure: 0.72,
   sun: {
     azimuthDeg: 122.7,
     elevationDeg: 52.9,
-    intensity: 2.2,
+    intensity: 3.0,
     color: '#fff1de',
     /* 0.25 cleared the diagonal self-shadow stripes the 2048 map (0.13 m
        texels) left on the player car glass, but detached thin casters:
@@ -47,12 +51,12 @@ RC.data.atmosphere = {
     far: 2e7
   },
   ambient: {
-    color: '#cfe4ff',
-    /* hemisphere ground bounce — the day green core.js starts the light
-       with, so daylight stays pixel-identical; the day cycle lerps this
-       per preset (js/daycycle.js) */
-    groundColor: '#4a7c3a',
-    intensity: 0.9
+    color: '#bfd4ee',
+    /* hemisphere ground bounce: off grass, paving and earth together, or
+       every wall turns green; the day cycle lerps this per preset
+       (js/daycycle.js) */
+    groundColor: '#5c5e48',
+    intensity: 0.65
   },
   sky: {
     topColor: '#72a7d8',
@@ -67,6 +71,7 @@ RC.data.atmosphere = {
  * readable under the purple sky instead of crashing to black — real dusk
  * keeps the ground lit by the sky. Fog and horizon share their color. */
 RC.data.atmosphere.dusk = {
+  exposure: 1.15,
   sun: {
     azimuthDeg: 256,
     elevationDeg: 3.5,
@@ -140,6 +145,7 @@ RC.data.atmosphere.weather = {
  * while vertical walls lose the day-green bounce they used to get from
  * below. Read by the day cycle module (js/daycycle.js). */
 RC.data.atmosphere.night = {
+  exposure: 1.15,
   sun: {
     azimuthDeg: 256,
     elevationDeg: -8,

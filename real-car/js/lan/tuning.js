@@ -2,13 +2,13 @@
  *
  * A driven car's row (vehicles.js) ends with [front ride height mm, rear
  * ride height mm, sound parts, rpm, boost %, gear and throttle, exhaust
- * bursts]; a parked bought car's with the two heights. Only looks and sound
+ * bursts, turbo rotor %]; a parked bought car's with the two heights. Only looks and sound
  * travel: what is owned and fitted stays in its owner's save.
  *
  * RC.lanTuning = {
- *   fields(mesh, driven)   his own car's seven numbers
+ *   fields(mesh, driven)   his own car's eight numbers
  *   heights(carId)         [front mm, rear mm] of a car of his, [0, 0] stock
- *   valid(seven)           whether a guest's can be
+ *   valid(eight)           whether a guest's can be
  *   pose(mesh, front, rear)  set a copy's body at that height
  *   update(car, dt)        a friend's drawn car: stance and exhaust flames
  *   heard(car)             what a passenger in it hears, for js/audio.js:
@@ -18,8 +18,8 @@ window.RC = window.RC || {};
 RC.lanTuning = (function () {
   'use strict';
 
-  var COUNT = 7;
-  var LIMITS = [[-80, 30], [-80, 30], [0, 71], [0, 8000], [0, 100], [0, 31], [0, 2000]];
+  var COUNT = 8;
+  var LIMITS = [[-80, 30], [-80, 30], [0, 71], [0, 8000], [0, 100], [0, 31], [0, 2000], [0, 100]];
   var seen = null;          /* what the passenger heard last */
 
   function level(id) { return !id ? 0 : /-race$/.test(id) ? 2 : 1; }
@@ -61,7 +61,8 @@ RC.lanTuning = (function () {
       e ? Math.max(0, Math.min(8000, Math.round(RC.car.state.rpm || 0))) : 0,
       e ? Math.round((e.boost || 0) * 100) : 0,
       e ? (RC.car.state.gear || 1) * 2 + (RC.car.state.throttle ? 1 : 0) : 0,
-      bursts % 2001];
+      bursts % 2001,
+      e ? Math.round((e.rotor || 0) * 100) : 0];
   }
 
   function valid(a) {
@@ -131,17 +132,18 @@ RC.lanTuning = (function () {
   function heard(c) {
     var r = c && c.row;
     if (!r || r.length < 13 + COUNT || !r[6]) { seen = null; return null; }
-    var parts = unpack(r[15]), gear = r[18] >> 1, load = r[18] & 1, boost = r[17] / 100;
+    var parts = unpack(r[15]), gear = r[18] >> 1, load = r[18] & 1, boost = r[17] / 100, valve;
     if (!seen || seen.car !== c) {
       seen = { car: c, gear: gear, load: load, boost: boost, shifts: 0, shift: null, releases: 0 };
     }
     if (gear !== seen.gear) { seen.shifts++; seen.shift = gear > seen.gear ? 'up' : 'down'; }
-    if (seen.load && !load && seen.boost > 0.3) seen.releases++;
+    valve = seen.boost;       /* what the pipes held before this closing */
+    if (seen.load && !load && valve > 0.3) seen.releases++;
     seen.gear = gear;
     seen.load = load;
     seen.boost = boost;
     return { rpm: r[16], speed: c.speed || 0, throttle: load, gear: gear,
-      engine: { parts: parts, boost: boost, shifts: seen.shifts, shift: seen.shift,
+      engine: { parts: parts, boost: boost, rotor: r[20] / 100, valve: valve, shifts: seen.shifts, shift: seen.shift,
         releases: seen.releases } };
   }
 

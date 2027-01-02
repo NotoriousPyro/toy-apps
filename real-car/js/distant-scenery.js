@@ -6,13 +6,15 @@
  * only when its thing changes over.
  *
  * RC.distantScenery = { add(obj, tree) -> stand-in, show(standIn, yes),
- *                       reset(), root }
+ *                       detailed(yes), reset(), root }
  * scenery-quality.js decides when each is shown. */
 window.RC = window.RC || {};
 RC.distantScenery = (function () {
   'use strict';
 
   var all = [], meshes = null, root = null, built = 0;
+  /* streamed trees on full graphics: one mesh to a kind, of those shown only */
+  var canopies = null, detailed_ = true;
   var none = null;
 
   function add(obj, tree) {
@@ -105,20 +107,23 @@ RC.distantScenery = (function () {
   }
 
   function place(stand) {
-    var obj = stand.obj, size = obj.userData.size || { x: 3, z: 3, height: 6 };
-    var height = size.height || 6, at = obj.position;
+    var obj = stand.obj;
+    var real = obj.userData.detail && detailed_;
+    if (obj.userData.detail) canopy(stand, stand.shown && real);
+    var size = obj.userData.size || { x: 3, z: 3, height: 6 };
+    var height = size.height || 6, at = obj.position, foot = obj.userData.detail ? at.y : 0;
     var turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), obj.rotation.y);
     function matrix(x, y, z, sx, sy, sz) {
-      return stand.shown ? new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), turn,
+      return stand.shown && !real ? new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), turn,
         new THREE.Vector3(sx, sy, sz)) : none;
     }
     var i = stand.index;
     if (stand.tree) {
       /* a trunk (in the walls' mesh) and a crown: pointed for a conifer */
       var wide = Math.min(size.x, size.z) * 0.4, pointed = /conifer|pine/.test(obj.name);
-      meshes.walls.setMatrixAt(i, matrix(at.x, height * 0.15, at.z, 0.4, height * 0.3, 0.4));
-      meshes.crowns.setMatrixAt(i, pointed ? none : matrix(at.x, height * 0.64, at.z, wide, height * 0.36, wide));
-      meshes.points.setMatrixAt(i, pointed ? matrix(at.x, height * 0.15, at.z, wide, height * 0.85, wide) : none);
+      meshes.walls.setMatrixAt(i, matrix(at.x, foot + height * 0.15, at.z, 0.4, height * 0.3, 0.4));
+      meshes.crowns.setMatrixAt(i, pointed ? none : matrix(at.x, foot + height * 0.64, at.z, wide, height * 0.36, wide));
+      meshes.points.setMatrixAt(i, pointed ? matrix(at.x, foot + height * 0.15, at.z, wide, height * 0.85, wide) : none);
       meshes.roofs.setMatrixAt(i, none);
     } else {
       /* a house has a pitched roof, the larger buildings a flat one. The size
@@ -134,6 +139,45 @@ RC.distantScenery = (function () {
     Object.keys(meshes).forEach(function (key) { meshes[key].instanceMatrix.needsUpdate = true; });
   }
 
+  function canopy(stand, yes) {
+    var obj = stand.obj, t = obj.userData.detail.template;
+    var c = canopies[obj.userData.variant];
+    if (!c) {
+      var most = all.filter(function (s) { return s.obj.userData.variant === obj.userData.variant; }).length;
+      var mesh = new THREE.InstancedMesh(t.geometry, t.material, most);
+      mesh.name = 'distant-trees';
+      mesh.userData.shared = true;
+      mesh.frustumCulled = false;
+      mesh.raycast = function () {};
+      mesh.count = 0;
+      root.add(mesh);
+      c = canopies[obj.userData.variant] = { mesh: mesh, stands: [] };
+    }
+    var at = c.stands.indexOf(stand);
+    if (yes === (at >= 0)) return;
+    if (yes) {
+      at = c.stands.push(stand) - 1;
+      var turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), obj.rotation.y + t.turn);
+      c.mesh.setMatrixAt(at, new THREE.Matrix4().compose(obj.position, turn, obj.scale));
+    } else {
+      /* the last takes the place of the one that goes */
+      var end = c.stands.pop(), m = new THREE.Matrix4();
+      if (end !== stand) {
+        c.mesh.getMatrixAt(c.stands.length, m);
+        c.mesh.setMatrixAt(at, m);
+        c.stands[at] = end;
+      }
+    }
+    c.mesh.count = c.stands.length;
+    c.mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  function detailed(yes) {
+    if (detailed_ === !!yes) return;
+    detailed_ = !!yes;
+    if (root) all.forEach(function (stand) { if (stand.shown) place(stand); });
+  }
+
   function build() {
     if (root) dispose();
     none = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -146,6 +190,7 @@ RC.distantScenery = (function () {
     var box = roof.boundingBox, s = box.getSize(new THREE.Vector3());
     roof.translate(0, -box.min.y, -(box.min.z + box.max.z) / 2).scale(1 / s.x, 1 / s.y, 1 / s.z);
     var count = all.length;
+    canopies = [];
     meshes = {
       walls: new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), material, count),
       roofs: new THREE.InstancedMesh(roof, material, count),
@@ -161,7 +206,9 @@ RC.distantScenery = (function () {
     });
     var bark = new THREE.Color(0x4a3524);
     all.forEach(function (stand) {
-      var colours = paint(stand.obj);
+      var colours = stand.obj.userData.detail ?
+        { walls: RC.models.trees.colour(stand.obj.userData.variant), roof: RC.models.trees.colour(stand.obj.userData.variant) } :
+        paint(stand.obj);
       var from = stand.obj.isLOD && stand.obj.levels.length ?
         stand.obj.levels[stand.obj.levels.length - 1].object : stand.obj;
       var top = new THREE.Box3().setFromObject(from).max.y - stand.obj.position.y;
@@ -192,9 +239,9 @@ RC.distantScenery = (function () {
 
   function dispose() {
     if (root.parent) root.parent.remove(root);
-    root.children.forEach(function (m) { m.geometry.dispose(); });
+    root.children.forEach(function (m) { if (!m.userData.shared) m.geometry.dispose(); else m.dispose(); });
     root.children[0].material.dispose();
-    root = meshes = null;
+    root = meshes = canopies = null;
     built = 0;
   }
 
@@ -203,5 +250,5 @@ RC.distantScenery = (function () {
     all = [];
   }
 
-  return { add: add, show: show, reset: reset, get root() { return root; } };
+  return { add: add, show: show, reset: reset, detailed: detailed, get root() { return root; } };
 })();

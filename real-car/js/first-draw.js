@@ -7,7 +7,7 @@
  * a time for as long as a call stays short.
  *
  * RC.firstDraw.create() -> step(renderer, scene, sun, cam), true once all
- * that the scene shows has been drawn. Things shown later are drawn by later
+ * that the scene shows has been drawn; step.drawn() and step.left() count. Things shown later are drawn by later
  * calls; none is drawn twice. */
 window.RC = window.RC || {};
 RC.firstDraw = (function () {
@@ -16,9 +16,9 @@ RC.firstDraw = (function () {
   var LAYER = 5, SHORT_MS = 20, MOST = 32;
 
   function create() {
-    var waiting = [], drawn = new WeakSet(), size = 1;
+    var waiting = [], drawn = new WeakSet(), size = 1, count = 0;
 
-    return function step(renderer, scene, sun, cam) {
+    function step(renderer, scene, sun, cam) {
       if (!waiting.length) {
         scene.traverseVisible(function (o) {
           if (o.isLight) o.layers.enable(LAYER);
@@ -27,6 +27,7 @@ RC.firstDraw = (function () {
         if (!waiting.length) return true;
       }
       var part = waiting.splice(0, size);
+      count += part.length;
       var culled = part.map(function (o) {
         var was = o.frustumCulled;
         drawn.add(o);
@@ -45,7 +46,10 @@ RC.firstDraw = (function () {
       });
       size = performance.now() - began < SHORT_MS ? Math.min(MOST, size * 2) : Math.max(1, size >> 1);
       return false;
-    };
+    }
+    step.drawn = function () { return count; };
+    step.left = function () { return waiting.length; };
+    return step;
   }
 
   return { create: create };

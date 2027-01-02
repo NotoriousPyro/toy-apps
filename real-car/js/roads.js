@@ -675,7 +675,7 @@ RC.roads = (function () {
           var sbX = b.x - ux * trimSB, sbZ = b.z - uz * trimSB;
           var profSeg = (RC.roadProfile && RC.roadProfile.ready) ?
             RC.roadProfile.segmentFor(e.a, e.b) : null;
-          var hasBump = !!(profSeg && profSeg.bumpA > 0 && RC.roadMesh);
+          var hasBump = !!(profSeg && profSeg.bumpA !== 0 && RC.roadMesh);
           for (var s2 = -1; s2 <= 1; s2 += 2) {
             var off2 = (w / 2 + SHOULDER_W / 2) * s2;
             var sh = hasBump ?
@@ -691,14 +691,6 @@ RC.roads = (function () {
               sh.userData = shud;
               group.add(sh);
               counts.shoulders++;
-            }
-            if (hasBump) {
-              var skirt = RC.roadMesh.vergeSkirt(saX, saZ, sbX, sbZ, cls, w,
-                shoulderMat, e.a, e.b, s2);
-              if (skirt) {
-                skirt.userData = { kind: 'verge', edge: [e.a, e.b], side: s2, 'class': cls };
-                group.add(skirt);
-              }
             }
           }
         }

@@ -23,7 +23,8 @@ RC.tuningParts = (function () {
     { id: 'stage', name: 'Turbo stage', system: 'Turbo' },
     { id: 'intercooler', name: 'Intercooler', system: 'Turbo' },
     { id: 'tyres', name: 'Tyres', system: 'Chassis' },
-    { id: 'suspension', name: 'Suspension', system: 'Chassis' }
+    { id: 'suspension', name: 'Suspension', system: 'Chassis' },
+    { id: 'transmission', name: 'Gearbox', system: 'Transmission' }
   ];
 
   var PARTS = [];
@@ -68,6 +69,14 @@ RC.tuningParts = (function () {
   add('tyres-race', 'tyres', 3, 'Race tyres', 320, {});
   add('suspension-sports', 'suspension', 1, 'Sports suspension', 240, {});
   add('suspension-race', 'suspension', 2, 'Race suspension', 420, {});
+
+  var gearboxes = RC.data && RC.data.gearboxes || {};
+  Object.keys(gearboxes).forEach(function (id) {
+    add(id, 'transmission', 1, gearboxes[id].name, gearboxes[id].price, {});
+  });
+  /* the kind of gearbox each model takes; the rest take the sedan's */
+  var TAKES = { 'vehicles.van': 'van', 'vehicles.hatch': 'compact', 'vehicles.coupe': 'sports' };
+  var FITS = { van: 'vans', compact: 'hatchbacks', sports: 'coupes', sedan: 'sedans and estates' };
 
   var NOT_ON = { 'vehicles.van': ['tyres-race', 'suspension-race', 'cams-race'] };
 
@@ -190,6 +199,8 @@ RC.tuningParts = (function () {
     if (!car) return 'Only your own cars can be tuned';
     if (!p) return 'No such part';
     if ((NOT_ON[car.model] || []).indexOf(partId) >= 0) return 'Not made for this car';
+    var box = gearboxes[partId];
+    if (box && box.kind !== (TAKES[car.model] || 'sedan')) return 'Made for ' + FITS[box.kind];
     var on = fitted(carId);
     for (var slot in p.needs) {
       var have = byId[on[slot]];

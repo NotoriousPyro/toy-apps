@@ -113,7 +113,7 @@ RC.traffic = (function () {
 
   var LANE = 1.75;             /* lane center offset */
   var SPEEDS = { street: 12, arterial: 12, country: 18, highway: 24, ramp: 11, lane: 7 };
-  var ACCEL = 6, BRAKE = 10;
+  var ACCEL = 6, DRY_BRAKE = 10, BRAKE = DRY_BRAKE;   /* less on a slick road */
   var RED_CREEP = 4, RED_BRAKE = 3;   /* a siren unit at a red: m/s, m/s² */
   var RED_LOOK = 2.5;                 /* s of cross traffic it looks ahead */
   var HOLD_YIELD_MARGIN = 0.5; /* m/s above the braking curve that marks a ram push */
@@ -437,7 +437,70 @@ RC.traffic = (function () {
     /* the ram knock's little turn, eased by car.js on the public
        v.knockYaw field (0 when no knock is active) */
     v.mesh.rotation.y = Math.atan2(-f.x, -f.z) + (v.knockYaw || 0) - (v.steerYaw || 0);
+    settle(v);
+    /* tyre spray on a wet road, throttled per car */
+    if (RC.wetRoads && v.speed > 3) {
+      v.sprayT = (v.sprayT || 0) - 1;
+      if (v.sprayT <= 0) {
+        v.sprayT = 6;
+        RC.wetRoads.spray(v.x, v.mesh.position.y, v.z, Math.abs(v.speed), v.mesh.rotation.y);
+      }
+    }
     return s;
+  }
+
+  /* A steered car stands where its body is, not where its driver means to
+     be; otherwise it rides the surface under its wheels. */
+  function settle(v) {
+    if (v.asMeant) return;
+    if (v.body && RC.trafficSteering.drives(v)) RC.trafficSteering.pose(v);
+    else if (RC.trafficGround) RC.trafficGround.apply(v);
+  }
+
+  /* Where the driver means to be, `ahead` metres further on: the lane or the
+     corner curve, with whatever dodge is under way. */
+  function corridor(v, ahead) {
+    var turn = v.turn, u = turn && turn.u, progress = v.progress;
+    var x = v.x, z = v.z, fx = v.fx, fz = v.fz, past = 0;
+    v.asMeant = true;
+    if (turn) {
+      turn.u = u + ahead / turn.len;
+      if (turn.u > 1) {
+        v.progress = v.turnLead + (turn.u - 1) * turn.len;
+        v.turn = null;
+      }
+    } else v.progress += ahead;
+    if (!v.turn) {
+      var poly = polylines[edgeKey(v.edge.a, v.edge.b)];
+      past = Math.max(0, v.progress - poly.len);
+    }
+    placeVehicle(v);
+    var at = { x: v.x + v.fx * past, z: v.z + v.fz * past,
+      h: v.mesh.rotation.y - (v.knockYaw || 0) };
+    v.turn = turn;
+    if (turn) turn.u = u;
+    v.progress = progress;
+    v.x = x; v.z = z; v.fx = fx; v.fz = fz;
+    v.asMeant = false;
+    return at;
+  }
+
+  /* Steer the car a frame on, and take how far it has really got along its
+     way from where that leaves it. */
+  function steer(v, dt) {
+    var steering = RC.trafficSteering;
+    if (!steering || v.dead || !polylines[edgeKey(v.edge.a, v.edge.b)]) return;
+    var had = v.body;
+    steering.drive(v, dt, function (ahead) { return corridor(v, ahead); });
+    if (!v.body) { if (had) placeVehicle(v); return; }
+    if (had && v.speed > 0) {
+      var at = corridor(v, 0);
+      var behind = (at.x - v.body.x) * -Math.sin(at.h) + (at.z - v.body.z) * -Math.cos(at.h);
+      var back = behind * Math.min(1, dt * 5);
+      if (v.turn) v.turn.u = Math.max(0, v.turn.u - back / v.turn.len);
+      else v.progress = Math.max(0, v.progress - back);
+    }
+    steering.pose(v);
   }
 
   /* Pursuit and dispatch can re-aim mid-turn. Keep their shorter
@@ -497,6 +560,7 @@ RC.traffic = (function () {
       rotY = t.h0 + dh * (u / t.blendU);
     }
     v.mesh.rotation.y = rotY + (v.knockYaw || 0) - (v.steerYaw || 0);
+    settle(v);
     return { x: x, z: z };
   }
 
@@ -507,6 +571,8 @@ RC.traffic = (function () {
        (at a node arrival the progress is only the frame's overflow) */
     var lead = Math.min(turnLead(v, v.dir > 0 ? v.edge.a : v.edge.b), np.len - 0.5);
     var save = v.progress;
+    var body = v.body;
+    v.body = null;
     var rejoin = Math.min(save + lead, np.len - 0.5);
     if (rejoin < save + 0.5) rejoin = Math.min(save + 0.5, np.len - 0.5);
     v.progress = rejoin;
@@ -514,6 +580,7 @@ RC.traffic = (function () {
     var toX = v.x, toZ = v.z;
     var toH = Math.atan2(-v.fx, -v.fz);
     v.progress = save;
+    v.body = body;
     /* control point where the old and new lane lines meet; near-parallel
        lines (a dead-end turnaround) bulge to the side instead */
     var d0x = -Math.sin(fromH), d0z = -Math.cos(fromH);
@@ -664,75 +731,36 @@ RC.traffic = (function () {
     return true;
   }
 
-  /* Cache the wheel centres in vehicle space on the first kerb approach.
-     Both vehicle builders list front left/right then rear left/right.
-     Packed trucks without separate wheels use their footprint instead. */
-  function wheelContacts(mesh) {
-    var wheels = mesh.userData.wheels || [];
-    var size = mesh.userData.size || { x: 1.9, z: 4.4 };
-    var contacts = [];
-    for (var i = 0; i < 4; i++) {
-      var node = wheels[i];
-      var p = node ? mesh.worldToLocal(node.getWorldPosition(new THREE.Vector3())) :
-        new THREE.Vector3((i % 2 ? 1 : -1) * size.x * 0.4, 0, (i < 2 ? -1 : 1) * size.z * 0.3);
-      contacts.push({ x: p.x, z: p.z, node: node, rest: node && node.position.y });
-    }
-    return contacts;
-  }
-
-  /* Only sample once per frame, after steering and movement settle.
-     Normal lanes are well inside the kerb. Avoid casting rays there. */
+  /* Pose every car on the surface under its wheels (crests, dips,
+     camber, town slopes), not on the flat y=0 plane; near a kerb or on
+     a slope the full ground query may lift single wheels higher. The
+     shared module caches the wheel contacts and the last pose, so this
+     costs no new height queries when placeVehicle already posed the
+     car this frame. */
   function rideKerb(v) {
-    var mesh = v.mesh;
-    var cls = v.directPursuit && v.directRoadClass ? v.directRoadClass : v.edge.class;
+    if (!RC.trafficGround || !v.mesh) return;
+    var cls = v.directPursuit && v.directRoadClass ? v.directRoadClass :
+      (v.edge ? v.edge.class : 'street');
     var halfWidth = widthOf(cls) / 2;
-    var near = v.skid ? true : v.directPursuit ?
+    /* a guest's copy has no lane to judge by: ask wherever it is seen */
+    var near = v.skid || v.net ? true : v.directPursuit ?
       (typeof v.directRoadDist === 'number' &&
        v.directRoadDist > halfWidth - 2.5 && v.directRoadDist < halfWidth + 2.5) :
       ((cls === 'street' || cls === 'arterial') &&
        Math.abs(LANE + v.swerve) + 1.5 >= halfWidth);
+    /* crests, dips and town slopes are ridden wherever the car is */
+    if (!near && RC.roadProfile && RC.roadProfile.ready) near = RC.roadProfile.groundAt(v.x, v.z) !== 0;
     var cam = RC.camera && RC.camera.camera;
     if (near && cam && scene && scene.fog) {
       var dx = v.x - cam.position.x, dz = v.z - cam.position.z;
       var reach = Math.min(scene.fog.far, 420);
       near = dx * dx + dz * dz < reach * reach;
     }
-    if (!near && !v.onKerb) return;
-    if (!RC.car || !RC.car.groundHeight) return;
-    if (!v.contacts) {
-      v.contacts = wheelContacts(mesh);
-      v.shadow = mesh.getObjectByName('contact-shadow');
-    }
-    var w = v.contacts;
-    var yaw = mesh.rotation.y, c = Math.cos(yaw), s = Math.sin(yaw);
-    for (var i = 0; i < w.length; i++) {
-      var p = w[i];
-      p.h = near ? RC.car.groundHeight(v.x + c * p.x + s * p.z, v.z - s * p.x + c * p.z) : 0;
-    }
-    var front = (w[0].h + w[1].h) / 2, rear = (w[2].h + w[3].h) / 2;
-    var left = (w[0].h + w[2].h) / 2, right = (w[1].h + w[3].h) / 2;
-    var height = (front + rear) / 2;
-    if (!height && !v.onKerb) return;
-    v.onKerb = height > 0;
-    var roll = Math.atan2(right - left, w[1].x - w[0].x);
-    var pitch = Math.atan2(front - rear, w[2].z - w[0].z);
-    mesh.position.y = height;
-    mesh.rotation.set(pitch, yaw, roll, 'YXZ');
-    /* Take up any remaining travel at the wheel, e.g. one tyre on a
-       junction corner. Cancel the body's lean on the flat shadow. */
-    var damage = mesh.userData.wheelDamage;
-    var effects = damage && damage.effects;
-    for (var j = 0; j < w.length; j++) {
-      var wheel = w[j], hurt = damage && damage.wheels[j];
-      if (!wheel.node) continue;
-      var rest = wheel.rest;
-      if (hurt && hurt.node === wheel.node) rest = RC.models.wheelDamage.wheelHeight(hurt, effects);
-      wheel.node.position.y = rest + wheel.h - height - roll * wheel.x + pitch * wheel.z;
-    }
-    if (v.shadow) {
-      v.shadow.position.y = Math.min(w[0].h, w[1].h, w[2].h, w[3].h) - height + 0.04;
-      v.shadow.rotation.set(-Math.PI / 2 - pitch, 0, -roll, 'ZXY');
-    }
+    /* only near a kerb is the expensive full query (kerbs, ramps,
+       debris) worth casting; everywhere else the shared profile poses
+       the car, which placeVehicle already did this frame */
+    var lift = near && RC.car && RC.car.groundHeight ? RC.car.groundHeight : null;
+    RC.trafficGround.apply(v, lift);
   }
 
   function lightFor(v, endNode, f) {
@@ -797,14 +825,17 @@ RC.traffic = (function () {
     var speed = Math.abs(v.speed || 0);
     var yawRateInst = dt > 0 ? dyaw / dt : 0;
     v.yawRateLP += (yawRateInst - v.yawRateLP) * Math.min(1, dt * WHEEL_YAW_LP);
-    var target = speed > 0.5 ?
+    var target = v.body ? v.body.wheel : speed > 0.5 ?
       Math.atan2(v.wheelBase * v.yawRateLP, Math.max(speed, 3)) : 0;
     if (target > WHEEL_STEER_MAX) target = WHEEL_STEER_MAX;
     else if (target < -WHEEL_STEER_MAX) target = -WHEEL_STEER_MAX;
     /* off its lane the police module steers it, in reverse too */
     if (v.directPursuit) target = v.wheelAngle || 0;
-    v.steerVis += (target - v.steerVis) * Math.min(1, dt * WHEEL_STEER_LERP);
-    var spin = (v.speed || 0) * dt * (v.directPursuit && v.gear < 0 ? -1 : 1);
+    /* turning round: full lock one way, then the other backing up */
+    if (v.uturn) target = v.uturn.gear > 0 ? WHEEL_STEER_MAX : -WHEEL_STEER_MAX;
+    v.steerVis += (target - v.steerVis) * (v.body ? 1 : Math.min(1, dt * WHEEL_STEER_LERP));
+    var back = v.directPursuit && v.gear < 0 || v.uturn && v.uturn.gear < 0;
+    var spin = (v.speed || 0) * dt * (back ? -1 : 1);
     for (var k = 0; k < list.length; k++) {
       var w = list[k];
       if (!w.node.parent || !w.node.visible) continue;
@@ -917,43 +948,122 @@ RC.traffic = (function () {
     return true;
   }
 
-  function chooseNextEdge(v, endNode) {
+  /* The roads a driver may take from the end of `from`, driven `dir`. */
+  function legalWays(from, dir) {
+    var endNode = dir > 0 ? from.b : from.a;
     var list = incident[endNode] || [];
     var cands = [];
     for (var i = 0; i < list.length; i++) {
       var e = edges[list[i]];
-      if (e === v.edge) continue;
+      if (e === from) continue;
       var other = e.a === endNode ? e.b : e.a;
       /* H4 southbound continues to the existing barrier despawn. */
       var continueToBarrier = endNode === 'H4' && other === 'H5' &&
-        v.edge.class === 'highway' && v.dir > 0;
+        from.class === 'highway' && dir > 0;
       if ((other === 'H1' || other === 'H5') && !continueToBarrier) continue; /* barrier ends */
       if (e.oneWay && e.a !== endNode) continue;      /* one-way against us */
-      var w = 1;
+      cands.push({ e: e, dir: e.a === endNode ? 1 : -1 });
+    }
+    return cands;
+  }
+
+  /* what js/traffic-trips.js plans with */
+  var tripNet = {
+    rand: function () { return rand(); },
+    get nodes() { return nodes; },
+    get edges() { return edges; },
+    length: function (e) { return polylines[edgeKey(e.a, e.b)].len; },
+    speed: function (e) { return SPEEDS[e.class] || 12; },
+    exits: function (e, dir) {
+      var poly = polylines[edgeKey(e.a, e.b)];
+      var end = samplePoly(poly, dir > 0 ? poly.len : 0);
+      var ways = forwardWays(legalWays(e, dir), end.fx * dir, end.fz * dir);
+      return ways.length ? ways : [{ e: e, dir: -dir }];
+    },
+    blocked: function (e, dir) {
+      return wrecks.some(function (w) { return w.edge === e && w.dir === dir; }) ||
+        !!(RC.trafficDetours && RC.trafficDetours.blocked(e, dir));
+    }
+  };
+
+  /* what js/traffic-detours.js needs of the town */
+  var detourNet = {
+    lane: LANE,
+    length: function (e) { return polylines[edgeKey(e.a, e.b)].len; },
+    locate: function (x, z) {
+      var best = null;
+      edges.forEach(function (e) {
+        var poly = polylines[edgeKey(e.a, e.b)];
+        var at = poly && projectOnPoly(poly, x, z, 1);
+        if (at && at.dist < widthOf(e.class) / 2 && (!best || at.dist < best.dist)) {
+          best = { edge: e, dist: at.dist };
+        }
+      });
+      return best;
+    },
+    /* a street wide enough, where turning round is allowed */
+    turnable: function (e) {
+      return !e.oneWay && e.class !== 'highway' && e.class !== 'ramp' &&
+        !polylines[edgeKey(e.a, e.b)].circle && widthOf(e.class) >= 9;
+    },
+    /* metres right of the road's middle */
+    offset: function (v) { return LANE + (v.swerve || 0); },
+    /* Nothing coming either way and nobody close. Under way (`going`) only
+       what has come right up is waited for. */
+    trafficNear: function (v, going) {
+      var pp = playerPos();
+      if (pp && Math.hypot(pp.x - v.x, pp.z - v.z) < (going ? 6 : 12)) return false;
+      /* playerPos is his car: out of it, he is somewhere else too */
+      var me = RC.player && RC.player.state;
+      if (me && me.mode === 'foot' && me.pos &&
+          Math.hypot(me.pos.x - v.x, me.pos.z - v.z) < (going ? 6 : 12)) return false;
+      if (RC.pedestrians && RC.pedestrians.near &&
+          RC.pedestrians.near(v.x, v.z, going ? 5 : 8).length) return false;
+      var reach = going ? 9 : 30;
+      return !vehicles.some(function (o) {
+        return o !== v && !o.dead && o.speed > 0.5 && Math.hypot(o.x - v.x, o.z - v.z) < reach;
+      });
+    },
+    shove: function (v, dx, dz, turn) { return RC.car.shoveVehicle(v, dx, dz, turn); }
+  };
+
+  /* A ramp can double back across oncoming traffic. Compare the departure
+     tangent (not the chord of a curved ramp) to the current heading. Keep
+     the original choices if every exit turns over 120 degrees. */
+  function forwardWays(cands, fx, fz) {
+    if (cands.length < 2) return cands;
+    var forward = cands.filter(function (candidate) {
+      var poly = polylines[edgeKey(candidate.e.a, candidate.e.b)];
+      var start = samplePoly(poly, candidate.dir > 0 ? 0 : poly.len);
+      return candidate.dir * (fx * start.fx + fz * start.fz) >= -0.5;
+    });
+    return forward.length ? forward : cands;
+  }
+
+  function chooseNextEdge(v, endNode) {
+    var cands = legalWays(v.edge, v.dir);
+    cands.forEach(function (c) {
+      var e = c.e, w = 1;
       if (e.class === v.edge.class) w = 3;
       if (e.class === 'ramp') w = (v.edge.class === 'highway' || v.edge.class === 'country') ? 0.4 : 0.05;
       if (e.class === 'lane' && v.edge.class !== 'lane') w = 0.2;  /* few live there */
-      w *= roamWeight(e);
-      cands.push({ e: e, w: w });
-    }
+      c.w = w * roamWeight(e);
+    });
     if (!cands.length) {
       /* dead end (airport turnaround N24 etc.): turn around */
       v.dir = -v.dir;
       v.progress = 0;
       return;
     }
-    /* A ramp can double back across oncoming traffic. Compare the
-       departure tangent (not the chord of a curved ramp) to the current
-       heading. Keep the original choices if every exit turns over 120°. */
-    if (cands.length > 1) {
-      var forward = cands.filter(function (candidate) {
-        var edge = candidate.e;
-        var poly = polylines[edgeKey(edge.a, edge.b)];
-        var dir = edge.a === endNode ? 1 : -1;
-        var start = samplePoly(poly, dir > 0 ? 0 : poly.len);
-        return dir * (v.fx * start.fx + v.fz * start.fz) >= -0.5;
-      });
-      if (forward.length) cands = forward;
+    cands = forwardWays(cands, v.fx, v.fz);
+    var open = cands.filter(function (c) { return !tripNet.blocked(c.e, c.dir); });
+    if (open.length) cands = open;
+    var planned = RC.trafficTrips && RC.trafficTrips.turn(v, tripNet, vehicles);
+    if (planned) {
+      v.edge = planned.e;
+      v.dir = planned.dir;
+      v.progress = 0;
+      return;
     }
     var total = 0;
     for (var c = 0; c < cands.length; c++) total += cands[c].w;
@@ -1260,9 +1370,13 @@ RC.traffic = (function () {
          back in lane, and cars turn into the other lane: do not pass. */
       var beyond = blocker.person && poly ? poly.len - v.progress - ba : Infinity;
       if (beyond < 20) return 0;
-      if (rWant - bl >= 2.4 && wreckRightClear(v, f, blocker, rWant, out)) {
+      function walked(side) {
+        return RC.trafficDetours && !RC.trafficDetours.footClear(v, f, side, ba);
+      }
+      if (rWant - bl >= 2.4 && wreckRightClear(v, f, blocker, rWant, out) && !walked(rWant)) {
         side = 1; want = rWant;
-      } else if (beyond > 35 && bl - lWant >= 2.4 && wreckLeftClear(v, f, blocker, ba, out)) {
+      } else if (beyond > 35 && bl - lWant >= 2.4 && wreckLeftClear(v, f, blocker, ba, out) &&
+          !walked(lWant)) {
         side = -1; want = lWant;
       } else {
         return 0;               /* no room either side: wait behind */
@@ -1300,7 +1414,8 @@ RC.traffic = (function () {
       /* a faster car behind arrives while this one is still moving over */
       var same = o.fx * f.x + o.fz * f.z > 0.7;
       var back = same && !o.wreck ? Math.max(0, o.speed - v.speed) * 3 : 0;
-      if (oa < -3 - back || oa > 35) continue;
+      /* as far as the thing passed, which may be over 35 m off */
+      if (oa < -3 - back || oa > Math.max(35, (blocker.x - v.x) * f.x + (blocker.z - v.z) * f.z + 5)) continue;
       var ol = ox * -f.z + oz * f.x + out;
       if (ol > lo && ol < hi) return false;
       /* and it may be on its way into the same lane */
@@ -1455,6 +1570,20 @@ RC.traffic = (function () {
     v.steerYaw = yaw;
   }
 
+  /* Nothing is coming up behind a car that wants to leave the kerb. */
+  function roadBehindClear(v) {
+    for (var i = 0; i < roadCount(); i++) {
+      var o = roadAt(i);
+      if (o === v || roadDead(o) || !(o.speed > 0.3)) continue;
+      var x = o.x - v.x, z = o.z - v.z, a = x * v.fx + z * v.fz;
+      if (a < 0 && a > -8 - o.speed * 2 && Math.abs(x * -v.fz + z * v.fx) < 6) return false;
+    }
+    var pp = playerPos();
+    if (!pp) return true;
+    var px = pp.x - v.x, pz = pp.z - v.z, ahead = px * v.fx + pz * v.fz;
+    return !(ahead > -12 && ahead < 8 && Math.abs(px * -v.fz + pz * v.fx) < 4.5);
+  }
+
   /* Room to roll back a little: nothing close behind in the way. */
   function clearBehind(v, f, pp) {
     if (v.turn || v.progress < 3) return false;
@@ -1538,11 +1667,21 @@ RC.traffic = (function () {
     v.speed = Math.max(0, pace * Math.cos(v.steerYaw));
   }
 
+  /* rise per metre ahead of the car */
+  function slope(v) {
+    var road = RC.roadProfile;
+    if (!road || !road.ready) return 0;
+    var rise = road.groundAt(v.x + v.fx * 2, v.z + v.fz * 2) -
+      road.groundAt(v.x - v.fx * 2, v.z - v.fz * 2);
+    return Math.max(-0.2, Math.min(0.2, rise / 4));
+  }
+
   function updateVehicle(v, dt) {
     var key = edgeKey(v.edge.a, v.edge.b);
     var poly = polylines[key];
     if (!poly) { v.dead = true; return; }
     var endNode = v.dir > 0 ? v.edge.b : v.edge.a;
+    BRAKE = DRY_BRAKE * (RC.roadGrip ? RC.roadGrip.road() : 1);
     /* ease the avoidance swerve toward this frame's target (re-decided
        below every frame, so it returns to the lane when clear) */
     /* A car skidding after a crash is moved by RC.car: nobody drives it
@@ -1552,10 +1691,28 @@ RC.traffic = (function () {
       spinWheels(v, dt);
       return;
     }
+    /* at its destination, at the kerb (js/traffic-trips.js) */
+    if (RC.trafficTrips && RC.trafficTrips.parked(v, dt, function () { return roadBehindClear(v); })) {
+      v.swerveTarget = v.swerve;
+      if (!placeVehicle(v)) v.dead = true;
+      spinWheels(v, dt);
+      var near = playerPos();
+      if (near && Math.hypot(v.x - near.x, v.z - near.z) > FAR_DESPAWN &&
+          farFromFriends(v.x, v.z, FAR_DESPAWN)) v.dead = true;
+      return;
+    }
     /* a pursuing cruiser on its way round something drives its own line */
     if (v.pursuitDrive && v.pursuitDrive(v, dt)) {
       v.swerveTarget = 0;
       v.overtake = v.sirenStopSpeed = null;
+      spinWheels(v, dt);
+      return;
+    }
+    /* turning round before a shut street (js/traffic-detours.js) */
+    if (RC.trafficDetours && RC.trafficDetours.turning(v)) {
+      v.swerveTarget = 0;
+      RC.trafficDetours.drive(v, dt, detourNet);
+      if (!placeVehicle(v)) v.dead = true;
       spinWheels(v, dt);
       return;
     }
@@ -1582,7 +1739,7 @@ RC.traffic = (function () {
     if (!s) { v.dead = true; return; }
     var f = { x: v.fx, z: v.fz };
     var cls = v.edge.class;
-    var target = SPEEDS[cls] || 12;
+    var target = (SPEEDS[cls] || 12) * (RC.roadGrip ? RC.roadGrip.pace() : 1);
     if (v.burning) target = 0;       /* brake to a stop before the boom */
     var waitingUnit = oncomingSiren(v, f);
     if (waitingUnit) {
@@ -1656,6 +1813,9 @@ RC.traffic = (function () {
         }
       }
     }
+    /* every frame: beyond 45 m this only cancels a finished approach */
+    var junction = RC.trafficJunctions &&
+      RC.trafficJunctions.approach(v, distToNode, endNode, f, vehicles);
     if (distToNode < (merge ? 75 : 45)) {
       /* Only the ramp yields. Check the whole crossing and allow an
          approaching road vehicle time to reach it as we pull away. */
@@ -1682,7 +1842,8 @@ RC.traffic = (function () {
          it holds at the stop line like a red. Entering an occupied box is
          what locks junctions into circular waits. */
       var hold = yieldRamp || light !== 'green' || bodyPastLine ||
-        besideQueue(v, f) || !boxFreeForEntry(endNode, v);
+        besideQueue(v, f) || !boxFreeForEntry(endNode, v) ||
+        !!(junction && junction.hold);
       /* A responding ambulance or engine does not wait for green, but
          comes up to a red or yellow at a crawl it can stop from, and
          looks further for traffic coming across before it goes on. */
@@ -1824,7 +1985,8 @@ RC.traffic = (function () {
        drifting back into the player's path while the player passes.
        Normal oncoming passing in the other lane projects a wide
        separation and is left alone. */
-    var pp = playerPos();
+    /* not a car long left empty: that one is passed as a thing in the road */
+    var pp = RC.trafficDetours && RC.trafficDetours.abandoned(v) ? null : playerPos();
     /* an emergency vehicle committed to a pass (helper below) holds its
        lane until the blocker is behind; the player avoidance must not
        steer it back into what it is passing. When the blocker is the
@@ -2267,6 +2429,19 @@ RC.traffic = (function () {
       target = Math.min(target, Math.sqrt(2 * BRAKE * Math.max(0, barrierStop - v.z)));
     }
 
+    var hold = RC.trafficDetours && RC.trafficDetours.watch(v, dt,
+      standing.length ? vehicles.concat(wrecks, standing) : vehicles.concat(wrecks), detourNet);
+    if (hold != null) target = Math.min(target, hold);
+
+    var pullIn = RC.trafficTrips && RC.trafficTrips.approach(v, tripNet, dt, vehicles);
+    if (pullIn) {
+      target = Math.min(target, pullIn.cap);
+      if (pullIn.curb && !v.swerveTarget) {
+        v.swerveTarget = pullIn.curb;
+        v.steerBack = true;                       /* nose first, not sideways */
+      }
+    }
+
     /* accelerate / brake toward the target; a cornering car stays slow */
     var sirenCap = sirenOn && v.type !== 'cruiser';
     if (v.turn && v.turn.slow) {
@@ -2290,8 +2465,11 @@ RC.traffic = (function () {
       var room = distToNode - Math.min(turnLead(v, endNode), poly.len / 2);
       if (room > 0) target = Math.min(target, Math.sqrt(36 + 2 * BRAKE * room));
     }
+    if (v.body) target = Math.min(target, v.body.cap);
+    var climb = v.body ? slope(v) : 0;
     v.speed = RC.aiVehicleDamage.speed(v.mesh, v.speed, target,
-      ACCEL * RC.vehicleHandling.of(v.mesh).accel, BRAKE, dt, tyres);
+      Math.max(1, ACCEL * RC.vehicleHandling.of(v.mesh).accel - 9.8 * climb),
+      BRAKE + 9.8 * climb, dt, tyres);
     if (v.sirenStopSpeed != null) v.speed = Math.min(v.speed, v.sirenStopSpeed);
     if (v.passCap != null) v.speed = Math.max(Math.min(v.speed, v.passCap), v.speed - BRAKE * dt);
 
@@ -2324,8 +2502,9 @@ RC.traffic = (function () {
     if (midRamp) early = 0;
     if (!v.turn && v.progress >= poly.len - early) {
       var overflow = Math.max(0, v.progress - poly.len);
-      var fromX = v.x, fromZ = v.z;
-      var fromH = Math.atan2(-v.fx, -v.fz);
+      var meant = v.body ? corridor(v, 0) : null;
+      var fromX = meant ? meant.x : v.x, fromZ = meant ? meant.z : v.z;
+      var fromH = meant ? meant.h : Math.atan2(-v.fx, -v.fz);
       /* true pre-turn heading, stashed so a same-frame re-aim
          (redirectTurn) rebuilds the curve from the heading the car
          actually arrived with, not from the new curve's first tangent */
@@ -2352,7 +2531,7 @@ RC.traffic = (function () {
            distant player keeps looking towards the closed road. */
         if (!hidden && scene && scene.fog && scene.fog.isFog) {
           var depth = -viewSphere.center.applyMatrix4(RC.camera.camera.matrixWorldInverse).z;
-          hidden = depth > Math.min(scene.fog.far, 420) + viewSphere.radius;
+          hidden = depth > scene.fog.far + viewSphere.radius;
         }
         if (hidden) v.dead = true;
       } else if (outOfSight(v.x, v.z, false)) {
@@ -3245,6 +3424,7 @@ RC.traffic = (function () {
   }
 
   function reset() {
+    if (RC.trafficDetours) RC.trafficDetours.reset();
     clearVehicleBatches();
     for (var i = 0; i < vehicles.length; i++) removeVehicle(vehicles[i]);
     /* keep the same array objects: the exported references must stay
@@ -3296,14 +3476,18 @@ RC.traffic = (function () {
     if (!graph) return;
     if (RC.lanPopulation && RC.lanPopulation.guest()) return;   /* mirror() */
     var i;
-    standing = RC.car && RC.car.standing ? RC.car.standing() : [];
+    if (RC.trafficTrips) RC.trafficTrips.frame();
+    var left = RC.car && RC.car.standing ? RC.car.standing() : [];
+    if (RC.trafficDetours) RC.trafficDetours.frame(dt, detourNet);
     for (i = 0; i < vehicles.length; i++) {
       if (!vehicles[i].dead && !directOwned(vehicles[i]) && !vehicles[i].dead) {
         var v = vehicles[i];
         if (v === RC.vehicleEntry.vehicle && !v.skid) continue;
+        standing = RC.trafficDetours ? RC.trafficDetours.obstacles(v, left, vehicles) : left;
         var sweep = v.type === 'cruiser' && !v.skid && RC.police && RC.police.driveCruiser;
         if (sweep) sweep(v, dt, updateVehicle);
         else updateVehicle(v, dt);
+        steer(v, dt);
         if (!v.dead && !v.driverOut && Math.abs(v.speed) < 0.05 &&
             !RC.aiVehicleDamage.mobile(v.mesh) &&
             (!RC.police || !RC.police.ownsCruiser(v)) &&
@@ -3314,6 +3498,7 @@ RC.traffic = (function () {
         }
       }
     }
+    standing = left;
     /* sweep dead vehicles */
     for (i = vehicles.length - 1; i >= 0; i--) {
       if (vehicles[i].dead) {
@@ -3331,7 +3516,9 @@ RC.traffic = (function () {
       flashLights(vehicles[i]);
       updateLights(vehicles[i]);
       updateBrakeLights(vehicles[i]);
+      indicate(vehicles[i]);
     }
+    if (RC.models && RC.models.trafficIndicators) RC.models.trafficIndicators.sweep();
     /* every frame, so the total stays in its band while far vehicles
        are recycled (cheap when at target: three count passes) */
     maintain();
@@ -3339,9 +3526,15 @@ RC.traffic = (function () {
     syncVehicleBatches();
   }
 
+  function indicate(v) {
+    if (RC.models && RC.models.trafficIndicators && !v.dead) RC.models.trafficIndicators.update(v, time);
+  }
+
   /* A guest's traffic: the cars the host names, eased to where it has
      them. Nothing here drives. */
   function mirror(rows, dt) {
+    /* the host's clock does not run here: this one times the flashing */
+    time += dt;
     var have = {}, i, v;
     for (i = vehicles.length - 1; i >= 0; i--) {
       v = vehicles[i];
@@ -3370,10 +3563,15 @@ RC.traffic = (function () {
       c.fx = -Math.sin(c.h); c.fz = -Math.cos(c.h);
       c.mesh.position.set(c.x, 0, c.z);
       c.mesh.rotation.y = c.h;
+      /* rows carry no height: the guest's own road and kerbs pose it, from
+         the same x, z and heading */
+      rideKerb(c);
       c.mesh.userData.sirenActive = r.siren;
       spinWheels(c, dt);
       flashLights(c);
       updateLights(c);
+      c.indicatorIntent = r.signal;
+      indicate(c);
       if (r.over && RC.vehicleRoll) c.over = RC.vehicleRoll.topple(c.mesh, r.over);
     });
     for (i = vehicles.length - 1; i >= 0; i--) {
@@ -3382,6 +3580,7 @@ RC.traffic = (function () {
         vehicles.splice(i, 1);
       }
     }
+    if (RC.models && RC.models.trafficIndicators) RC.models.trafficIndicators.sweep();
     updateSiren();
     syncVehicleBatches();
   }

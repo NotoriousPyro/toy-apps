@@ -15,7 +15,6 @@ RC.lanCombat = (function () {
   var GUNS = ['pistol', 'shotgun', 'smg', 'rifle'];
   var BOOMS = ['grenade', 'rocket', 'tnt', 'warhead'];
   var PISTOL = { interval: 250, mag: 12, reload: 1.2, damage: 12, range: 400, pellets: 1 };
-  var WOUND = 2;                 /* health off a friend per point off a car */
   var RADIUS = 0.35, TALL = 1.8;
   var SEDAN = { x: 1.9, z: 4.6, height: 1.45 };   /* a model that does not say */
 
@@ -112,6 +111,9 @@ RC.lanCombat = (function () {
       RC.pedestrians.walking().forEach(function (w) {
         if (!w.down && !w.dead) offer(body(o, d, { x: w.x, y: w.root.position.y, z: w.z }), { walker: w });
       });
+      /* the one arresting the host: shot, he falls as when the host does it */
+      var cop = RC.arrest && RC.arrest.figure;
+      if (cop) offer(body(o, d, cop.root.position), { walker: cop });
       [RC.traffic.vehicles, RC.traffic.wrecks].forEach(function (list) {
         list.forEach(function (v) { if (v.mesh) offer(box(o, d, v.mesh), { car: v.mesh }); });
       });
@@ -130,29 +132,27 @@ RC.lanCombat = (function () {
   function judge(seat, gun, from, dirs) {
     if (!host() || GUNS.indexOf(gun) < 0) return false;
     var g = spec(gun), w = RC.lanMotion.player(seat);
+    if (down[seat] || RC.lanWounds && RC.lanWounds.out(seat)) return false;
     if (!w || dirs.length > g.pellets || Math.hypot(from.x - w.x, from.z - w.z) > 8 || !load(seat, gun)) {
       return false;
     }
-    var wounds = {}, dents = {};
+    var dents = {};
+    /* a shotgun pellet against a pistol bullet, and a sniper's */
+    var power = g.pellets > 1 ? 0.4 : g.damage >= 40 ? 1.6 : 1;
     dirs.forEach(function (d) {
       var hit = aim(seat, from, d, g.range);
       if (!hit) return;
       if (hit.seat) {
-        var sum = wounds[hit.seat] || (wounds[hit.seat] = { amount: 0, x: d.x, z: d.z });
-        sum.amount += g.damage * WOUND;
+        RC.lanWounds.hit(hit.seat, from, hit.at, power);
       } else if (hit.driver) {
         dents[hit.driver] = (dents[hit.driver] || 0) + g.damage;
       } else if (hit.walker) {
-        RC.weapons.knock(hit.walker.root, d, hit.at);
+        RC.weapons.knock(hit.walker.root, d, hit.at, power);
       } else if (hit.aircraft) {
         RC.airPursuit.damage(g.damage);
       } else if (RC.car.health) {
         RC.car.health.damage(hit.car, g.damage, null, hit.at);
       }
-    });
-    Object.keys(wounds).forEach(function (key) {
-      var s = wounds[key];
-      wound(Number(key), s.amount, s.x, s.z);
     });
     Object.keys(dents).forEach(function (key) { dent(Number(key), dents[key]); });
     bang(seat, from);
@@ -177,8 +177,8 @@ RC.lanCombat = (function () {
     bang(0, from);
     var w = there(seat);
     if (w && Math.random() < 0.5) {
-      var far = Math.hypot(at.x - from.x, at.z - from.z) || 1;
-      wound(seat, PISTOL.damage * WOUND, (at.x - from.x) / far, (at.z - from.z) / far);
+      /* anywhere on him, from the shins to the head */
+      RC.lanWounds.hit(seat, from, { x: w.x, y: w.y + 0.4 + Math.random() * 1.3, z: w.z }, 1);
     }
   }
 

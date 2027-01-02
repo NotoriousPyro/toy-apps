@@ -300,6 +300,7 @@ RC.worldParts.markings = function (W) {
         if (maxAniso > 1) m.map.anisotropy = maxAniso;
       }
       m.color = new THREE.Color(css);
+      if (key === 'road' && m.map && RC.asphaltWear) RC.asphaltWear.apply(m);
       mats[key] = m;
       return m;
     }
@@ -553,7 +554,7 @@ RC.worldParts.markings = function (W) {
     var lift = MARKING_Y - P.SURFACE_Y;
     for (var i = 0; i < pos.count; i++) {
       var h = P.heightAt(pos.getX(i), pos.getZ(i));
-      if (h > 0) pos.setY(i, h + lift);
+      if (h !== 0) pos.setY(i, h + lift);
     }
     pos.needsUpdate = true;
     mesh.geometry.computeVertexNormals();

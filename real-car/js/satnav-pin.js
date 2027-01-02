@@ -1,17 +1,21 @@
 /* Real Car — satnav pin: a destination he picks himself on the map.
  *
- * var pin = RC.satnavPin.mount(host, { onChange, onStart });
+ * var pin = RC.satnavPin.mount(host, { onChange, onStart, onClear });
  *   host        an element the pin's card is added to: what he picked, and the
- *               buttons Start and Remove. The card is as wide as the host and
- *               hidden while there is no pin
+ *               button Remove. The card is as wide as the host and hidden
+ *               while there is no pin
  *   onChange(pin)      the pin was dropped, moved, planned again or removed:
  *               draw the map again
- *   onStart(target)    he pressed Start. target is { x, z, name, approach? },
- *               for RC.satnav.start: hand it on whole. Without onStart the pin starts it itself.
- *               The pin stays: call clear() to take it away
+ *   onStart(target)    a pin he can drive to starts guidance at once. target is
+ *               { x, z, name, approach? }, for RC.satnav.start: hand it on whole.
+ *               Without onStart the pin starts it itself. The pin stays: call
+ *               clear() to take it away
+ *   onClear(target)    Remove was pressed and the pin is gone: end any guidance
+ *               still running to target
  *
  * pin.tap(world)       a tap on the map, in world metres { x, z }: drops the pin
- *               there, or moves it. Fits the map's onTap(world, screen)
+ *               there, or moves it, and starts guidance when he can drive to
+ *               it. Fits the map's onTap(world, screen)
  * pin.draw(ctx, map)   draws it, after the roads and the route. map.project
  *               ({ x, z }) gives { x, y } on ctx
  * pin.refresh()        plans again from where he is now
@@ -23,7 +27,8 @@
  *               while there is no pin or no way to it
  * pin.arrival   { x, z } where he leaves the road for the pin, or null
  *
- * It only plans. Guidance that is running goes on until Start. */
+ * A pin that can be reached starts guidance at once; one that cannot leaves
+ * any guidance that is running alone. */
 window.RC = window.RC || {};
 RC.satnavPin = (function () {
   'use strict';
@@ -44,7 +49,6 @@ RC.satnavPin = (function () {
     '.satnav-pin-buttons{display:flex;gap:8px;margin-top:8px}' +
     '.satnav-pin button{flex:1;min-height:44px;border:1px solid #ffffff40;border-radius:8px;' +
       'background:#22384b;color:#fff;font:700 15px sans-serif;cursor:pointer}' +
-    '.satnav-pin button.satnav-pin-start{flex:2;background:#0b63d6}' +
     '.satnav-pin button[hidden]{display:none}';
 
   function style() {
@@ -146,16 +150,14 @@ RC.satnavPin = (function () {
     var where = add(card, 'div', 'satnav-pin-text');
     var text = add(card, 'div', 'satnav-pin-text');
     var buttons = add(card, 'div', 'satnav-pin-buttons');
-    var start = add(buttons, 'button', 'satnav-pin-start', 'Start');
     var remove = add(buttons, 'button', 'satnav-pin-remove', 'Remove pin');
-    start.type = remove.type = 'button';
+    remove.type = 'button';
 
     var pin = { status: 'none', target: null, route: null, arrival: null };
 
     function show() {
       card.hidden = !pin.target;
       card.classList.toggle('is-unreachable', pin.status === 'unreachable');
-      start.hidden = pin.status !== 'ready';
       if (opts.onChange) opts.onChange(pin);
     }
 
@@ -183,7 +185,15 @@ RC.satnavPin = (function () {
       return pin;
     }
 
-    pin.tap = function (world) { return place(world.x, world.z); };
+    pin.tap = function (world) {
+      var p = place(world.x, world.z);
+      /* a place he can drive to goes at once; one he cannot changes no drive */
+      if (p.status === 'ready') {
+        if (opts.onStart) opts.onStart(pin.target);
+        else RC.satnav.start(pin.target);
+      }
+      return p;
+    };
     pin.refresh = function () { return pin.target ? place(pin.target.x, pin.target.z) : pin; };
     pin.clear = function () {
       if (!pin.target) return;
@@ -203,16 +213,11 @@ RC.satnavPin = (function () {
       card.remove();
     };
 
-    start.onclick = function () {
-      start.blur();               /* the next key press drives again */
-      /* he may have driven on since he dropped it */
-      if (pin.refresh().status !== 'ready') return;
-      if (opts.onStart) opts.onStart(pin.target);
-      else RC.satnav.start(pin.target);
-    };
     remove.onclick = function () {
       remove.blur();
+      var target = pin.target;
       pin.clear();
+      if (opts.onClear) opts.onClear(target);
     };
     return pin;
   }

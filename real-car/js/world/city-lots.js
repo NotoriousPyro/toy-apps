@@ -24,6 +24,11 @@ RC.cityLots = (function () {
   var LINES = [-500, -400, -300, -200, -100];
   var ARTERIAL = -300, PAVEMENT = 3;
   var CENTRE = { x: -300, z: -300, r: 125 };
+  /* the businesses already there: their neighbours trade too */
+  var TRADE = [[-380, -120], [-319, -150], [-182, -126]], NEAR_TRADE = 70;
+  /* the shops' sizes, as models/city-frontages.js builds them by variant % 4 */
+  var FRONTAGES = [[11, 10], [12, 10], [13, 11], [14, 11]];
+  var NARROW = [8.4, 9];            /* variant 12 on: fits a tight corner */
   var DRIVE = 3.4;
 
   /* kept as they are: the park, the hospital and its forecourt, and the
@@ -78,6 +83,7 @@ RC.cityLots = (function () {
     if (p.size) return p.size;
     if (p.model === 'buildings.home') return HOME_SIZE[p.variant] || HOME_SIZE.cottage;
     if (p.model === 'buildings.shop') return [10, 12];   /* its door is on a side */
+    if (p.model === 'buildings.frontage') return p.variant < 12 ? FRONTAGES[p.variant % 4] : NARROW;
     return houseSize(p.variant);
   }
 
@@ -149,13 +155,19 @@ RC.cityLots = (function () {
     return Math.hypot(x - CENTRE.x, z - CENTRE.z) < CENTRE.r ? 'centre' : 'outer';
   }
 
+  function trades(x, z) {
+    return district(x, z) === 'centre' || TRADE.some(function (t) {
+      return Math.hypot(x - t[0], z - t[1]) < NEAR_TRADE;
+    });
+  }
+
   /* What goes on the next plot of a street. */
-  function choose(n, where, corner) {
+  function choose(n, trade) {
     var h = hash(n);
-    if (where === 'centre') {
-      if (corner && h % 2 === 0) return { p: { model: 'buildings.shop' }, front: 2.5, sides: [1, 1], rear: 3 };
-      return { p: { model: 'buildings.house', variant: h % 12, height: 9 + (h >>> 8) % 2 },
-        front: 1.5, sides: [0.75, 0.75], rear: 4 };
+    if (trade) {
+      /* the four forms take turns along a street, so no two neighbours match */
+      return { p: { model: 'buildings.frontage', variant: (n & 3) + 4 * (h % 3) },
+        front: [1.5, 2.5, 1.8, 3.2][(h >>> 6) % 4], sides: [0.15, 0.15], rear: 3.5 };
     }
     var p = h % 3 === 0 ?
       { model: 'buildings.house', variant: (h >>> 4) % 12, height: 5 + (h >>> 8) % 2 } :
@@ -183,15 +195,64 @@ RC.cityLots = (function () {
         taken.push({ x0: p.x - 3, x1: p.x + 3, z0: p.z - 3, z1: p.z + 3 });
       }
     });
+    var parked = (data.parkedCars || []).map(function (c) {
+      return { x0: c.x - 3, x1: c.x + 3, z0: c.z - 3, z1: c.z + 3 };
+    });
+    /* business corners first, before the streets' rows close them off. A
+       neighbour's garden may give way to one, his house and its path not */
+    var solid = taken.filter(function (b) {
+      return !parcels.some(function (l) { return l.bounds === b; });
+    }).concat(parked);
+    parcels.forEach(function (l) {
+      [l.footprint, l.path].forEach(function (r) {
+        var a = l.toWorld(r.x0, r.z0), b = l.toWorld(r.x1, r.z1);
+        solid.push({ x0: Math.min(a.x, b.x) - 0.5, x1: Math.max(a.x, b.x) + 0.5,
+          z0: Math.min(a.z, b.z) - 0.5, z1: Math.max(a.z, b.z) + 0.5 });
+      });
+    });
+    for (var cr = 0; cr < 4; cr++) {
+      for (var cc = 0; cc < 4; cc++) {
+        for (var i = 0; i < 4; i++) turnCorner(list, taken, solid, cr, cc, i & 1, i >> 1);
+      }
+    }
     /* each block, street by street: north, south, west, east */
     for (var row = 0; row < 4; row++) {
       for (var col = 0; col < 4; col++) {
-        for (var side = 0; side < 4; side++) fill(list, taken, row, col, side);
+        for (var side = 0; side < 4; side++) fill(list, taken, parked, row, col, side);
       }
     }
   }
 
-  function fill(list, taken, row, col, side) {
+  /* A block that faces both streets: on the north (south 0) or south side of
+     the block, at its west (east 0) or east end. */
+  function turnCorner(list, taken, solid, row, col, east, south) {
+    var cross = LINES[col + east], street = LINES[row + south];
+    var inX = east ? -1 : 1, inZ = south ? -1 : 1;
+    var ex = cross + inX * (halfRoad(cross) + PAVEMENT), ez = street + inZ * (halfRoad(street) + PAVEMENT);
+    if (!trades(ex + inX * 7, ez + inZ * 7)) return;
+    var r = south ? 0 : Math.PI, h = hash(row * 64 + col * 16 + east * 4 + south);
+    for (var k = 0; k < 8; k++) {
+      /* the full size if it fits, else the narrow one */
+      var p = { model: 'buildings.frontage', variant: ((h + k) & 3) + (k < 4 ? 4 * ((h >>> 2) % 3) : 12) };
+      var size = sizeOf(p), front = 1.5 + (h >>> 5) % 2 * 0.5;
+      p.x = Math.round((ex + inX * (1.2 + size[0] / 2)) * 10) / 10;
+      p.z = Math.round((ez + inZ * (front + size[1] / 2)) * 10) / 10;
+      var lot = plot(p, r, front, [0.15, 0.15], 1);
+      if (solid.some(function (b) { return overlap(lot.bounds, b); })) continue;
+      p.rotationY = r;
+      p.corner = -inX * Math.round(Math.cos(r));
+      p.apron = front;
+      lot.built = true;
+      lot.district = district(p.x, p.z);
+      parcels.push(lot);
+      taken.push(lot.bounds);
+      solid.push(lot.bounds);
+      list.push(p);
+      return;
+    }
+  }
+
+  function fill(list, taken, parked, row, col, side) {
     var alongX = side < 2;
     var r = [Math.PI, 0, -Math.PI / 2, Math.PI / 2][side];
     var street = alongX ? LINES[row + side] : LINES[col + side - 2];
@@ -203,19 +264,26 @@ RC.cityLots = (function () {
     while (t < end - 8) {
       var mid = { x: alongX ? t + 10 : edge, z: alongX ? edge : t + 10 };
       var where = district(mid.x, mid.z);
-      var pick = choose(n + k, where, k === 0 || t > end - 30);
-      var size = sizeOf(pick.p);
-      var width = size[0] + pick.sides[0] + pick.sides[1];
-      /* +x of a plot runs this way along its street */
-      var turn = alongX ? Math.round(Math.cos(r)) : -Math.round(Math.sin(r));
-      var along = t + size[0] / 2 + pick.sides[turn > 0 ? 0 : 1];
-      var back = edge + inward * (pick.front + size[1] / 2);
-      var p = pick.p;
-      p.x = Math.round((alongX ? along : back) * 10) / 10;
-      p.z = Math.round((alongX ? back : along) * 10) / 10;
-      var lot = plot(p, r, pick.front, pick.sides, pick.rear);
-      /* rounding may move it a hair past the pavement */
-      if (t + width > end + 0.1 || taken.some(function (b) { return overlap(lot.bounds, b); })) {
+      var pick = choose(n + k, trades(mid.x, mid.z));
+      var shop = pick.p.model === 'buildings.frontage';
+      var p = pick.p, size, width, lot, clear = false;
+      /* a business too wide for the gap is built narrow */
+      for (var slim = 0; slim < (shop ? 2 : 1) && !clear; slim++) {
+        if (slim) p.variant = p.variant % 4 + 12;
+        size = sizeOf(p);
+        width = size[0] + pick.sides[0] + pick.sides[1];
+        /* +x of a plot runs this way along its street */
+        var turn = alongX ? Math.round(Math.cos(r)) : -Math.round(Math.sin(r));
+        var along = t + size[0] / 2 + pick.sides[turn > 0 ? 0 : 1];
+        var back = edge + inward * (pick.front + size[1] / 2);
+        p.x = Math.round((alongX ? along : back) * 10) / 10;
+        p.z = Math.round((alongX ? back : along) * 10) / 10;
+        lot = plot(p, r, pick.front, pick.sides, pick.rear);
+        /* rounding may move it a hair past the pavement */
+        clear = t + width <= end + 0.1 &&
+          !taken.concat(shop ? parked : []).some(function (b) { return overlap(lot.bounds, b); });
+      }
+      if (!clear) {
         t += 3;
         continue;
       }
@@ -224,6 +292,10 @@ RC.cityLots = (function () {
       lot.district = where;
       parcels.push(lot);
       taken.push(lot.bounds);
+      if (shop) {
+        p.corner = 0;
+        p.apron = pick.front;
+      }
       list.push(p);
       t += width + 0.2;
       k++;

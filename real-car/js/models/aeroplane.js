@@ -90,22 +90,26 @@
   function create() {
     var plane = new T.Group(), body = batch(plane), box = body.box, rod = body.rod;
     plane.name = 'prop-plane';
+    /* What of the body fills the cabin: out of the way in the pilot's view. */
+    var shell = batch(plane);
     /* Rounded cowling and tapered tail boom. */
     rod(ivory, new V(0, 1.12, -2.35), new V(0, 1.12, -1), 0.44, 0.68);
-    rod(ivory, new V(0, 1.12, -1), new V(0, 1.12, 0.8), 0.68);
+    shell.rod(ivory, new V(0, 1.12, -1), new V(0, 1.12, 0.8), 0.68);
     rod(ivory, new V(0, 1.12, 0.8), new V(0, 1.43, 4), 0.68, 0.12);
     rod(red, new V(0, 1.12, -2.36), new V(0, 1.12, -2.13), 0.45, 0.49);
     rod(steel, new V(0, 1.12, -2.34), new V(0, 1.12, -2.53), 0.13);
     rod(red, new V(0, 1.12, -2.52), new V(0, 1.12, -2.84), 0.17, 0.02);
     var prop = group(plane, 0, 1.12, -2.46), blades = batch(prop);
     var wheels = [], ailerons = [], needles = [];
+    /* the wing's white underside, which the grass would light plain green */
+    var belly = new T.MeshStandardMaterial({ color: 0x8f9498, emissive: 0x808386, roughness: 0.55 });
     var glass = new T.Mesh(new T.BoxGeometry(1.24, 0.74, 1.86),
       new T.MeshStandardMaterial({ color: 0x548399, transparent: true, opacity: 0.28,
         roughness: 0.14, depthWrite: false, side: T.DoubleSide }));
     glass.position.set(0, 1.89, -0.1);
     plane.add(glass);
-    box(ivory, 0, 1.63, -0.1, 1.26, 0.36, 1.88);
-    box(navy, 0, 1.89, -0.93, 1.21, 0.23, 0.24);
+    shell.box(ivory, 0, 1.63, -0.1, 1.26, 0.36, 1.88);
+    shell.box(navy, 0, 1.89, -0.93, 1.21, 0.23, 0.24);
     function gear(x, z, r) {
       rod(steel, new V(x * 0.32, 0.92, z), new V(x, r, z), 0.052);
       var pivot = group(plane, x, r, z), wheel = batch(pivot);
@@ -120,9 +124,9 @@
       gear(s * 1.05, 0.45, 0.26);
       blades.box(rubber, 0, s * 0.52, 0, 0.125, 0.83, 0.04, 0, s * 0.23);
       blades.box(yellow, 0, s * 0.96, 0, 0.12, 0.09, 0.04);
-      box(navy, s * 0.32, 1.89, 0.32, 0.46, 0.55, 0.14, 0.12);
+      shell.box(navy, s * 0.32, 1.89, 0.32, 0.46, 0.55, 0.14, 0.12);
       [-1.03, 0.08, 0.83].forEach(function (z) {
-        box(ivory, s * 0.62, 1.92, z, 0.065, 0.78, 0.065);
+        shell.box(ivory, s * 0.62, 1.92, z, 0.065, 0.78, 0.065);
       });
       box(red, s * 0.637, 1.53, -0.1, 0.025, 0.13, 1.9);
       box(navy, s * 0.644, 1.42, -0.1, 0.025, 0.045, 1.9);
@@ -130,8 +134,21 @@
       rod(red, new V(s * 0.61, 1.51, 0.81), new V(s * 0.12, 1.45, 3.94), 0.071, 0.019);
       rod(ivory, new V(s * 0.42, 0.79, 0), new V(s * 3.42, 2.31, -0.35), 0.042);
       box(ivory, s * 2.94, 2.32, -0.34, 4.52, 0.135, 1.31);
+      /* underneath: ribs, the spar's rivet line, the flap gap and hatches */
+      [1.25, 1.95, 2.65, 3.35, 4.05, 4.75].forEach(function (x) {
+        box(steel, s * x, 2.2515, -0.34, 0.018, 0.004, 1.31);
+        box(navy, s * (x + 0.28), 2.251, -0.16, 0.13, 0.004, 0.13);
+      });
+      box(steel, s * 2.94, 2.2515, -0.5, 4.5, 0.004, 0.022);
+      box(steel, s * 2.94, 2.2515, 0.05, 4.5, 0.004, 0.014);
+      box(navy, s * 3.84, 2.2515, 0.3, 2.68, 0.005, 0.03);
+      box(red, s * 2.94, 2.2505, -0.9, 4.5, 0.004, 0.1);
       rod(ivory, new V(s * 0.68, 2.32, -0.99), new V(s * 5.2, 2.32, -0.99), 0.068);
       box(ivory, s * 1.24, 2.31, 0.48, 2.48, 0.09, 0.33);
+      var under = new T.Mesh(new T.PlaneGeometry(4.5, 1.3), belly);
+      under.rotation.x = pi / 2;
+      under.position.set(s * 2.94, 2.2518, -0.34);
+      plane.add(under);
       box(red, s * 5.32, 2.32, -0.18, 0.25, 0.14, 1.64);
       box(red, s * 4.82, 2.32, -0.34, 0.15, 0.142, 1.31);
       box(s < 0 ? red : 0x18ab66, s * 5.46, 2.32, -0.8, 0.055, 0.07, 0.13);
@@ -170,7 +187,7 @@
       ctx.stroke();
       ctx.fillStyle = 'white';
       ctx.font = 'bold 23px sans-serif';
-      ctx.fillText(['M/S', 'ALT M', 'PWR %'][index], cx, 174);
+      ctx.fillText(['M/S', 'ALT M', 'PWR %'][index], cx, 92);
       for (var i = 0; i <= 10; i++) {
         var a = i * 0.5 - 2.5;
         var dx = Math.sin(a), dy = -Math.cos(a);
@@ -178,7 +195,8 @@
         if (!(i % 2)) ctx.fillText(i * [7, 30, 10][index], cx + dx * 73, 128 + dy * 73);
       }
       var dial = group(plane, x, 1.89, -0.787), needle = batch(dial);
-      needle.box(yellow, 0, 0.026, 0, 0.006, 0.056, 0.005);
+      needle.box(yellow, 0, 0.026, 0, 0.007, 0.074, 0.005);
+      needle.rod(rubber, new V(0, 0, -0.004), new V(0, 0, 0.006), 0.009);
       needle.finish();
       needles.push(dial);
     });
@@ -187,6 +205,7 @@
     panel.position.set(-0.2, 1.89, -0.8);
     plane.add(panel);
     body.finish();
+    var solid = shell.finish(), cabin = null;
     /* Keep wheel contact legible even when dynamic shadows are off. */
     var contact = batch(plane);
     wheels.forEach(function (wheel) {
@@ -202,6 +221,13 @@
       size: { x: 11, z: 7.2, height: 2.9 },
       doorSide: '-x', mount: new V(-1.48, 0, -0.62), cockpit: new V(-0.29, 2.11, -0.14),
       prop: prop,
+      /* in the pilot's view, or not; the inside is built when first wanted */
+      cabinView: function (inside) {
+        if (inside && !cabin && RC.models.planeCabin) plane.add(cabin = RC.models.planeCabin.create());
+        if (!cabin) return;
+        cabin.visible = inside;
+        solid.visible = glass.visible = !inside;
+      },
       stopSound: function () { audio(0); },
       update: function (dt, state) {
         var power = state.power || 0, speed = state.speed || 0;
@@ -219,6 +245,8 @@
         needles[0].rotation.z = 2.5 - Math.min(5, Math.abs(speed) / 14);
         needles[1].rotation.z = 2.5 - Math.min(5, (state.altitude || 0) / 60);
         needles[2].rotation.z = 2.5 - power * 5;
+        belly.emissiveIntensity = RC.daycycle && RC.daycycle.isNight && RC.daycycle.isNight() ? 0.12 : 1;
+        if (cabin && cabin.visible) cabin.userData.update(state);
         audio(state.silent ? 0 : power);
       }
     };

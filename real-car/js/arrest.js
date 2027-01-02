@@ -1617,6 +1617,19 @@ RC.arrest = (function () {
         /^(walk|order|grab)$/.test(run.phase);
     },
     get source() { return run ? run.source : null; },
+    /* the officer of this arrest while he is to be seen, for friends in a
+       LAN game (lan/population.js, combat.js) */
+    get figure() {
+      return run && officer && officer.visible && officer.parent ?
+        { root: officer, rig: rig, gun: pistol.visible } : null;
+    },
+    /* the cuffs while they are out, and whether the player's pose is the
+       arrest's: the friends see both (lan/arrest-view.js) */
+    get cuffs() { return run && cuffs.visible ? cuffs : null; },
+    get posing() {
+      return !!run && run.foot && (run.hands > 0 || !!run.hold || run.phase === 'cuffs' ||
+        RC.player.surrendering);
+    },
     get approachingOfficer() { return run && run.foot && run.phase === 'walk' ? officer : null; },
     setPaused: function (paused) {
       panel.hidden = paused || !!(RC.struggleControls && RC.struggleControls.active) ||

@@ -32,4 +32,4 @@ Serve the folder and open the paths, e.g. `python3 -m http.server` then http://l
 
 ## Updating Real Car
 
-`real-car/` is a copy of the game from [fair-share-example](https://github.com/NotoriousPyro/fair-share-example/tree/1a10ece0b067db69b774a04dbd8d3b8f03777e05/real-car). The zips in `real-car/downloads/` are built from the same copy with `node lan-host/package.js` (the Mac ones on a Mac, which signs them), each with `QUICKSTART.md`, `ASSETS.md` and Node's licence. `real-car/play-together/` shows that quick start: change them together.
+`real-car/` is a copy of the game from [fair-share-example](https://github.com/NotoriousPyro/fair-share-example/tree/d3f06420149ba8d953aedfffc112ca52a43072a6/real-car). The zips in `real-car/downloads/` are built from the same copy with `node lan-host/package.js` (the Mac ones on a Mac, which signs them), each with `QUICKSTART.md`, `ASSETS.md` and Node's licence. `real-car/play-together/` shows that quick start: change them together.

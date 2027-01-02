@@ -12,7 +12,11 @@ RC.worldParts.grass = function (W) {
   var CHUNK = 4, CELL = 2;      /* m: tufts are made, paving looked up, by these */
   var SPACING = 0.42;           /* m between tufts on open lawn */
 
-  var mesh = null, paved = null, chunks = {}, shown = '';
+  /* The paving is read a block at a time, round the view: the whole town at
+     once stopped the game for seconds. */
+  var BLOCK = 64, KEPT = 25, SPREAD = 2;   /* m; blocks held; blocks a mesh may
+                                              span before its triangles are sorted */
+  var mesh = null, catalogue = null, blocks = new Map(), chunks = {}, shown = '';
   var uniforms = null, radius = 18, ahead = 8;
 
   function hash(x, z) {
@@ -20,29 +24,49 @@ RC.worldParts.grass = function (W) {
     return n - Math.floor(n);
   }
 
-  /* Every triangle lying on or just over the ground, by the cells it may
-     reach. Read once, from what stands in the scene when first needed. */
+  function under(x0, x1, z0, z1, fn) {
+    for (var x = Math.floor(x0 / BLOCK); x <= Math.floor(x1 / BLOCK); x++) {
+      for (var z = Math.floor(z0 / BLOCK); z <= Math.floor(z1 / BLOCK); z++) fn(x + ',' + z);
+    }
+  }
+  function list(map, key, item) {
+    var at = map.get(key);
+    if (at) at.push(item); else map.set(key, [item]);
+  }
+
+  /* Which blocks each thing in the scene reaches. Taken once, from what
+     stands there when the grass is first needed. */
   function survey(scene) {
-    paved = new Map();
-    var a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+    catalogue = new Map();
+    var box = new THREE.Box3();
+    function put(item) {
+      under(box.min.x, box.max.x, box.min.z, box.max.z, function (key) { list(catalogue, key, item); });
+    }
     scene.updateMatrixWorld(true);
     (function walk(o) {
       if (o.name === 'ground' || o.name === 'sky' || o.isInstancedMesh || o.isSkinnedMesh ||
           o.userData.wheels !== undefined) return;
       if (o.isLOD) { if (o.levels.length) walk(o.levels[0].object); return; }
-      if (o.isMesh && o.geometry.attributes.position) {
-        var p = o.geometry.attributes.position, index = o.geometry.index;
-        var count = index ? index.count : p.count;
-        for (var i = 0; i + 2 < count; i += 3) {
-          a.fromBufferAttribute(p, index ? index.getX(i) : i).applyMatrix4(o.matrixWorld);
-          b.fromBufferAttribute(p, index ? index.getX(i + 1) : i + 1).applyMatrix4(o.matrixWorld);
-          c.fromBufferAttribute(p, index ? index.getX(i + 2) : i + 2).applyMatrix4(o.matrixWorld);
-          add(a, b, c);
-        }
+      var geo = o.isMesh && o.geometry;
+      if (geo && geo.attributes.position && geo.attributes.position.count) {
+        if (!geo.boundingBox) geo.computeBoundingBox();
+        box.copy(geo.boundingBox).applyMatrix4(o.matrixWorld);
+        var wide = Math.max(box.max.x - box.min.x, box.max.z - box.min.z) > SPREAD * BLOCK;
+        put({ at: geo.attributes.position, index: geo.index, matrix: o.matrixWorld.clone(),
+          wide: wide, sorted: null });
       }
       for (var k = 0; k < o.children.length; k++) walk(o.children[k]);
     })(scene);
     /* a house need not have a floor down at the ground */
+    function footprint(o) {
+      var size = o.userData.size;
+      if (!size) return;
+      var c = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(function (s) {
+        return o.localToWorld(new THREE.Vector3(s[0] * size.x / 2, 0, s[1] * size.z / 2)).setY(0);
+      });
+      box.setFromPoints(c);
+      put({ floor: c });
+    }
     ((RC.homes && RC.homes.list) || []).forEach(function (home) { footprint(home.shell); });
     W.root.children.forEach(function (o) {
       var size = o.userData.size;
@@ -50,36 +74,92 @@ RC.worldParts.grass = function (W) {
     });
   }
 
-  function footprint(o) {
-    var size = o.userData.size;
-    if (!size) return;
-    var c = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(function (s) {
-      return o.localToWorld(new THREE.Vector3(s[0] * size.x / 2, 0, s[1] * size.z / 2)).setY(0);
-    });
-    add(c[0], c[1], c[2]);
-    add(c[0], c[2], c[3]);
+  function corner(item, i, out) {
+    return out.fromBufferAttribute(item.at, item.index ? item.index.getX(i) : i).applyMatrix4(item.matrix);
   }
 
-  function add(a, b, c) {
+  /* a long mesh, such as the roads: which of its triangles reach each block */
+  function sort(item, a, b, c) {
+    item.sorted = new Map();
+    var count = item.index ? item.index.count : item.at.count;
+    for (var i = 0; i + 2 < count; i += 3) {
+      corner(item, i, a); corner(item, i + 1, b); corner(item, i + 2, c);
+      under(Math.min(a.x, b.x, c.x), Math.max(a.x, b.x, c.x), Math.min(a.z, b.z, c.z),
+        Math.max(a.z, b.z, c.z), function (key) { list(item.sorted, key, i); });
+    }
+  }
+
+  /* Every triangle of one block lying on or just over the ground, by the
+     cells it may reach. */
+  function read(bx, bz) {
+    var key = bx + ',' + bz, block = { x: bx, z: bz, paved: new Map() };
+    var a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+    var first = { x: bx * BLOCK / CELL, z: bz * BLOCK / CELL };
+    (catalogue.get(key) || []).forEach(function (item) {
+      if (item.floor) {
+        var f = item.floor;
+        add(block.paved, first, a.copy(f[0]), b.copy(f[1]), c.copy(f[2]));
+        add(block.paved, first, a.copy(f[0]), b.copy(f[2]), c.copy(f[3]));
+        return;
+      }
+      if (item.wide && !item.sorted) sort(item, a, b, c);
+      var some = item.wide ? item.sorted.get(key) || [] : null;
+      var count = some ? some.length * 3 : item.index ? item.index.count : item.at.count;
+      for (var n = 0; n + 2 < count; n += 3) {
+        var i = some ? some[n / 3] : n;
+        add(block.paved, first, corner(item, i, a), corner(item, i + 1, b), corner(item, i + 2, c));
+      }
+    });
+    blocks.set(key, block);
+    return block;
+  }
+
+  function add(paved, first, a, b, c) {
+    /* what lies on the sloping land is as low as what lies on the flat */
+    var P = RC.roadProfile;
+    if (P && P.ready) {
+      a.y -= P.groundAt(a.x, a.z); b.y -= P.groundAt(b.x, b.z); c.y -= P.groundAt(c.x, c.z);
+    }
     if (Math.min(a.y, b.y, c.y) > 0.4 || Math.max(a.y, b.y, c.y) < -0.1) return;
     if (Math.abs((b.x - a.x) * (c.z - a.z) - (c.x - a.x) * (b.z - a.z)) < 0.002) return;
     var x0 = Math.floor(Math.min(a.x, b.x, c.x) / CELL), x1 = Math.floor(Math.max(a.x, b.x, c.x) / CELL);
     var z0 = Math.floor(Math.min(a.z, b.z, c.z) / CELL), z1 = Math.floor(Math.max(a.z, b.z, c.z) / CELL);
     if ((x1 - x0) * (z1 - z0) > 40000) return;
-    var tri = [a.x, a.z, b.x, b.z, c.x, c.z];
-    for (var x = x0; x <= x1; x++) {
-      for (var z = z0; z <= z1; z++) {
-        var key = x * 4096 + z, list = paved.get(key);
-        if (list) list.push(tri); else paved.set(key, [tri]);
+    var tri = [a.x, a.z, b.x, b.z, c.x, c.z], last = BLOCK / CELL - 1;
+    for (var x = Math.max(x0, first.x); x <= Math.min(x1, first.x + last); x++) {
+      for (var z = Math.max(z0, first.z); z <= Math.min(z1, first.z + last); z++) {
+        list(paved, x * 4096 + z, tri);
       }
     }
   }
 
+  /* one block near the view that is not read yet, before the lawn reaches it */
+  function readAhead(x, z) {
+    var r = radius + BLOCK / 2, missing = null;
+    under(x - r, x + r, z - r, z + r, function (key) { if (!missing && !blocks.has(key)) missing = key; });
+    if (missing) read.apply(null, missing.split(',').map(Number));
+  }
+
+  /* lets go of what is far behind */
+  function forget(x, z) {
+    function far(b) { return Math.hypot((b.x + 0.5) * BLOCK - x, (b.z + 0.5) * BLOCK - z); }
+    if (blocks.size > KEPT) {
+      Array.from(blocks.values()).sort(function (a, b) { return far(b) - far(a); })
+        .slice(0, blocks.size - KEPT).forEach(function (b) { blocks.delete(b.x + ',' + b.z); });
+    }
+    Object.keys(chunks).forEach(function (key) {
+      var at = key.split(',');
+      if (Math.hypot(at[0] * CHUNK - x, at[1] * CHUNK - z) > 2 * BLOCK) delete chunks[key];
+    });
+  }
+
   function covered(x, z) {
-    var list = paved.get(Math.floor(x / CELL) * 4096 + Math.floor(z / CELL));
-    if (!list) return false;
-    for (var i = 0; i < list.length; i++) {
-      var t = list[i];
+    var bx = Math.floor(x / BLOCK), bz = Math.floor(z / BLOCK);
+    var block = blocks.get(bx + ',' + bz) || read(bx, bz);
+    var there = block.paved.get(Math.floor(x / CELL) * 4096 + Math.floor(z / CELL));
+    if (!there) return false;
+    for (var i = 0; i < there.length; i++) {
+      var t = there[i];
       var d1 = (x - t[2]) * (t[1] - t[3]) - (t[0] - t[2]) * (z - t[3]);
       var d2 = (x - t[4]) * (t[3] - t[5]) - (t[2] - t[4]) * (z - t[5]);
       var d3 = (x - t[0]) * (t[5] - t[1]) - (t[4] - t[0]) * (z - t[1]);
@@ -100,6 +180,7 @@ RC.worldParts.grass = function (W) {
     var n = Math.round(CHUNK / SPACING), step = CHUNK / n;
     function tuft(x, z, edge) {
       if (covered(x, z) || near(x, z, 0.03)) return;
+      if (RC.gardenPools && RC.gardenPools.floorAt(x, z) !== null) return;
       var r = hash(x + 3.1, z - 7.7);
       out.push([x, z, edge ? 0.8 + r * r * 1.6 : 0.55 + r * 0.7,
         0.8 + hash(z, x) * 0.5, hash(x - 1.3, z + 2.9) * 6.283]);
@@ -172,12 +253,10 @@ RC.worldParts.grass = function (W) {
         'varying float bladeTip; varying vec2 bladeAt;\n' +
         shader.fragmentShader.replace('#include <map_fragment>', [
           'vec3 turf = texture2D(lawn, vec2(bladeAt.x, -bladeAt.y) / 1280.0 + 0.5).rgb;',
-          'float dry = smoothstep(0.26, 0.75, turf.g);',
-          'float wear = turf.r * (0.28 + 0.55 * dry);',
-          'vec3 tint = mix(vec3(0.52,0.48,0.52), vec3(1.32,0.72,0.48), dry);',
           'diffuseColor.rgb = texture2D(tile, vec2(bladeAt.x, -bladeAt.y) * 0.125 + 0.5).rgb;',
-          'diffuseColor.rgb *= mix(tint, vec3(1.85,0.43,0.59), wear) * (1.0 - 0.52 * turf.b);',
-          'diffuseColor.rgb *= mix(0.55, 1.7, bladeTip);'
+          W.lawnTint,
+          /* shaded at the root; the tips no more than a little lighter */
+          'diffuseColor.rgb *= mix(0.5, 1.45, bladeTip);'
         ].join('\n'));
     };
     return mat;
@@ -219,7 +298,8 @@ RC.worldParts.grass = function (W) {
     /* before any way out: the verges stand without the lawn blades too */
     RC.models.grassCabin.update();
     var state = RC.app && RC.app.getState && RC.app.getState();
-    var on = !RC.sceneryQuality.off && (state === 'play' || state === 'passed') && camera.position.y < 12;
+    var on = !RC.sceneryQuality.off && (state === 'play' || state === 'passed') && camera.position.y < 12 &&
+      !(RC.snowCover && RC.snowCover.amount() > 0.6);     /* snow deeper than the grass */
     if (mesh) mesh.visible = on;
     if (!on || !RC.textures || !RC.textures.grass) return;
     if (!mesh) build(scene);
@@ -230,8 +310,9 @@ RC.worldParts.grass = function (W) {
     var z = camera.position.z + look.z / flat * ahead;
     uniforms.disc.value.set(x, z, radius);
     var cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK), here = cx + ',' + cz;
-    if (here === shown) return;
+    if (here === shown) { readAhead(x, z); return; }
     shown = here;
+    forget(x, z);
     var reach = Math.ceil(radius / CHUNK), count = 0, m = mesh.instanceMatrix.array;
     for (var i = -reach; i <= reach; i++) {
       for (var j = -reach; j <= reach; j++) {
@@ -244,7 +325,7 @@ RC.worldParts.grass = function (W) {
           m[o] = co; m[o + 1] = 0; m[o + 2] = -si; m[o + 3] = 0;
           m[o + 4] = 0; m[o + 5] = t[2]; m[o + 6] = 0; m[o + 7] = 0;
           m[o + 8] = si; m[o + 9] = 0; m[o + 10] = co; m[o + 11] = 0;
-          m[o + 12] = t[0]; m[o + 13] = 0; m[o + 14] = t[1]; m[o + 15] = 1;
+          m[o + 12] = t[0]; m[o + 13] = RC.roadProfile ? RC.roadProfile.groundAt(t[0], t[1]) : 0; m[o + 14] = t[1]; m[o + 15] = 1;
         }
       }
     }

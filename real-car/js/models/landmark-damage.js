@@ -105,9 +105,10 @@ RC.models.landmarkDamage = (function () {
     m.userData.weaponEffect = true;
     RC.core.scene.add(m);
     s.scraps.push(m);
-    loose.push({ mesh: m, half: size[1] / 2,
-      v: new THREE.Vector3(push.x + (Math.random() - 0.5) * 1.5, 0, push.z + (Math.random() - 0.5) * 1.5),
-      spin: new THREE.Vector3(Math.random() - 0.5, (Math.random() - 0.5) * 0.4, Math.random() - 0.5) });
+    var v = new THREE.Vector3(push.x + (Math.random() - 0.5) * 1.5, 0, push.z + (Math.random() - 0.5) * 1.5);
+    var spin = new THREE.Vector3(Math.random() - 0.5, (Math.random() - 0.5) * 0.4, Math.random() - 0.5);
+    loose.push({ mesh: m, half: size[1] / 2, of: body, v: v, spin: spin,
+      body: RC.structuralDebris && RC.structuralDebris.body(m, { v: v, w: spin }) });
   }
 
   function dust(body, at, kind) {
@@ -198,6 +199,13 @@ RC.models.landmarkDamage = (function () {
   function update(dt) {
     for (var i = loose.length - 1; i >= 0; i--) {
       var p = loose[i], m = p.mesh;
+      if (p.body) {
+        if (!p.body.asleep) continue;
+        RC.structuralDebris.settle(p.body, p.of);
+        RC.structuralDebris.block(p.of, [m], p.of.position.y);
+        loose.splice(i, 1);
+        continue;
+      }
       p.v.y -= GRAVITY * dt;
       m.position.addScaledVector(p.v, dt);
       m.rotateX(p.spin.x * dt);

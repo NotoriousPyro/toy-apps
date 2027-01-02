@@ -5,19 +5,19 @@ RC.graphicsQuality = (function () {
   'use strict';
 
   var key = 'real-car-graphics-v1', budget = 1000 / 45;
-  var names = ['shadows', 'mirrors', 'reflections', 'spill', 'particles', 'scenery'];
+  var names = ['shadows', 'mirrors', 'reflections', 'spill', 'particles', 'scenery', 'distance'];
   var values = ['off', 'low', 'high'];
   // Scale, then maximum detail in the order above. Trim extra passes first.
   var steps = [
-    [1,    2, 2, 2, 2, 2, 2],
-    [1,    1, 1, 1, 2, 2, 2],
-    [1,    0, 1, 1, 1, 2, 2],
-    [1,    0, 1, 0, 1, 1, 1],
-    [1,    0, 0, 0, 0, 1, 1],
-    [1,    0, 0, 0, 0, 0, 0],
-    [0.85, 0, 0, 0, 0, 0, 0],
-    [0.7,  0, 0, 0, 0, 0, 0],
-    [0.5,  0, 0, 0, 0, 0, 0]
+    [1,    2, 2, 2, 2, 2, 2, 2],
+    [1,    1, 1, 1, 2, 2, 2, 2],
+    [1,    0, 1, 1, 1, 2, 2, 1],
+    [1,    0, 1, 0, 1, 1, 1, 1],
+    [1,    0, 0, 0, 0, 1, 1, 1],
+    [1,    0, 0, 0, 0, 0, 0, 0],
+    [0.85, 0, 0, 0, 0, 0, 0, 0],
+    [0.7,  0, 0, 0, 0, 0, 0, 0],
+    [0.5,  0, 0, 0, 0, 0, 0, 0]
   ];
   var listeners = [], level = 0, startLevel = 0, preset = null;
   var settings = defaults(), effective, fps = null;
@@ -27,7 +27,7 @@ RC.graphicsQuality = (function () {
 
   function defaults() {
     return { mode: 'auto', scale: 1, shadows: 'high', mirrors: 'high',
-      reflections: 'high', spill: 'high', particles: 'high', scenery: 'high' };
+      reflections: 'high', spill: 'high', particles: 'high', scenery: 'high', distance: 'high' };
   }
 
   function merge(patch) {
@@ -130,9 +130,13 @@ RC.graphicsQuality = (function () {
       return;
     }
     slow = ms > budget ? slow + 1 : 0;
+    /* under 30 FPS something heavy is on screen: do not wait for a second look */
+    var heavy = ms > budget * 1.5;
     fast = ms < 18.5 ? fast + 1 : 0;
-    if (slow >= 2 && level < steps.length - 1) {
+    if ((slow >= 2 || heavy) && level < steps.length - 1) {
       var next = level + 1;
+      /* two steps at once then, but never straight into the resolution */
+      if (heavy && steps[next][0] === 1 && steps[next + 1][0] === 1) next++;
       if (steps[next][0] < 1) {
         // Skip scales already excluded by the user. Retry a failed cut
         // only after sustained recovery or a substantially heavier scene.
@@ -154,6 +158,8 @@ RC.graphicsQuality = (function () {
     } else return;
     clear();
     apply();
+    /* the frames that put the change in place say nothing about it */
+    settle = 300;
   }
 
   return {

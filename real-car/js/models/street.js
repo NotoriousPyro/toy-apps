@@ -733,7 +733,7 @@
   function signPost(text) {
     var g = new THREE.Group();
     g.name = 'signPost';
-    var steel = mat('#5a5f66', 0.5, 0.4);
+    var steel = mat('#5a5f66', 0.4, 0.4);
     g.add(cyl(0.06, 2.6, steel, 0, 0, 0, 8));
     /* board mounted on the -Z side of the post so the face is fully
      * visible from the facing direction, post behind it */
@@ -750,8 +750,8 @@
   function hydrant() {
     var g = new THREE.Group();
     g.name = 'hydrant';
-    var red = mat('#8c3a3a', 0.6, 0.2);
-    var dark = mat('#5a2a2a', 0.6, 0.2);
+    var red = mat('#8c3a3a', 0.4, 0.15);
+    var dark = mat('#5a2a2a', 0.4, 0.15);
     g.add(cyl(0.16, 0.12, dark, 0, 0, 0, 8));
     g.add(cyl(0.13, 0.42, red, 0, 0.12, 0, 8));
     g.add(cyl(0.15, 0.08, dark, 0, 0.54, 0, 8));
@@ -771,8 +771,8 @@
   function litterBin() {
     var g = new THREE.Group();
     g.name = 'litterBin';
-    var body = mat('#3f4a3f', 0.7, 0.1);
-    var rim = mat('#2e3630', 0.6, 0.2);
+    var body = mat('#3f4a3f', 0.42, 0.15);
+    var rim = mat('#2e3630', 0.4, 0.2);
     g.add(cyl(0.27, 0.05, rim, 0, 0, 0, 10));
     g.add(cyl(0.26, 0.8, body, 0, 0.05, 0, 10));
     g.add(cyl(0.29, 0.08, rim, 0, 0.85, 0, 10));
@@ -784,7 +784,7 @@
   function bollard() {
     var g = new THREE.Group();
     g.name = 'bollard';
-    var steel = mat('#4a4f56', 0.5, 0.4);
+    var steel = mat('#4a4f56', 0.4, 0.4);
     g.add(cyl(0.09, 0.85, steel, 0, 0, 0, 8));
     g.add(cyl(0.095, 0.08, mat('#d8d4c8', 0.4, 0.1), 0, 0.62, 0, 8));
     var cap = new THREE.Mesh(

@@ -57,6 +57,7 @@ RC.jobs = (function () {
   }
 
   function currentPrompt() {
+    if (RC.lan && RC.lan.role) return null;   /* no solo jobs in a shared game */
     if (!playing() || RC.arrest.active || RC.missions.busy()) return null;
     var found = null;
     kinds.some(function (k) {
@@ -110,6 +111,14 @@ RC.jobs = (function () {
   api.prompt = function () { return shown; };
   api.objective = function () { return (job && job.objective()) || ''; };
   api.target = function () { return (job && job.target()) || null; };
+  /* where a job on offer waits to be picked up, if its kind says so */
+  api.pickup = function () {
+    for (var i = 0; !api.active && i < kinds.length; i++) {
+      var at = kinds[i].pickup && kinds[i].pickup();
+      if (at) return at;
+    }
+    return null;
+  };
   api.say = function (text) { said = text; saidFor = SAY; };
 
   api.end = function (why) {
@@ -121,6 +130,13 @@ RC.jobs = (function () {
   };
 
   api.update = function (dt) {
+    if (RC.lan && RC.lan.role) {
+      /* solo jobs freeze in a shared game, with no line, button or marker */
+      shown = null;
+      if (line) line.style.display = 'none';
+      if (marker) marker.visible = false;
+      return;
+    }
     var down = !!RC.core.input.keys[interactCode()];
     var edge = pressed || (down && !held);
     held = down;

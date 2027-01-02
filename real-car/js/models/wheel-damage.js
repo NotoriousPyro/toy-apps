@@ -25,7 +25,12 @@ RC.models = RC.models || {};
 RC.models.wheelDamage = (function () {
   'use strict';
 
-  var FELT = 7, PUNCTURE = 11, TEAR = 15;   /* m/s */
+  /* closing speeds, m/s: a wheel bends, its tyre bursts, it comes off */
+  var FELT = 11, PUNCTURE = 16, TEAR = 23;
+  /* m from the hub the blow must land: panels take up what strikes further
+     off, save in a wreck at SMASH, which reaches in from nose or flank */
+  var NEAR = 0.8, SMASH = 34, SMASH_NEAR = 1.4;
+  var ONCE = 1000;        /* ms: one long contact is one crash */
   var FLAT_DROP = 0.08, LOST_DROP = 0.24, FLAT_SINK = 0.07;
   /* a flat rolls this many m/s² worse per unit of the car's weight on it,
      and its rim and flapping rubber drag more the faster it goes */
@@ -127,7 +132,7 @@ RC.models.wheelDamage = (function () {
   function strike(rig, at, speed, rear, most) {
     if (speed < FELT || !rig || !rig.car || rig.wheels.length < 2) return null;
     var list = stateOf(rig.car) ? stateOf(rig.car).wheels : rig.wheels;
-    var index = -1, near = 2.1, lost = 0;
+    var index = -1, near = speed >= SMASH ? SMASH_NEAR : NEAR, lost = 0;
     list.forEach(function (w, i) {
       if (w.lost) { lost++; return; }
       var d = Math.hypot(w.x - at.x, w.z - at.z);
@@ -135,12 +140,17 @@ RC.models.wheelDamage = (function () {
     });
     /* a bumper takes a blow from behind: only a crushed corner reaches */
     if (index < 0 || (rear && near > 0.65)) return null;
-    var s = ensure(rig), w = s.wheels[index];
-    var torn = speed >= TEAR && near <= 1.9 && lost < most;
+    var s = ensure(rig), w = s.wheels[index], now = performance.now();
+    /* still the same crash, unless it has grown much harder */
+    if (now - w.struckAt < ONCE && speed < w.blow * 1.25) return null;
+    w.struckAt = now;
+    w.blow = speed;
+    var torn = speed >= TEAR && lost < most;
     if (torn) w.lost = true;
+    else if (speed < PUNCTURE) w.bend = Math.max(w.bend, 0.3);   /* knocks never add up */
     else {
-      w.bend = Math.min(1, w.bend + (speed >= PUNCTURE ? (speed - 7) / 8 : 0.25));
-      if (speed >= PUNCTURE) w.flat = true;
+      w.bend = Math.min(1, w.bend + 0.4 + (speed - PUNCTURE) / 10);
+      w.flat = true;
     }
     s.effects = work(s);
     return { index: index, lost: torn };
