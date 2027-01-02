@@ -282,43 +282,75 @@ RC.app = (function () {
     vis.forEach(function (p) { p[0].visible = p[1]; });
   }
 
+  /* The start in parts, so the loading screen can say what it is doing. */
+  var initSteps = [
+    ['Starting the graphics', function () {
+      save = RC.save.load();
+      if (RC.core.init(document.body) === false) return false;
+      RC.emergencyLighting.init(RC.core.scene);
+      if (RC.dealership && typeof RC.dealership.init === 'function') RC.dealership.init();
+    }],
+    /* in pieces, most of the wait: a large part of this stage of the bar */
+    ['Building the roads and town', function () {
+      return RC.world.initWork(RC.core.scene);
+    }, 12],
+    ['Putting you on the road', function () {
+      RC.car.init(RC.core.scene);
+      if (RC.impactDebris) RC.impactDebris.init();
+      var pose = RC.world.startPose();
+      RC.car.reset(pose.pos, pose.heading);
+      if (RC.player && typeof RC.player.init === 'function') RC.player.init();
+      RC.camera.init();
+    }],
+    ['Adding traffic and police', function () {
+      RC.traffic.init(RC.core.scene);
+      RC.police.init(RC.core.scene);
+      if (RC.emergency && typeof RC.emergency.init === 'function') RC.emergency.init();
+      if (RC.fire && typeof RC.fire.init === 'function') RC.fire.init();
+    }],
+    ['Setting up missions and menus', function () {
+      RC.missions.init(RC.core.scene);
+      RC.armyBunker.init(RC.core.scene);
+      RC.hud.init();
+
+      RC.audio.setMuted(!!save.muted);
+      RC.hud.setMuted(!!save.muted);
+      RC.camera.setMode(save.cameraMode);
+
+      buildMenu();
+      buildPassed();
+      bindKeys();
+      RC.lanWorld.init();
+
+      /* The muzzle flash lamp joins before the first rendered frame, so no
+         runtime light-count change ever rebuilds shaders mid-session. */
+      if (RC.weapons && typeof RC.weapons.preloadLamp === 'function') {
+        RC.weapons.preloadLamp();
+      }
+      RC.core.start(update);
+      setState('menu');
+    }]
+  ];
+
   function init() {
-    save = RC.save.load();
-
-    if (RC.core.init(document.body) === false) return;
-    RC.emergencyLighting.init(RC.core.scene);
-    if (RC.dealership && typeof RC.dealership.init === 'function') RC.dealership.init();
-    RC.world.init(RC.core.scene);
-    RC.car.init(RC.core.scene);
-    if (RC.impactDebris) RC.impactDebris.init();
-    var pose = RC.world.startPose();
-    RC.car.reset(pose.pos, pose.heading);
-    if (RC.player && typeof RC.player.init === 'function') RC.player.init();
-    RC.camera.init();
-    RC.traffic.init(RC.core.scene);
-    RC.police.init(RC.core.scene);
-    if (RC.emergency && typeof RC.emergency.init === 'function') RC.emergency.init();
-    if (RC.fire && typeof RC.fire.init === 'function') RC.fire.init();
-    RC.missions.init(RC.core.scene);
-    RC.armyBunker.init(RC.core.scene);
-    RC.hud.init();
-
-    RC.audio.setMuted(!!save.muted);
-    RC.hud.setMuted(!!save.muted);
-    RC.camera.setMode(save.cameraMode);
-
-    buildMenu();
-    buildPassed();
-    bindKeys();
-    RC.lanWorld.init();
-
-    /* The muzzle flash lamp joins before the first rendered frame, so no
-       runtime light-count change ever rebuilds shaders mid-session. */
-    if (RC.weapons && typeof RC.weapons.preloadLamp === 'function') {
-      RC.weapons.preloadLamp();
+    for (var i = 0; i < initSteps.length; i++) {
+      var made = initSteps[i][1]();
+      if (made === false) return;
+      if (made && made.next) RC.startupWork.run(made);
     }
-    RC.core.start(update);
-    setState('menu');
+  }
+
+  function loaded(stage, done, total) {
+    if (RC.loading) RC.loading.progress(stage, done, total);
+  }
+
+  function shaderProgress() {
+    var all = shaderList.length * (RC.emergencyLighting.count + 1);
+    if (shaderQueue.length || lampCounts.length) {
+      loaded('shaders', lampCount * shaderList.length + shaderList.length - shaderQueue.length, all);
+    } else if (beside) {
+      loaded('link', asked, RC.core.renderer.info.programs.length);
+    }
   }
 
   function shadersBuilt() {
@@ -525,11 +557,15 @@ RC.app = (function () {
     RC.models.bank.reset();
     if (RC.bankRobbery) RC.bankRobbery.clear();
     RC.flight.reset();
+    if (RC.roadRunoff) RC.roadRunoff.clear();
+    if (RC.wetRoads) RC.wetRoads.clear();
+    if (RC.snowTracks) RC.snowTracks.clear();
     if (RC.vehicleRespawn) RC.vehicleRespawn.reset();
     if (RC.npcWounds) RC.npcWounds.reset();
     if (RC.models.outerSuburb) RC.models.outerSuburb.reset();
     RC.satnavUI.close();
     holdScene = false;
+    if (RC.loading) RC.loading.done();
     var pose = RC.world.startPose();
     RC.car.reset(pose.pos, pose.heading);
     if (RC.dealership && RC.dealership.clearStart) RC.dealership.clearStart();
@@ -547,6 +583,7 @@ RC.app = (function () {
     if (RC.emergency && typeof RC.emergency.reset === 'function') RC.emergency.reset();
     RC.missions.startRound();
     RC.satnav.stop();
+    RC.missionGuide.reset();
     RC.jobs.end('reset');
     RC.camera.setMode(save.cameraMode);
     RC.camera.snap(RC.car.state);
@@ -628,15 +665,25 @@ RC.app = (function () {
   function update(dt) {
     RC.lanWorld.update(dt);
     if (RC.precipitation) RC.precipitation.update(dt, state === 'play');
+    if (RC.snowCover) RC.snowCover.update(dt);
+    if (RC.snowTracks) RC.snowTracks.update(dt);
+    if (RC.roadRunoff) RC.roadRunoff.update(dt);
+    if (RC.wetRoads) RC.wetRoads.update(dt);
     if (state === 'play' && RC.models.outerSuburb) RC.models.outerSuburb.flatten(RC.car.state);
     /* in a LAN game the others play on past this one's menu, death or card */
     if (state !== 'play' && RC.lan && RC.lan.id) RC.warhead.tick(dt);
     if (state === 'play') {
       RC.flight.ambient(dt);
       if (RC.vehicleRespawn) RC.vehicleRespawn.update(dt);
+      if (RC.hostSpawnVehicles) RC.hostSpawnVehicles.update(dt);
     } else {
       RC.flight.quiet();
       RC.airPursuit.quiet();
+    }
+    /* a jet wreck keeps settling through the death camera and after */
+    if (state === 'play' || state === 'dead') {
+      if (RC.jetWreck) RC.jetWreck.update(dt);
+      if (RC.models && RC.models.jetWreck) RC.models.jetWreck.update(dt);
     }
     /* the weapons, which keep its line up to date, stand still then */
     if (state !== 'play' || RC.flight.active()) RC.launcherGuide.hide();
@@ -649,6 +696,7 @@ RC.app = (function () {
       RC.airPursuit.update(dt);
       RC.traffic.update(dt);
       if (RC.aircraftContact) RC.aircraftContact.settle(dt);
+      if (RC.vehicleCabins) RC.vehicleCabins.update();
       if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.buildingDamage) RC.buildingDamage.update(dt);
       if (RC.furnitureImpact) RC.furnitureImpact.update(dt);
@@ -658,6 +706,7 @@ RC.app = (function () {
       if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
       if (RC.emergency && typeof RC.emergency.update === 'function') RC.emergency.update(dt);
       if (RC.fire && typeof RC.fire.update === 'function') RC.fire.update(dt);
+      RC.missionGuide.update();
       RC.satnav.update(dt);
       RC.satnavGuidance.update();
       RC.hud.update(RC.car.state);
@@ -697,6 +746,7 @@ RC.app = (function () {
       if (RC.player && typeof RC.player.update === 'function') RC.player.update(dt);
       RC.traffic.update(dt);
       if (RC.aircraftContact) RC.aircraftContact.settle(dt);
+      if (RC.vehicleCabins) RC.vehicleCabins.update();
       if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.buildingDamage) RC.buildingDamage.update(dt);
       if (RC.furnitureImpact) RC.furnitureImpact.update(dt);
@@ -720,6 +770,7 @@ RC.app = (function () {
       if (RC.melee) RC.melee.update(dt);
       var walker = RC.player.state;
       RC.satnavHealth.update(dt, walker.mode === 'foot' && RC.hospital.inLobby(walker.pos));
+      if (RC.player.bleed) RC.player.bleed(dt);
       RC.gangs.update(dt);
       RC.warhead.update(dt);
       RC.armyBunker.update(dt);
@@ -731,6 +782,7 @@ RC.app = (function () {
       RC.gangConflicts.update(dt);
       /* after everybody has taken their step: a lean, and the bleeding */
       RC.npcWounds.update(dt);
+      RC.missionGuide.update();
       RC.satnav.update(dt);
       RC.satnavGuidance.update();
       RC.hud.update(RC.tankDrive.dials(RC.lanAircraft.dials(RC.lanVehicles.dials(RC.car.state))));
@@ -747,6 +799,7 @@ RC.app = (function () {
       menuAngle += dt * 0.06;
       if (!shadersBuilt()) {
         buildNextShader();
+        shaderProgress();
       } else if (waiting && !holdScene) {
         var start = waiting;
         waiting = null;
@@ -788,11 +841,19 @@ RC.app = (function () {
       /* The first drawings of the town and of the play view send all their
          shapes and pictures to the graphics card, about a second each.
          Do them before the town shows, not while it is already turning. */
-      if (holdScene && shadersBuilt() && carPaintDecoded() && drawSlice(cam) &&
-          (waiting || warmPlayViews())) {
-        if (!waiting) RC.core.renderer.render(RC.core.scene, cam);
-        menuEl.classList.remove('preparing');
-        holdScene = false;
+      if (holdScene && shadersBuilt()) {
+        if (!carPaintDecoded()) {
+          loaded('textures', 0, 1);
+        } else if (!drawSlice(cam)) {
+          loaded('draw', firstDraw.drawn(), firstDraw.drawn() + firstDraw.left());
+        } else if (!waiting && !warmPlayViews()) {
+          loaded('views', playParts ? 7 - playParts.length : 0, 7);
+        } else {
+          if (!waiting) RC.core.renderer.render(RC.core.scene, cam);
+          menuEl.classList.remove('preparing');
+          holdScene = false;
+          if (RC.loading) RC.loading.done();
+        }
       }
       return !holdScene;       /* false: the loop draws nothing this frame */
     } else if (state === 'dead') {
@@ -800,6 +861,8 @@ RC.app = (function () {
       if (RC.blast) RC.blast.update(dt);
       if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.buildingDamage) RC.buildingDamage.update(dt);
+      /* the floors a plane has just broken into */
+      if (RC.hospitalFloors) RC.hospitalFloors.update(RC.core.scene, RC.player.state, dt);
       if (RC.furnitureImpact) RC.furnitureImpact.update(dt);
     } else if (state === 'passed' || state === 'busted') {
       RC.car.update(dt, { steer: 0, throttle: 0, brake: 0 });
@@ -832,7 +895,9 @@ RC.app = (function () {
     }
   };
 
-  if (document.readyState === 'loading') {
+  if (RC.loading) {
+    RC.loading.game(initSteps);
+  } else if (document.readyState === 'loading') {
     window.addEventListener('DOMContentLoaded', init);
   } else {
     init();

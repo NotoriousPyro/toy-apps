@@ -102,7 +102,13 @@ RC.triageTent = (function () {
     var world = RC.core.scene.getObjectByName('world');
     var building = world && world.getObjectByName('hospital');
     var damage = RC.buildingDamage;
-    return building && damage && damage.fallen(building) ? building : null;
+    return building && damage && damage.fallen(building) && entranceDown(building) ? building : null;
+  }
+
+  /* the front of reception, the way in; a wing coming down leaves it open */
+  function entranceDown(building) {
+    var p = building.position, front = p.z + building.userData.size.z / 2;
+    return [-6, 0, 6].some(function (x) { return RC.buildingDamage.fallenAt(building, p.x + x, front - 1); });
   }
 
   /* what has come down, in the world; the hospital stands unturned */

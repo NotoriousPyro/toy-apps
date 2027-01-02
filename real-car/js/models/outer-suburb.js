@@ -327,19 +327,34 @@ RC.models.outerSuburb = (function () {
   function flatten(car) {
     if (Math.abs(car.speed) < 1) return;
     var fx = -Math.sin(car.heading), fz = -Math.cos(car.heading), way = car.speed < 0 ? -2 : 2;
-    rails.forEach(function (run) {
+    rails.forEach(function (run, i) {
       if (run.rotation.x) return;
       var c = Math.cos(run.rotation.y), s = Math.sin(run.rotation.y);
       var dx = car.pos.x + fx * way - run.position.x, dz = car.pos.z + fz * way - run.position.z;
       var along = dx * c - dz * s, across = dx * s + dz * c;
       if (Math.abs(along) > 2.9 || Math.abs(across) > 1) return;
-      run.rotation.x = across > 0 ? -1.45 : 1.45;
+      var side = across > 0 ? -1 : 1;
+      lay(i, side);
+      if (RC.gardenBoundaries) RC.gardenBoundaries.railFell(i, side);
     });
+  }
+
+  /* one run laid over to a side: by the car here, or by a friend's */
+  function lay(i, side) {
+    if (rails[i] && !rails[i].rotation.x) rails[i].rotation.x = side * 1.45;
+  }
+
+  /* [run, side] of those lying */
+  function fallen() {
+    return rails.reduce(function (out, run, i) {
+      if (run.rotation.x) out.push([i, run.rotation.x > 0 ? 1 : -1]);
+      return out;
+    }, []);
   }
 
   function reset() {
     rails.forEach(function (run) { run.rotation.x = 0; });
   }
 
-  return { wear: wear, grounds: grounds, flatten: flatten, reset: reset };
+  return { wear: wear, grounds: grounds, flatten: flatten, lay: lay, fallen: fallen, reset: reset };
 })();

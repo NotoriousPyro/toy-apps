@@ -1,4 +1,4 @@
-/* Planning is a paused view. Only Start replaces a live route. */
+/* Choosing a place starts guidance at once; the planner stays open until he closes it. */
 RC.satnavUI = (function () {
   'use strict';
 
@@ -45,7 +45,7 @@ RC.satnavUI = (function () {
     dialog.id = 'trip';
     dialog.setAttribute('aria-label', 'Plan a trip');
     dialog.innerHTML =
-      '<header><strong>Plan a trip</strong><button id="trip-stop">Stop navigation</button>' +
+      '<header><strong>Plan a trip</strong><button id="trip-mission">To mission</button><button id="trip-stop">Stop navigation</button>' +
       '<button id="trip-close">Close</button></header>' +
       '<div id="trip-pane">' +
       /* the place for typing coordinates in, and what is selected */
@@ -53,8 +53,7 @@ RC.satnavUI = (function () {
       '<div id="trip-search"></div>' +
       '<div id="trip-preview" class="satnav-pin" hidden>' +
       '<div class="satnav-pin-title"></div><div class="satnav-pin-text"></div>' +
-      '<div class="satnav-pin-buttons"><button id="trip-start" class="satnav-pin-start">Start</button>' +
-      '<button id="trip-back">Back</button></div></div></div>' +
+      '<div class="satnav-pin-buttons"><button id="trip-back">Back</button></div></div></div>' +
       '<div id="trip-map"><span>Tap the map to drop a pin</span></div>';
     document.body.appendChild(dialog);
     dialog.showModal();
@@ -63,13 +62,14 @@ RC.satnavUI = (function () {
 
     var live = RC.satnav.state;
     var stop = dialog.querySelector('#trip-stop');
+    var mission = dialog.querySelector('#trip-mission');
     var heading = dialog.querySelector('strong');
     var list = dialog.querySelector('#trip-search');
     var card = dialog.querySelector('#trip-preview');
-    var go = card.querySelector('button');
+    var back = dialog.querySelector('#trip-back');
     var selected, preview, places = [];
     var readout = dialog.querySelector('#trip-readout');
-    var pin = RC.satnavPin.mount(list.parentNode, { onChange: refresh, onStart: start });
+    var pin = RC.satnavPin.mount(list.parentNode, { onChange: refresh, onStart: start, onClear: unpin });
     var search = RC.satnavSearch.mount(list, select);
     var map = RC.satnavMap.mount(dialog.querySelector('#trip-map'), {
       draw: draw,
@@ -95,6 +95,16 @@ RC.satnavUI = (function () {
       pin.tap(world);
     }
 
+    /* Remove pin also ends a drive that is still running to it */
+    function unpin(target) {
+      var to = live.target;
+      if (target && to && (to.id ? to.id === target.id : to.x === target.x && to.z === target.z)) {
+        RC.satnav.stop();
+        RC.satnavGuidance.dismiss();
+      }
+      refresh();
+    }
+
     function draw(ctx, view) {
       var route = pin.route || preview;
       RC.policeRadar.draw(ctx, view.project);
@@ -118,12 +128,14 @@ RC.satnavUI = (function () {
         RC.satnavRoute.draw(ctx, view, { route: route, target: pin.target || selected });
       } else if (pin.target) pin.draw(ctx, view);
       else if (!selected && live.status === 'driving') RC.satnavRoute.draw(ctx, view);
+      RC.missionGuide.draw(ctx, view.project, view.width, view.height);
     }
 
     function refresh() {
       list.hidden = !!(pin.target || selected);
       card.hidden = !selected;
       stop.hidden = live.status !== 'driving';
+      mission.hidden = !RC.missionGuide.canResume();
       /* a pin's card says where it is itself */
       var at = selected;
       readout.hidden = !at;
@@ -139,20 +151,21 @@ RC.satnavUI = (function () {
       var from = { x: player.pos.x, z: player.pos.z, heading: player.mode === 'foot' ? undefined : player.heading };
       var route = RC.satnav.route(from, id);
       preview = route.ok ? route : null;
-      card.querySelector('.satnav-pin-title').textContent = (live.status === 'driving' ? 'Preview · ' : '') + selected.name;
+      card.querySelector('.satnav-pin-title').textContent = selected.name;
       var metres = route.length + route.join;
       card.querySelector('.satnav-pin-text').textContent = route.ok ?
         (metres >= 1000 ? (metres / 1000).toFixed(1) + ' km' : Math.round(metres) + ' m') +
         ' to drive' : 'No road leads here';
-      go.hidden = !route.ok;
       refresh();
       map.fit([from, selected].concat(route.points || []));
-      (go.hidden ? dialog.querySelector('#trip-back') : go).focus();
+      /* a place he can drive to goes at once; a bad pick leaves the drive alone */
+      if (route.ok) start(id);
+      back.focus();
     }
 
     function start(target) {
       RC.satnav.start(target);
-      close();
+      refresh();
     }
 
     function close() {
@@ -168,8 +181,7 @@ RC.satnavUI = (function () {
       if (RC.app.getState() === 'pause') RC.app.setState('play');
     }
 
-    go.onclick = function () { start(selected.id); };
-    dialog.querySelector('#trip-back').onclick = function () {
+    back.onclick = function () {
       selected = preview = null;
       refresh();
       search.focus();
@@ -178,6 +190,10 @@ RC.satnavUI = (function () {
       RC.satnav.stop();
       RC.satnavGuidance.dismiss();
       refresh();
+    };
+    mission.onclick = function () {
+      RC.missionGuide.resume();
+      close();
     };
     shut = close;
     dialog.querySelector('#trip-close').onclick = close;

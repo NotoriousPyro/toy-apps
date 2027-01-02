@@ -127,7 +127,7 @@ RC.worldParts.street = function (W) {
     var records = [];
     function addPole(px, pz, prot) {
       var base = new THREE.Matrix4().makeRotationY(prot);
-      base.setPosition(px, 0, pz);
+      base.setPosition(px, RC.roadProfile ? RC.roadProfile.groundAt(px, pz) : 0, pz);
       records.push({
         x: px, z: pz, arm: prot,
         static: base.clone().multiply(parts['streetlight-static'].matrix),

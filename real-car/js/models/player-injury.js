@@ -3,13 +3,34 @@
 RC.models.playerInjury = (function () {
   'use strict';
   var region, power, age, dx, dz, armSide, legPower, legAge;
-  var api = { hit: hit, update: update, pose: pose, ankle: ankle, reset: reset };
+  /* what a wound leaves until it is healed, beside the stagger of the blow */
+  var held = { leg: 0, legSide: 0, arm: 0, armSide: 0, aim: 0 };
+  var api = { hit: hit, update: update, pose: pose, ankle: ankle, reset: reset, lasting: lasting };
 
   function reset() {
+    lasting(null);
     region = '';
     power = age = dx = dz = armSide = legPower = legAge = 0;
     api.side = api.limp = api.stagger = api.aim = 0;
     api.shift = api.drop = api.step = api.lift = api.forward = api.across = 0;
+  }
+
+  /* state: his wounds (js/wounds.js) or null; health as the ring shows it.
+     It eases over the last of the healing. */
+  function lasting(state, health) {
+    held.leg = held.legSide = held.arm = held.armSide = held.aim = 0;
+    if (!state) return;
+    var ease = Math.max(0, Math.min(1, (100 - health) / 10));
+    state.wounds.forEach(function (w) {
+      if (w.armoured) return;
+      var level = w.severity * ease, side = w.side === 'L' ? -1 : 1;
+      if (w.part === 'leg') {
+        if (level * 0.75 > held.leg) { held.leg = level * 0.75; held.legSide = side; }
+      } else if (w.part === 'arm') {
+        if (level * 0.8 > held.arm) { held.arm = level * 0.8; held.armSide = side; }
+      } else held.aim = Math.max(held.aim, level * 0.3);
+    });
+    held.aim = Math.max(held.aim, held.arm);
   }
 
   function fade(t) {
@@ -39,7 +60,10 @@ RC.models.playerInjury = (function () {
   }
 
   function update(dt, yaw) {
-    if (!power && !legPower) return null;
+    if (!power && !legPower && !held.leg && !held.aim) {
+      api.side = api.limp = api.stagger = api.aim = 0;
+      return null;
+    }
     age += dt;
     legAge += dt;
     var attack = Math.min(1, age / 0.09);
@@ -49,6 +73,11 @@ RC.models.playerInjury = (function () {
     api.limp = legPower * Math.min(1, legAge / 0.12) * fade(legAge / (1 + 5 * legPower));
     if (!api.limp && legAge > 0) legPower = api.side = 0;
     if (!api.aim && recover >= 1) power = 0;
+    if (held.leg) {
+      api.limp = Math.max(api.limp, held.leg);
+      api.side = held.legSide;
+    }
+    api.aim = Math.max(api.aim, held.aim);
     var c = Math.cos(yaw), s = Math.sin(yaw);
     api.across = (dx * c - dz * s) * api.stagger;
     api.forward = (-dx * s - dz * c) * api.stagger;
@@ -58,7 +87,7 @@ RC.models.playerInjury = (function () {
     var phase = Math.min(1, recover);
     api.step = power * Math.sin(Math.PI * phase);
     api.lift = power * Math.abs(Math.sin(2 * Math.PI * phase));
-    return power || legPower ? api : null;
+    return power || legPower || held.leg || held.aim ? api : null;
   }
 
   /* Adjust the target before the two-bone solve. In motion the real
@@ -87,6 +116,9 @@ RC.models.playerInjury = (function () {
     spine.z += 0.13 * api.side * api.limp - 0.22 * api.across;
     spine.y += 0.27 * api.across + (region === 'torso' ? 0.18 * api.forward : 0) +
       armSide * (0.34 * api.forward - 0.2 * api.stagger);
+    /* leaning to a hurt arm; the free one is kept bent to the body */
+    spine.z += 0.09 * held.armSide * held.arm;
+    if (held.armSide < 0) rig.elbowL.rotation.x += 0.8 * held.arm;
     if (armSide) {
       var arm = armSide < 0 ? rig.armL : rig.armR;
       var elbow = armSide < 0 ? rig.elbowL : rig.elbowR;

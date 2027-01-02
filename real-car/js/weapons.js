@@ -80,9 +80,9 @@
  * pickups) add pickupAmount to the reserve when the player drives or
  * walks within pickupRadius, and offer again after pickupRespawnSec;
  * the spots are small boxes built here because the world file is
- * outside this module. The corner-shop marker (RC.data.pois.shop)
- * restocks the reserve to its cap for the tuning price when the player
- * stops inside it (below the quest-marker stop speed) and presses the
+ * outside this module. The counter inside the corner shop restocks the
+ * reserve to its cap for the tuning price when the player stands at it on
+ * foot and presses the
  * interact key (RC.data.inputMap.keys.interact) — never with an active
  * wanted level, never when the reserve is full, never when the wallet
  * cannot pay. The wallet lives in RC.save; RC.weapons.payFine()
@@ -440,6 +440,17 @@ RC.weapons = (function () {
     return solids;
   }
 
+  /* true while a bullet is traced rather than a line of sight: it goes
+     through timber and leaves */
+  var flyingBullet = false;
+
+  function bulletHit(origin, aim, shooter, stray, includePeople) {
+    flyingBullet = true;
+    var hit = policeCover(origin, aim, shooter, stray, includePeople);
+    flyingBullet = false;
+    return hit;
+  }
+
   function policeCover(origin, aim, shooter, stray, includePeople, candidates) {
     var dir = aim.clone().sub(origin);
     var raycast = new THREE.Raycaster(origin, dir.clone().normalize(), 0, stray ? 40 : dir.length());
@@ -460,6 +471,7 @@ RC.weapons = (function () {
     return raycast.intersectObjects(solids, false).find(function (hit) {
       var obj = hit.object, tag = tagOf(obj);
       if (candidates && underRoot(obj, shooter)) return false;
+      if (flyingBullet && obj.userData.softCover) return false;
       if (!includePeople && tag && tag.kind === 'person') return false;
       if (/^marker-/.test(obj.name)) return false;
       var mat = Array.isArray(obj.material) ? obj.material[hit.face.materialIndex] : obj.material;
@@ -471,46 +483,70 @@ RC.weapons = (function () {
      Whoever is shot keeps the state; userData.onWound(report) on the tagged
      root hears each hit: { wound, outcome, state }. The player's state is
      RC.player.state.wounds and starts afresh once his health is full. */
-  function wound(who, root, origin, hit, power) {
+  /* which part of him a bullet from origin struck, and how squarely */
+  function woundSpot(root, origin, hit) {
     var dir = hit.point.clone().sub(origin).normalize(), direct = 1;
     if (hit.face) {
       direct = Math.abs(hit.face.normal.clone().transformDirection(hit.object.matrixWorld).dot(dir));
     }
     var at = RC.wounds.locate(root, hit.point, dir);
     var armoured = !!(hit.object && hit.object.userData.armour === at.part);
+    return { part: at.part, side: at.side, joint: at.joint, direct: direct, armoured: armoured, dir: dir };
+  }
+
+  function wound(who, root, origin, hit, power) {
+    var spot = woundSpot(root, origin, hit);
     var result = RC.wounds.resolve(who.wounds, {
-      part: at.part, side: at.side, direct: direct, power: power, armoured: armoured
+      part: spot.part, side: spot.side, direct: spot.direct, power: power, armoured: spot.armoured
     });
-    return { wound: result, outcome: who.wounds.outcome, state: who.wounds, joint: at.joint, dir: dir };
+    return { wound: result, outcome: who.wounds.outcome, state: who.wounds, joint: spot.joint, dir: spot.dir };
   }
 
   /* A passer-by or officer. A root used again after getting up starts unhurt. */
-  function woundPerson(root, origin, hit, power) {
+  function personWounds(root) {
     var data = root.userData;
     if (!data.wounds || data.woundsFell && !data.shotDown) {
       data.wounds = RC.wounds.create();
       data.woundsFell = false;
     }
-    var report = wound(data, root, origin, hit, power);
+    return data;
+  }
+
+  function woundPerson(root, origin, hit, power) {
+    var data = personWounds(root);
+    return shown(root, wound(data, root, origin, hit, power));
+  }
+
+  function shown(root, report) {
+    var data = root.userData;
     if (RC.woundPoses) RC.woundPoses.watch(root);
     if (typeof data.onWound === 'function') data.onWound(report);
     return report;
   }
 
-  function playerShotHarm(origin, hit) {
-    if (RC.cheats && RC.cheats.invincible) return;
+  function playerWounds() {
     var state = RC.player.state;
     if (!state.wounds || RC.satnavHealth && RC.satnavHealth.value >= 100) {
       state.wounds = RC.wounds.create();
     }
-    var report = wound(state, RC.player.body.figure, origin, hit, 1);
+    return state.wounds;
+  }
+
+  function playerShotHarm(origin, hit) {
+    if (RC.cheats && RC.cheats.invincible) return;
+    playerWounds();
+    return applyShot(wound(RC.player.state, RC.player.body.figure, origin, hit, 1), hit.point);
+  }
+
+  /* the wound is on him: what it does to him */
+  function applyShot(report, point) {
     var part = report.wound.part === 'heart' ? 'torso' : report.wound.part;
     if (report.wound.side) part += report.wound.side;
     var severity = report.wound.severity;
     var fall = report.outcome === 'dead' ? null :
       RC.player.injure(part, report.dir.x, report.dir.z, severity);
     /* the wound's own harm, once; a fatal one takes all that is left */
-    applyPlayerHarm(severity, fall, hit.point, report.dir, report.joint,
+    applyPlayerHarm(severity, fall, point, report.dir, report.joint,
       report.outcome === 'dead' ? 100 : report.wound.harm);
     return report;
   }
@@ -528,7 +564,7 @@ RC.weapons = (function () {
       aim.y += (Math.random() * 2 - 1) * wander;
       aim.z += (Math.random() * 2 - 1) * wander;
     }
-    var hit = policeCover(origin, aim, shooter, false, true);
+    var hit = bulletHit(origin, aim, shooter, false, true);
     if (!hit) return false;
     var player = target === RC.player;
     var car = player && RC.player.state.mode === 'driving' && RC.player.state.car;
@@ -582,7 +618,7 @@ RC.weapons = (function () {
       if (body && !exposedPoint) point.y = body.rig.spine.getWorldPosition(new THREE.Vector3()).y + 0.24;
       point.y += (Math.random() - 0.5) * 1.55;
     }
-    var hit = policeCover(origin, point, shooter, !!foot || Math.abs(drift) > 0.26, !!foot);
+    var hit = bulletHit(origin, point, shooter, !!foot || Math.abs(drift) > 0.26, !!foot);
     var struck = hit && underOwnPlayer(hit.object);
     if (RC.crewThreats) {
       if (!hit) point.sub(origin).setLength(40).add(origin);
@@ -691,7 +727,7 @@ RC.weapons = (function () {
   function triggerFlash() {
     var f = ensureFlash();
     if (!f) return;
-    var held = RC.player && RC.player.heldPistol;
+    var held = RC.driveBy && RC.driveBy.gun() || RC.player && RC.player.heldPistol;
     f.held = held;
     f.mesh.visible = !held;
     if (held) {
@@ -769,12 +805,39 @@ RC.weapons = (function () {
     else spawnSpark(point, normal);
   }
 
+  /* A wound the LAN host has rolled for this player (lan/wounds.js). */
+  function shot(taken, outcome, dir, at) {
+    if (RC.cheats && RC.cheats.invincible) return;
+    if (!scene) discover();
+    var state = playerWounds();
+    RC.wounds.add(state, taken, outcome);
+    applyShot({ wound: taken, outcome: state.outcome, state: state, joint: null,
+      dir: new THREE.Vector3(dir.x, 0, dir.z) }, new THREE.Vector3(at.x, at.y, at.z));
+  }
+
+  /* host: a friend's shot at a guard, as the friend saw it strike */
+  function strikeAt(root, spec, dir) {
+    if (!scene) discover();
+    var data = personWounds(root);
+    var result = RC.wounds.resolve(data.wounds, spec);
+    var way = new THREE.Vector3(dir.x, dir.y || 0, dir.z);
+    RC.npcWounds.strike(root, shown(root,
+      { wound: result, outcome: data.wounds.outcome, state: data.wounds, joint: null, dir: way }));
+  }
+
+  /* a fall somebody else's shot caused: nothing is rolled here */
+  function drop(root, dir, at) {
+    if (!scene) discover();
+    startFall(root, dir, null);
+    spawnBlood(new THREE.Vector3(at.x, at.y, at.z), root, dir);
+  }
+
   /* What a LAN game does with a gun on this machine (lan/combat.js). */
-  function knock(root, dir, at) {
+  function knock(root, dir, at, power) {
     if (!scene) discover();
     var point = new THREE.Vector3(at.x, at.y, at.z);
     var origin = point.clone().sub(new THREE.Vector3(dir.x, dir.y || 0, dir.z));
-    RC.npcWounds.strike(root, woundPerson(root, origin, { point: point, object: root }, 1));
+    RC.npcWounds.strike(root, woundPerson(root, origin, { point: point, object: root }, power || 1));
     spawnBlood(point, root, dir);
   }
 
@@ -1423,7 +1486,7 @@ RC.weapons = (function () {
   function ammoState(of) {
     var long = of !== 'pistol' && longGun();
     if (long) {
-      var s = RC.extraWeapons.ammo(combat.heavy);
+      var s = RC.extraWeapons.ammo(inHand());
       return { mag: s.mag, magSize: s.magSize, reserve: s.reserve, reserveCap: s.reserveCap,
         reloading: s.reloading, reloadRemaining: s.reloading ? Math.max(0, s.t) : 0 };
     }
@@ -1566,7 +1629,14 @@ RC.weapons = (function () {
   /* the shotgun, SMG or rifle in his hands, or none */
   function longGun() {
     var G = RC.extraWeapons;
-    return (G && G.GUNS[combat.heavy]) || null;
+    return (G && G.GUNS[inHand()]) || null;
+  }
+
+  /* what he holds: at the wheel, whatever he aims from the window */
+  function inHand() {
+    var d = RC.driveBy;
+    if (d && d.active) return d.weapon() === 'smg' ? 'smg' : null;
+    return combat.heavy;
   }
 
   function longSound(id) {
@@ -1584,7 +1654,7 @@ RC.weapons = (function () {
   }
 
   function startReload() {
-    if (longGun()) return RC.extraWeapons.reload(combat.heavy);
+    if (longGun()) return RC.extraWeapons.reload(inHand());
     if (combat.heavy || state.dropped) return false;
     var d = ammoData() || {};
     if (!ammo || ammo.reloading) return false;
@@ -1604,8 +1674,9 @@ RC.weapons = (function () {
     var pp = playerPos();
     if (!ammo || !poi || !pp) return false;
     if (state.aiming) return false;    /* nobody sells to a man aiming at him */
-    var dx = poi.x - pp.x, dz = poi.z - pp.z;
-    if (dx * dx + dz * dz > poi.radius * poi.radius) return false;
+    /* sold over the counter inside: not through the wall or from the car */
+    var rooms = RC.legacyShopRooms;
+    if (!rooms || !rooms.atCounter('buildings.shop', poi, RC.player && RC.player.state)) return false;
     var qm = pois.questMarkers || {};
     var stopKmh = typeof qm.belowKmh === 'number' ? qm.belowKmh : 5;
     if (playerKmh() >= stopKmh) return false;         /* stop inside the marker */
@@ -2063,7 +2134,7 @@ RC.weapons = (function () {
 
   /* Paint on the road and blades of grass stop no bullet: what they lie
      on does, at the same place. */
-  var NO_STOP = /^(parked-car-|markings-|manholes|lawn-blades)/;
+  var NO_STOP = /^(parked-car-|markings-|manholes|road-repairs|lawn-blades)/;
   var reach = null;       /* scratch sphere */
 
   /* A mesh wholly beyond the end of the ray. three.js looks at that only
@@ -2093,20 +2164,39 @@ RC.weapons = (function () {
       /* a shell asks at every step: what is hidden, such as the figure
          of a seated driver, is not worth its cost */
       if (shellFrom && !o.visible) return;
-      if (!o.userData.weaponEffect && !NO_STOP.test(o.name) && !outOfReach(o, cast)) solids.push(o);
+      if (!o.userData.weaponEffect && !(flyingBullet && o.userData.softCover) &&
+          !NO_STOP.test(o.name) && !outOfReach(o, cast)) solids.push(o);
       for (var i = 0; i < o.children.length; i++) gather(o.children[i]);
     })(scene);
     if (keepSolids) solidsKept = solids;
     return cast.intersectObjects(solids, false)[0];
   }
 
+  /* The eye picks the target and the shot goes there from the barrel; a
+     wall the barrel has been pushed through stops it at the window. */
+  function aimFromWindow(drive) {
+    var had = drive.car.userData.ownPlayer;
+    drive.car.userData.ownPlayer = true;
+    ray.ray.origin.addScaledVector(ray.ray.direction, 1.5);
+    var seen = firstImpact(ray);
+    var target = seen ? seen.point.clone() : ray.ray.at(200, new THREE.Vector3());
+    var reach = drive.window.distanceTo(drive.from);
+    ray.ray.set(drive.window, drive.from.clone().sub(drive.window).normalize());
+    ray.far = reach;
+    var wall = firstImpact(ray);
+    ray.far = Infinity;
+    if (!wall) ray.ray.set(drive.from, target.sub(drive.from).normalize());
+    drive.car.userData.ownPlayer = had;
+  }
+
   function fire(x, y) {
     if (!state.equipped || combat.unarmed || !canAct()) return { fired: false, reason: 'not-equipped' };
     if (cardUp()) return { fired: false, reason: 'card-up' };
     /* it lies on the road: nothing to shoot with from a car either */
-    if (state.dropped && !combat.heavy) return { fired: false, reason: 'dropped' };
+    if (state.dropped && !inHand()) return { fired: false, reason: 'dropped' };
     if (RC.player && RC.player.down) return { fired: false, reason: 'down' };
-    var long = longGun(), kind = long ? combat.heavy : null;
+    var long = longGun(), kind = long ? inHand() : null;
+    var drive = RC.driveBy && RC.driveBy.shot();
     if (combat.heavy && !long) return launch(x, y);
     var rounds = long ? RC.extraWeapons.ammo(kind) : ammo;
     var t = nowMs();
@@ -2135,9 +2225,10 @@ RC.weapons = (function () {
     if (!ray) ray = new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2(x || 0, y || 0), camera);
     pastCut(camera);
-    var gun = typeof x === 'number' ? null : gunPose();
+    var gun = typeof x === 'number' || drive ? null : gunPose();
     /* no aim assist: the shot flies straight along the aim line */
     if (gun) ray.ray.set(gun.pos, gun.dir);
+    if (drive) aimFromWindow(drive);
     var origin = ray.ray.origin;
     var dir = ray.ray.direction;
 
@@ -2146,19 +2237,21 @@ RC.weapons = (function () {
     else playGunshot();
 
     var pose = onFootState() && RC.player.crouch();
-    var held = (state.aiming || long || pose && pose.active) && RC.player.heldPistol;
+    var held = !drive && (state.aiming || long || pose && pose.active) && RC.player.heldPistol;
     var from = ray.ray.origin.clone(), aim = ray.ray.direction.clone();
     var right = new THREE.Vector3().crossVectors(aim, camera.up).normalize();
     var up = new THREE.Vector3().crossVectors(right, aim);
-    var cone = long ? (state.aiming ? long.aimed : long.hip) : 0;
+    var cone = long ? (state.aiming || drive ? long.aimed : long.hip) : 0;
     var range = long ? long.range : Infinity;
     var shooter = RC.player.state.pos;
-    var shotAt = held ? held.userData.muzzle.getWorldPosition(new THREE.Vector3()) :
+    var shotAt = drive ? drive.from.clone() :
+      held ? held.userData.muzzle.getWorldPosition(new THREE.Vector3()) :
       new THREE.Vector3(shooter.x, shooter.y + 1.3 + RC.homes.height(), shooter.z);
 
     /* each pellet flies by itself; the pistol and the rest have one */
     var shots = [], victimRoot = null, pellets = long ? long.pellets : 1;
     if (pellets > 1) solidsKept = null, keepSolids = true;
+    if (drive) drive.car.userData.ownPlayer = true;      /* his own car stops nothing */
     for (var n = 0; n < pellets; n++) {
       var dir = aim.clone();
       if (cone) {
@@ -2166,13 +2259,16 @@ RC.weapons = (function () {
         dir.addScaledVector(right, off * Math.cos(turn)).addScaledVector(up, off * Math.sin(turn)).normalize();
       }
       ray.ray.set(from, dir);
+      flyingBullet = true;
       var shot1 = trace(held, pose, range);
+      flyingBullet = false;
       shots.push(shot1);
       if (!victimRoot && shot1.hit && shot1.hit.tag.kind === 'person' &&
           !shot1.hit.tag.root.userData.lanSeat) victimRoot = shot1.hit.tag.root;
     }
     keepSolids = false;
     solidsKept = null;
+    if (drive) drive.car.userData.ownPlayer = false;
 
     if (RC.crewThreats) {
       /* Include an untagged stop (walls, terrain). Only a clear ray
@@ -2195,6 +2291,11 @@ RC.weapons = (function () {
         spawnBlood(hit.point, hit.tag.root, s.dir);
         result.hit = 'person';
       } else if (hit.tag.kind === 'person' && hostDecides(hit.tag.root)) {
+        spawnBlood(hit.point, hit.tag.root, s.dir);
+        result.hit = 'person';
+        if (reportOnce(hit.tag.root, s.origin)) result.star = true;
+      } else if (hit.tag.kind === 'person' && RC.lanWounds &&
+          RC.lanWounds.guard(hit.tag.root, s.origin, hit, pelletPower(long))) {
         spawnBlood(hit.point, hit.tag.root, s.dir);
         result.hit = 'person';
         if (reportOnce(hit.tag.root, s.origin)) result.star = true;
@@ -2379,7 +2480,7 @@ RC.weapons = (function () {
     if (RC.hostSpawn) RC.hostSpawn.update(dt, scene);
     var guns = RC.extraWeapons;
     if (guns) {
-      guns.update(dt, combat.heavy);
+      guns.update(dt, inHand());
       var found = guns.pickups(dt, scene, RC.player.state);
       if (found) {
         clickSound();
@@ -2508,6 +2609,10 @@ RC.weapons = (function () {
     shellMeets: shellMeets,
     shellStrike: shellStrike,
     knock: knock,
+    shot: shot,
+    strikeAt: strikeAt,
+    drop: drop,
+    woundSpot: woundSpot,
     heard: heard,
     impact: impact,
     ghostThrow: ghostThrow,

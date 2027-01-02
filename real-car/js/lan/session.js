@@ -10,6 +10,7 @@
  *                    (lan-host/dedicated/): no player is the host there
  *   dedicated        true while in such a city
  *   capacity         players it holds: 4, or what the city says
+ *   owner            true while the city's operator lets him do what a host may
  *   leave()          end it, back to playing alone
  *   define(type, { valid(data) -> clean data or null, relay: bool })
  *   send(type, data, to) reliable and in order, to everybody (guest: to the
@@ -22,7 +23,7 @@
  *   peers            ids of the others now in the game
  * }
  * Events besides defined types: 'welcome' (guest is in), 'join' (id),
- * 'leave' (id), 'end' (reason, guest only), 'motion' (data, id).
+ * 'leave' (id), 'end' (reason, guest only), 'owner', 'motion' (data, id).
  *
  * Whatever comes in is untrusted: text only, short, known types, checked
  * fields, a limit per second. A guest never says who it is; the host knows
@@ -42,6 +43,7 @@ RC.lan = (function () {
   var types = {}, listeners = {};
   var served = false;          /* guest of a dedicated city: seat 1 is nobody */
   var capacity = MAX;          /* its own number, once it has said */
+  var owner = false;
   /* A city is the server of this very page: it may say more, and more often,
      than a friend, as a whole crowd is in one message. */
   var CITY_LIMIT = 16384, CITY_PER_SECOND = 2000, CITY_MOST = 64;
@@ -127,6 +129,7 @@ RC.lan = (function () {
     var was = role;
     role = null;
     served = false;
+    owner = false;
     capacity = MAX;
     id = 0;
     var old = links;
@@ -195,6 +198,13 @@ RC.lan = (function () {
       return;
     }
     if (m.t === 'bye') return drop(link, host ? undefined : LEFT);
+    if (served && m.t === 'denied') return drop(link, String(m.why).slice(0, 60));
+    if (served && m.t === 'kicked') return drop(link, 'The server owner disconnected you');
+    if (served && m.t === 'stopped') return drop(link, 'The server was stopped');
+    if (served && m.t === 'owner') {
+      owner = m.d === true;
+      return emit('owner');
+    }
     if (served && m.t === 'full') return drop(link, 'The city is full' +
       (Number.isInteger(m.capacity) ? ': ' + m.capacity + ' of ' + m.capacity + ' players' : ''));
     if (!host && m.t === 'welcome' && !id && known && m.id > 1 && number(m.seed, 4294967296)) {
@@ -328,7 +338,7 @@ RC.lan = (function () {
   }
 
   /* One socket carries both channels; the server marks positions with 'm'. */
-  function enter(url) {
+  function enter(url, password) {
     socketSupported();
     if (role) leave();
     role = 'guest';
@@ -347,7 +357,7 @@ RC.lan = (function () {
       if (links.indexOf(link) < 0) return;
       link.open = true;
       ticket = ticket || Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
-      post(link.ev, { t: 'hello', k: ticket });
+      post(link.ev, { t: 'hello', k: ticket, p: password || undefined });
     };
     socket.onmessage = function (e) {
       receive(link, typeof e.data === 'string' && e.data.indexOf('{"t":"m"') === 0 ? 'mv' : 'ev', e.data);
@@ -373,6 +383,7 @@ RC.lan = (function () {
     get role() { return role; },
     get dedicated() { return served; },
     get capacity() { return capacity; },
+    get owner() { return owner; },
     get id() { return id; },
     get seed() { return seed; },
     get peers() {

@@ -9,7 +9,9 @@
  *   update(dt, scene), list() -> [{ id, key, x, y, z }] }
  * register adds other things to the picker (vehicles, cases): model() is
  * what lies there, room() whether he can carry it now, take() hands it
- * over. */
+ * over. A spec may instead carry spawn(at, heading), distances[], count()
+ * and occupied(x, z, reach). Host-spawn chooses a clear at; the spec puts
+ * its own item there, outside this list, with its own prompt and LAN channel. */
 window.RC = window.RC || {};
 RC.hostSpawn = (function () {
   'use strict';
@@ -78,6 +80,13 @@ RC.hostSpawn = (function () {
 
   function note(text) { if (RC.hud) RC.hud.flash(text); }
 
+  function total() {
+    return things.length + keys.reduce(function (n, key) {
+      var count = registry[key].count;
+      return n + (count ? count() : 0);
+    }, 0);
+  }
+
   /* ---- a place for it ---- */
 
   function inSolid(x, z, margin) {
@@ -117,7 +126,10 @@ RC.hostSpawn = (function () {
     if (role() === 'host' && RC.lan.peers.some(function (id) {
       return near(x, z, RC.lanMotion.player(id), PERSON);
     })) return true;
-    return things.some(function (t) { return near(x, z, t, APART); });
+    return things.some(function (t) { return near(x, z, t, APART); }) || keys.some(function (key) {
+      var spec = registry[key];
+      return spec.occupied && spec.occupied(x, z, APART);
+    });
   }
 
   /* Level enough and nothing in the way, all the way from him: no walls,
@@ -149,15 +161,15 @@ RC.hostSpawn = (function () {
     return { x: x, y: last, z: z };
   }
 
-  function place() {
+  function place(distances) {
     var me = RC.player.state, foot = me.mode === 'foot';
-    var far = foot ? [2.1, 2.7, 3.3, 1.7] : [4, 5, 6, 3.5];
+    var far = distances || (foot ? [2.1, 2.7, 3.3, 1.7] : [4, 5, 6, 3.5]);
     var turns = [0, 0.35, -0.35, 0.7, -0.7, 1, -1];
     for (var i = 0; i < far.length; i++) {
       for (var j = 0; j < turns.length; j++) {
         var h = me.heading + turns[j];
         var spot = clear(me.pos, me.pos.x - Math.sin(h) * far[i], me.pos.z - Math.cos(h) * far[i]);
-        if (spot) return spot;
+        if (spot) { spot.heading = h; return spot; }
       }
     }
     return null;
@@ -190,13 +202,30 @@ RC.hostSpawn = (function () {
 
   function spawn(key) {
     function no(reason) { return { ok: false, reason: reason }; }
-    if (role() === 'guest') return no('Only the LAN host can spawn things.');
+    var city = role() === 'guest' && RC.lan.owner;   /* the server puts it down */
+    if (role() === 'guest' && !city) return no('Only the LAN host can spawn things.');
     if (!registry[key]) return no('No such thing.');
     if (!RC.player.state.pos || RC.player.down) return no('Not while he is down.');
     if (RC.flight && RC.flight.active()) return no('Get out of the aircraft first.');
-    if (things.length >= MOST) return no('Too much lying about. Pick some up first.');
+    /* a spec with its own spawn places it itself, outside this list:
+       the warhead case lives in warhead.js's cases with that module's
+       own pickup prompt, arming and LAN sync, not in the things here */
+    if (registry[key].spawn) {
+      var spec = registry[key];
+      if (total() >= MOST) return no('Too much lying about. Pick some up first.');
+      var at = place(spec.distances);
+      if (!at) return no('No room in front of you. Turn or step back.');
+      return spec.spawn(at, at.heading)
+        ? { ok: true, reason: null }
+        : no('Could not put it down.');
+    }
+    if (total() >= MOST) return no('Too much lying about. Pick some up first.');
     var at = place();
     if (!at) return no('No room in front of you. Turn or step back.');
+    if (city) {
+      RC.lan.send('spawnput', [key, at.x, at.y, at.z]);
+      return { ok: true, reason: null };
+    }
     add(next++, key, at.x, at.y, at.z);
     var t = things[things.length - 1];
     if (RC.core.scene) show(t, RC.core.scene);
@@ -261,7 +290,7 @@ RC.hostSpawn = (function () {
     } });
     lan.define('spawntake', { valid: function (n) { return id(n) ? n : null; } });
     lan.define('spawngone', { valid: function (d) {
-      return Array.isArray(d) && d.length === 2 && id(d[0]) && id(d[1]) && d[1] <= 4 ? d : null;
+      return Array.isArray(d) && d.length === 2 && id(d[0]) && id(d[1]) && d[1] <= 65 ? d : null;   /* a city's most */
     } });
     function find(n) { return things.filter(function (t) { return t.id === n; })[0]; }
     /* a friend's 'spawn' is nobody's: only the host's is ever read */

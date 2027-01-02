@@ -35,8 +35,8 @@ RC.models.countryBush = (function () {
     [[-1.35, 0.1, 0.75, 1.55, 5], [0.05, -0.15, 0.7, 1.0, 4], [1.25, 0.15, 0.85, 1.85, 5]],
     [[0, 0, 0.65, 1.25, 5], [0.6, 0.35, 0.4, 0.5, 2]]
   ];
-  var DARK = [0x43632f, 0x3a5a33, 0x4a6632, 0x446a38];
-  var LIGHT = [0x7f9a4e, 0x739656, 0x93a052, 0x7ba04f];
+  var DARK = [0x354c2b, 0x2d452f, 0x3a4e2f, 0x364d2f];
+  var LIGHT = [0x687d47, 0x5e754a, 0x767f4e, 0x657d4a];
   var levels = [], materials = null;
 
   function hash01(a, b) {
@@ -125,7 +125,8 @@ RC.models.countryBush = (function () {
         if (up01 > 0.99) rough = 0.5;
         outline(round, up01, plain ? 0.86 + rough * 0.4 : 0.6, at);
         tint.copy(dark);
-        if (plain) tint.lerp(light, up01 * 0.45 + rough * 0.4);
+        /* the foot stands in the bush's own shade */
+        if (plain) tint.lerp(light, up01 * 0.55 + rough * 0.2).multiplyScalar(0.72 + 0.28 * Math.min(1, up01 * 2.2));
         else tint.multiplyScalar(0.38);
         vertex(at, facing(round, up01), tint, 0.01, 0.98);
       }

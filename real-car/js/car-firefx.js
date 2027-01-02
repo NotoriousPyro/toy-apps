@@ -232,7 +232,6 @@ RC.carFirefx = (function () {
   function effectMesh(name, mat) {
     var mesh = new THREE.Mesh(quadGeo, mat);
     mesh.name = name;
-    mesh.frustumCulled = false;
     mesh.userData.weaponEffect = true;
     mesh.raycast = function () {};
     return mesh;
@@ -267,6 +266,21 @@ RC.carFirefx = (function () {
   function few(n) {
     return RC.effectsQuality ? RC.effectsQuality.count(n) : n;
   }
+
+  /* its part of the detail all fires and wrecks share (smoke-budget.js) */
+  function detail(h) {
+    if (!h.column) return { flame: 1, smoke: 1 };
+    h.column.x = h.group.position.x;
+    h.column.z = h.group.position.z;
+    return RC.smokeBudget.detail(h.column, camera);
+  }
+
+  function part(n, share, least) {
+    return RC.smokeBudget ? RC.smokeBudget.part(n, share, least) : n;
+  }
+
+  /* fewer puffs, each a little wider, so the column has no gaps */
+  function wider(n, of) { return n ? Math.min(1.5, Math.sqrt(of / n)) : 1; }
 
   function tint(list, rnd) {
     return list[Math.floor(rnd() * list.length)];
@@ -350,6 +364,7 @@ RC.carFirefx = (function () {
     h.group.add(pool);
     h.pool = pool;
 
+    if (RC.smokeBudget) h.column = RC.smokeBudget.column(true);
     stepFire(h);
     return h;
   }
@@ -415,17 +430,18 @@ RC.carFirefx = (function () {
     /* With particles off a burning car still shows three still puffs of
        smoke, and three still flames once it is alight. */
     var off = RC.effectsQuality && !RC.effectsQuality.particles;
+    var share = detail(h), puffs = part(few(12), share.smoke, 3), wide = wider(puffs, few(12));
     for (var i = 0; i < h.parts.length; i++) {
       var p = h.parts[i];
       var flame = p.kind === 'flame';
-      var n = off ? 3 : few(flame ? h.flames : 12);
+      var n = off ? 3 : flame ? part(few(h.flames), share.flame, 8) : puffs;
       if (flame) n = h.spread > 0 ? Math.max(3, Math.ceil(n * h.spread)) : 0;
       var mesh = shown(h, p, n);
       if (!mesh) continue;
       if (h.thin && !flame) mesh.material.color.setHex(0x9a9a9a);
       if (!off) {
         stepPart(h, p);
-        if (flame) mesh.scale.multiplyScalar(0.5 + 0.5 * h.spread);
+        mesh.scale.multiplyScalar(flame ? 0.5 + 0.5 * h.spread : wide);
         continue;
       }
       if (!flame) {
@@ -673,6 +689,7 @@ RC.carFirefx = (function () {
       });
     }
 
+    if (RC.smokeBudget) h.column = RC.smokeBudget.column(false);
     stepBurnt(h);
     return h;
   }
@@ -685,9 +702,10 @@ RC.carFirefx = (function () {
     } else if (h.pose) {
       h.group.position.copy(h.pose);
     }
+    var share = detail(h);
     for (var i = 0; i < h.parts.length; i++) {
       var p = h.parts[i];
-      var mesh = shown(h, p, few(p.kind === 'smoke' ? 4 : 2));
+      var mesh = shown(h, p, p.kind === 'smoke' ? part(few(4), share.smoke, 1) : part(few(2), share.flame, 1));
       if (!mesh) continue;
       var u = (t * p.speed + p.phase) % 1;
       if (p.kind === 'smoke') {
@@ -714,6 +732,7 @@ RC.carFirefx = (function () {
   /* ---------- handle lifecycle ---------- */
 
   function disposeHandle(h) {
+    if (h.column) RC.smokeBudget.drop(h.column);
     if (h.group.parent) h.group.parent.remove(h.group);
     if (h.light && typeof h.light.dispose === 'function') h.light.dispose();
     for (var i = 0; i < h.saved.length; i++) {

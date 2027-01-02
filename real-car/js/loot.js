@@ -10,6 +10,10 @@
  *                      at     where it happened, handed on to onTheft
  *   remove(kind)     take one out, by kind or item; false when there is none
  *   taken(house)     indexes of the valuables that are gone from that house
+ *   gone(house, index, keep)  somebody else took it: false when it was gone
+ *                    already. keep writes it into this save (the LAN host's),
+ *                    else it is gone only until forget()
+ *   all()            every house's taken indexes
  *   emptied(house, valuables)   true when none of them is left
  *   list()           [{ kind, item, name, count, value }], value is for one,
  *                    item is its key in RC.lootIcons
@@ -32,6 +36,7 @@ RC.loot = (function () {
   /* Dollars new. All a house holds is worth about two cars from the
      dealer; the shop that buys stolen goods pays only a part of it. */
   var GOODS = {
+    camera: { name: 'Camera', value: 50 },
     jewellery: { name: 'Jewellery', value: 90 },
     cash: { name: 'Cash', value: 40 },
     tv: { name: 'Television', value: 75 },
@@ -45,6 +50,7 @@ RC.loot = (function () {
     necklace: { name: 'Necklace', value: 60 }
   };
   var listeners = [];
+  var elsewhere = {};        /* gone in the LAN game we joined, not saved */
 
   function has(object, key) {
     return !!object && Object.prototype.hasOwnProperty.call(object, key);
@@ -84,9 +90,8 @@ RC.loot = (function () {
         console.warn('RC.loot: a thing from house "' + from.house + '" needs its index.');
         return false;
       }
-      var gone = taken(from.house);
-      if (gone.indexOf(from.index) >= 0) return false;
-      data.robbed[from.house] = gone.concat(from.index);
+      if (taken(from.house).indexOf(from.index) >= 0) return false;
+      data.robbed[from.house] = (has(data.robbed, from.house) ? data.robbed[from.house] : []).concat(from.index);
     }
     /* addWallet writes the save too */
     if (kind === 'cash') RC.save.addWallet(GOODS.cash.value);
@@ -117,8 +122,29 @@ RC.loot = (function () {
 
   function taken(house) {
     var robbed = RC.save.load().robbed;
-    return has(robbed, house) ? robbed[house].slice() : [];
+    var list = has(robbed, house) ? robbed[house].slice() : [];
+    return has(elsewhere, house) ? list.concat(elsewhere[house]) : list;
   }
+
+  function gone(house, index, keep) {
+    if (taken(house).indexOf(index) >= 0) return false;
+    if (keep) {
+      var data = RC.save.load();
+      data.robbed[house] = (has(data.robbed, house) ? data.robbed[house] : []).concat(index);
+      RC.save.save();
+    } else elsewhere[house] = (has(elsewhere, house) ? elsewhere[house] : []).concat(index);
+    return true;
+  }
+
+  function all() {
+    var out = {};
+    Object.keys(RC.save.load().robbed).concat(Object.keys(elsewhere)).forEach(function (house) {
+      out[house] = taken(house);
+    });
+    return out;
+  }
+
+  function forget() { elsewhere = {}; }
 
   function emptied(house, valuables) {
     var gone = taken(house);
@@ -144,6 +170,6 @@ RC.loot = (function () {
     };
   }
 
-  return { add: add, remove: remove, taken: taken, emptied: emptied, list: list,
+  return { add: add, remove: remove, taken: taken, gone: gone, all: all, forget: forget, emptied: emptied, list: list,
     totalValue: totalValue, onTheft: onTheft };
 })();

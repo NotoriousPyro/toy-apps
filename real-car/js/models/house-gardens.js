@@ -106,7 +106,11 @@ RC.models.houseGardens = (function () {
         .slice(0, 2 + (deep >= 6 ? 1 : 0))
         .map(function (p) { return p[1]; });
       picks.forEach(function (kind) {
-        if (kind === 'shed' && deep >= 3.5) put('shed', across(1, 2.2), far + 0.9, 2.2, 1.8);
+        if (kind === 'shed' && deep >= 3.5) {
+          var sx = across(1, 2.6);
+          /* nothing is set against its door afterwards */
+          if (put('shed', sx, far + 1.1, 2.6, 2.2)) mine.push({ x0: sx - 1.3, x1: sx + 1.3, z0: far + 2.2, z1: far + 3 });
+        }
         else if (kind === 'beds') {
           var w = Math.min(3.2, wide * 0.4);
           put(upkeep === 'wild' ? 'weeds' : 'beds', across(0.1, w), far + 0.9, w, 1.8);
@@ -150,12 +154,15 @@ RC.models.houseGardens = (function () {
     this.position = [];
     this.normal = [];
     this.color = [];
+    this.index = [];
   }
   Batch.prototype.add = function (shape, colour, matrix) {
     var p = shape.attributes.position, n = shape.attributes.normal;
     var v = new THREE.Vector3(), turn = new THREE.Matrix3().getNormalMatrix(matrix);
     var c = new THREE.Color(colour);
     var shade = shape.userData.shade;      /* leaves: light and dark, place by place */
+    var from = this.position.length / 3, corners = shape.index;
+    for (var j = 0; j < (corners || p).count; j++) this.index.push(from + (corners ? corners.getX(j) : j));
     for (var i = 0; i < p.count; i++) {
       v.fromBufferAttribute(p, i).applyMatrix4(matrix);
       this.position.push(v.x, v.y, v.z);
@@ -165,12 +172,19 @@ RC.models.houseGardens = (function () {
       this.color.push(c.r * k, c.g * k, c.b * k);
     }
   };
+  function packed(Type, one, values) {
+    var out = new Type(values.length);
+    for (var i = 0; i < values.length; i++) out[i] = Math.round(Math.min(1, values[i]) * one);
+    return new THREE.BufferAttribute(out, 3, true);
+  }
   Batch.prototype.mesh = function () {
     if (!this.position.length) return null;
     var geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(this.position, 3));
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(this.normal, 3));
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(this.color, 3));
+    /* whole numbers are near enough, and half the memory */
+    geo.setAttribute('normal', packed(Int16Array, 32767, this.normal));
+    geo.setAttribute('color', packed(Uint16Array, 65535, this.color));
+    geo.setIndex(this.index);
     var m = new THREE.Mesh(geo, solid);
     m.castShadow = m.receiveShadow = true;
     return m;
@@ -235,13 +249,9 @@ RC.models.houseGardens = (function () {
       blob(big, pick(GREENS), 0.85, 0.75, 0.85, 0.65, tall + 0.4, 0.25);
       blob(big, pick(GREENS), 0.8, 0.8, 0.8, -0.55, tall + 1.15, -0.2);
     } else if (item.kind === 'shed') {
-      var wall = pick([0x8a6a48, 0x6e7c6a, 0x8d8f91, 0x7a4e3a]);
-      box(big, wall, w, 1.9, d, 0, 0.95, 0);
-      box(big, 0x3d3b3a, w + 0.3, 0.09, d + 0.35, 0, 1.98, 0, 0.09, 0, 0);
-      box(big, 0x4d3a2a, 0.75, 1.6, 0.04, -w * 0.18, 0.8, d / 2 + 0.02);
-      box(small, 0xc9c3b0, 0.06, 0.06, 0.05, -w * 0.18 + 0.26, 0.85, d / 2 + 0.05);
-      box(small, 0x9fb7c4, 0.45, 0.4, 0.03, w * 0.24, 1.3, d / 2 + 0.02);
-      for (x = -w / 2 + 0.25; x < w / 2; x += 0.25) box(small, 0x5b4a38, 0.02, 1.9, 0.012, x, 0.95, -d / 2 - 0.006);
+      var shed = RC.models.outbuildings.plan('shed', w, d);
+      RC.models.outbuildings.walls(shed, pick([0x7a5b3e, 0x5f6b55, 0x8a6f52]), 0xd9d2c0, 0x3d3f42)
+        .forEach(function (b) { box(big, b[0], b[1], b[2], b[3], b[4], b[5] + b[2] / 2, b[6]); });
     } else if (item.kind === 'patio') {
       var stone = pick([0xa8a29a, 0x9c7b66, 0xb3ac9b]);
       var across = Math.max(2, Math.round(w / 0.7)), along = Math.max(2, Math.round(d / 0.7));
@@ -315,7 +325,7 @@ RC.models.houseGardens = (function () {
   function build(parcels, keep, fences) {
     if (!solid) {
       solid = new THREE.MeshLambertMaterial({ vertexColors: true });
-      boxShape = new THREE.BoxGeometry(1, 1, 1).toNonIndexed();
+      boxShape = new THREE.BoxGeometry(1, 1, 1);
       blobShape = new THREE.IcosahedronGeometry(1, 0);
       leafShape = foliage();
     }
@@ -325,12 +335,17 @@ RC.models.houseGardens = (function () {
       made.items.forEach(function (item) {
         var i = Math.floor(item.x / PIECE), j = Math.floor(item.z / PIECE), key = i + ',' + j;
         var piece = pieces[key] || (pieces[key] = { x: (i + 0.5) * PIECE, z: (j + 0.5) * PIECE,
-          big: new Batch(), small: new Batch(), solids: [] });
+          big: new Batch(), small: new Batch(), solids: [], sheds: [] });
         draw(item, piece.big, piece.small, piece.x, piece.z, r);
+        if (item.kind === 'shed') {
+          piece.sheds.push(RC.models.outbuildings.spec('shed', item.x, item.z, item.turn, item.w, item.d,
+            { door: 0x6e4f36, trim: 0xd9d2c0 }));
+        }
         if (item.kind === 'shed' || item.kind === 'tree') {
           var across = Math.abs(Math.sin(item.turn)) > 0.5, shed = item.kind === 'shed';
           piece.solids.push({ x: item.x - piece.x, z: item.z - piece.z,
-            hx: shed ? (across ? item.d : item.w) / 2 : 0.18, hz: shed ? (across ? item.w : item.d) / 2 : 0.18 });
+            hx: shed ? (across ? item.d : item.w) / 2 : 0.18, hz: shed ? (across ? item.w : item.d) / 2 : 0.18,
+            hollow: shed });
         }
       });
     });
@@ -339,6 +354,7 @@ RC.models.houseGardens = (function () {
       group.name = 'house-gardens';
       group.position.set(piece.x, 0, piece.z);
       group.userData.solids = piece.solids;
+      group.userData.sheds = piece.sheds;
       var big = piece.big.mesh(), small = piece.small.mesh();
       if (big) group.add(big);
       if (small) {

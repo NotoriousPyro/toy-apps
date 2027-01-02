@@ -295,10 +295,13 @@ RC.precipitation = (function () {
     if (RC.stormEffects) RC.stormEffects.update(dt, playing, now);
     if (!playing) return;               /* a pause holds the drops where they are */
     var wet = now.rain > 0.005, white = now.snow > 0.005;
+    /* the map is also kept while snow lies, for js/snow-cover.js */
     if (!wet && !white) {
       if (made) rain.visible = snow.visible = splash.visible = false;
-      mapAt = null;
-      return;
+      if (!(w.snow > 0.01)) {
+        mapAt = null;
+        return;
+      }
     }
     if (!made) { scene = RC.core.scene; build(); }
     clock += dt;
@@ -306,6 +309,7 @@ RC.precipitation = (function () {
     var eye = camera.position;
     if (!mapAt || mapAge > 0.7 || Math.abs(eye.x - mapAt.x) > 4 ||
         Math.abs(eye.z - mapAt.z) > 4 || Math.abs(eye.y - mapAt.y) > 6) look(eye);
+    if (!wet && !white) return;
     shared.eye.value.copy(eye);
     var car = RC.car && RC.car.state;
     if (car && car.pos) {
@@ -343,6 +347,8 @@ RC.precipitation = (function () {
   return {
     update: update,
     sheltered: sheltered,
+    /* the height map for a shader, while there is one */
+    cover: function () { return mapAt ? shared : null; },
     amounts: amounts,
     falling: function () { return now; },
     /* for probes: what is being drawn */

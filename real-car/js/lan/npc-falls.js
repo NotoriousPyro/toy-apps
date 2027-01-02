@@ -103,7 +103,7 @@ RC.lanFalls = (function () {
       root.userData.onShot(info);
     } else {
       /* a bullet or a blast names no pace: it draws blood */
-      RC.weapons.knock(root, new THREE.Vector3(info.x, 0, info.z),
+      RC.weapons.drop(root, new THREE.Vector3(info.x, 0, info.z),
         { x: root.position.x, y: root.position.y + 1.3, z: root.position.z });
     }
     playing = false;
@@ -162,7 +162,7 @@ RC.lanFalls = (function () {
       return g;
     }
     if (host()) {
-      (RC.police.footOfficers || []).forEach(function (f) {
+      (RC.police.footOfficers || []).concat(RC.arrest && RC.arrest.figure || []).forEach(function (f) {
         if (f.root) shim(officerKey(f.root), { root: f.root, down: false }, true);
       });
       (RC.police.fallenOfficers || []).forEach(function (b) {

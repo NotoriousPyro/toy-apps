@@ -249,8 +249,12 @@ RC.buildingDamage = (function () {
     } else if (obj.name === 'shop' && obj.userData.size.x === 30) {
       /* the showroom's front, but for its sliding doors in the middle */
       for (var i = -5; i <= 5; i++) if (i) add(i * 2.7, 2.43, 5.93, 0, 1, 2.6, 4.45, true);
-    } else if (obj.name === 'shop') {
-      add(-6.2, 2.1, -2.4, -1, 0, 5, 2.2);
+    } else if (obj.name === 'shop' && !obj.userData.frontage) {
+      /* the corner shop's shopfront window, on the +z face of its frame */
+      add(-2.2, 2.1, 6.2, 0, 1, 5, 2.2);
+    } else if (obj.userData.frontage) {
+      /* real glass all round: it breaks clear, the room behind in sight */
+      return pictured(obj).map(function (w) { return Object.assign({ clear: true }, w); });
     }
     /* a crash finds the painted windows of house and shop fronts by ray */
     if (/^(blueHouse|station|clinic|hospital|airport-terminal|airportHangar|control-tower)$/.test(obj.name)) {
@@ -367,7 +371,7 @@ RC.buildingDamage = (function () {
     body.updateWorldMatrix(true, false);
     var turn = new THREE.Quaternion().setFromRotationMatrix(body.matrixWorld);
     var list = windowsOf(body);
-    if (body.name === 'house' || body.name === 'shop') list = list.concat(pictured(body));
+    if (body.name === 'house' || body.name === 'shop' && !body.userData.frontage) list = list.concat(pictured(body));
     list.forEach(function (win) {
       var center = body.localToWorld(new THREE.Vector3(win.x, win.y, win.z));
       var normal = new THREE.Vector3(win.nx, 0, win.nz).applyQuaternion(turn);
@@ -499,6 +503,7 @@ RC.buildingDamage = (function () {
   var ruins = [];               /* frames with something down */
   var damaged = new Set();      /* buildings harmed and not yet restored */
   var CLIMB = 0.65;             /* m: what stands higher is not walked on */
+  var CAR_TOP = 1.35;           /* m: what falls on a car lies about this high */
   var CELL = 0.2;               /* m, fineness of the ground over a ruin */
   var rubbleMaterial = null;
   var SIDES = [['x0', -1, 0], ['x1', 1, 0], ['z0', 0, -1], ['z1', 0, 1]];
@@ -541,7 +546,7 @@ RC.buildingDamage = (function () {
     var tall = body.userData.wallHeight ? body.userData.floorY + body.userData.wallHeight : drawn - 2.2;
     var storeys = Math.max(1, Math.min(high ? 6 : 3, Math.round(tall / (high ? 4 : 3))));
     f = { body: body, bays: [], walls: [], grid: {}, down: 0, wait: 0, saved: [], ruin: null, pieces: [],
-      storeys: storeys, storey: tall / storeys, rise: high ? tall / storeys : 2.7, kept: new Map(), todo: [] };
+      storeys: storeys, storey: tall / storeys, rise: high ? 4 : 2.7,    /* the hospital's floors are 4 m apart */ kept: new Map(), todo: [] };
     for (var i = 0; i + 1 < xLines.length; i++) {
       for (var j = 0; j + 1 < zLines.length; j++) {
         var bay = { i: i, j: j, x0: xLines[i], x1: xLines[i + 1],
@@ -605,6 +610,8 @@ RC.buildingDamage = (function () {
   function bearings(f) {
     var pieces = RC.models.fracturedWall.pieces(f.body);
     if (!pieces || !pieces.size) return;
+    var deformation = RC.models.structuralDeformation;
+    if (deformation) deformation.measurePieces(pieces);
     var rows = [], ground = f.walls.filter(function (w) { return !w.level; });
     ground.forEach(function (w) { w.courses = []; w.bearing = 1; });
     pieces.forEach(function (p) {
@@ -612,16 +619,18 @@ RC.buildingDamage = (function () {
     });
     rows.forEach(function (row) {
       row.forEach(function (p) {
-        var support = p.row ? 0 : 1, below = false;
-        p.links.forEach(function (link) {
-          var o = link.other;
-          if (o.row >= p.row) return;
-          below = true;
-          support = Math.max(support, Math.min(o.support || 0, link.bond.strength));
-        });
-        // A jamb may start on a continuous sill above the foundation.
-        if (!below) support = 1;
-        p.support = p.detached || p.removed ? 0 : Math.min(support, Math.max(0, 1 - p.damage));
+        if (!deformation) {
+          var support = p.row ? 0 : 1, below = false;
+          p.links.forEach(function (link) {
+            var o = link.other;
+            if (o.row >= p.row) return;
+            below = true;
+            support = Math.max(support, Math.min(o.support || 0, link.bond.strength));
+          });
+          // A jamb may start on a continuous sill above the foundation.
+          if (!below) support = 1;
+          p.support = p.detached || p.removed ? 0 : Math.min(support, Math.max(0, 1 - p.damage));
+        }
         var at = p.center;
         ground.forEach(function (w) {
           if (Math.abs(at.x - (w.ax + w.bx) / 2) > Math.abs(w.ax - w.bx) / 2 + 0.16 ||
@@ -848,6 +857,11 @@ RC.buildingDamage = (function () {
 
   /* Where a point of the building, in its own frame, has moved to. */
   function moved(f, sag, x, y, z, out) {
+    if (RC.models.structuralDeformation) return RC.models.structuralDeformation.sample(f, sag, x, y, z, out);
+    return movedTable(f, sag, x, y, z, out);
+  }
+
+  function movedTable(f, sag, x, y, z, out) {
     out.x = x; out.y = y; out.z = z;
     if (!sag) return out;
     var t = sag.table || (sag.table = tableOf(f, sag));
@@ -958,7 +972,10 @@ RC.buildingDamage = (function () {
     f.todo = [];
     f.bending = null;
     panes.forEach(function (p) {
-      if (p.sagFrom && buildingOf(p.obj || p.body) === f.body) p.mesh.position.copy(p.sagFrom);
+      if (!p.sagFrom || buildingOf(p.obj || p.body) !== f.body) return;
+      p.mesh.position.copy(p.sagFrom);
+      if (p.sagTurn) p.mesh.quaternion.copy(p.sagTurn);
+      if (p.sagScale) p.mesh.scale.copy(p.sagScale);
     });
   }
 
@@ -997,7 +1014,7 @@ RC.buildingDamage = (function () {
       geo.boundingBox.expandByScalar(1);
       geo.boundingSphere.radius += 1;
       rec = { base: o.geometry, geo: geo, back: matrix.invert(), rest: rest, own: own,
-        from: own.slice(), to: own.slice(), sag: null, moving: false };
+        from: own.slice(), to: own.slice(), delays: new Float32Array(pos.count), sag: null, moving: false };
       f.kept.set(o, rec);
     }
     var sag = f.sag;
@@ -1008,6 +1025,7 @@ RC.buildingDamage = (function () {
       if (i % 1536 === 0) yield;
       var x = rec.rest[i], y = rec.rest[i + 1], z = rec.rest[i + 2];
       moved(f, sag, x, y, z, q);
+      if (RC.models.structuralDeformation) rec.delays[i / 3] = q.delay;
       if (Math.abs(q.x - x) + Math.abs(q.y - y) + Math.abs(q.z - z) > 0.003) {
         q.applyMatrix4(rec.back);
         to[i] = q.x; to[i + 1] = q.y; to[i + 2] = q.z;
@@ -1024,7 +1042,15 @@ RC.buildingDamage = (function () {
 
   function shape(rec, k) {
     var a = rec.geo.attributes.position.array;
-    for (var i = 0; i < a.length; i++) a[i] = rec.from[i] + (rec.to[i] - rec.from[i]) * k;
+    for (var i = 0; i < a.length; i += 3) {
+      var u = k;
+      if (rec.delays && k < 1) {
+        var delay = rec.delays[i / 3];
+        u = Math.max(0, Math.min(1, (k - delay) / Math.max(0.05, 1 - delay)));
+      }
+      var ease = u * u * (3 - 2 * u);
+      for (var c = 0; c < 3; c++) a[i + c] = rec.from[i + c] + (rec.to[i + c] - rec.from[i + c]) * ease;
+    }
     rec.geo.attributes.position.needsUpdate = true;
   }
 
@@ -1039,6 +1065,15 @@ RC.buildingDamage = (function () {
       mesh.geometry = step.value.geo;
       if (f.bent.indexOf(step.value) < 0) f.bent.push(step.value);
     }
+  }
+
+  function paneSpring(item, k) {
+    var delay = item.sagDelay || 0;
+    var u = Math.max(0, Math.min(1, (k - delay) / Math.max(0.05, 1 - delay)));
+    var ease = u >= 1 ? 1 : 1 - Math.exp(-5 * u) * Math.cos(11 * u);
+    item.mesh.position.copy(item.sagFrom).lerp(item.sagTo, ease);
+    if (item.sagTurn && item.sagTurnTo) item.mesh.quaternion.copy(item.sagTurn).slerp(item.sagTurnTo, ease);
+    if (item.sagScale && item.sagScaleTo) item.mesh.scale.copy(item.sagScale).lerp(item.sagScaleTo, ease);
   }
 
   /* Bend it to how worn it is now, springing there from how it was. Walls
@@ -1071,17 +1106,37 @@ RC.buildingDamage = (function () {
     if (f.real) f.real.traverse(visit);
     f.todo = later.reverse();
     if (f.spring < 1) flex(f, 0);
-    /* what hangs on the wall goes down with it */
-    var q = new THREE.Vector3();
+    /* what hangs on the wall goes with the same surface and the same turn */
+    var q = new THREE.Vector3(), deformation = RC.models.structuralDeformation;
     panes.forEach(function (item) {
       if (buildingOf(item.obj || item.body) !== body) return;
       item.sagFrom = item.sagFrom || item.mesh.position.clone();
+      item.sagTurn = item.sagTurn || item.mesh.quaternion.clone();
+      item.sagScale = item.sagScale || item.mesh.scale.clone();
       var at = item.spot ? new THREE.Vector3(item.spot.x, item.spot.y, item.spot.z) :
         item.at ? item.at.clone() : null;
       if (!at) return;
       body.worldToLocal(at);
-      moved(f, sag, at.x, at.y, at.z, q);
-      item.mesh.position.copy(item.sagFrom).add(body.localToWorld(q.clone()).sub(body.localToWorld(at)));
+      item.sagTo = item.sagTo || new THREE.Vector3();
+      item.sagTurnTo = item.sagTurnTo || new THREE.Quaternion();
+      item.sagScaleTo = item.sagScaleTo || new THREE.Vector3();
+      item.sagDelay = 0;
+      if (deformation) {
+        var localTurn = new THREE.Quaternion(), localScale = new THREE.Vector3();
+        item.sagDelay = deformation.attachment(f, sag, at, q, localTurn, localScale);
+        var world = body.localToWorld(q.clone()), rest = body.localToWorld(at.clone());
+        item.sagTo.copy(item.sagFrom).add(world.sub(rest));
+        var turn = body.getWorldQuaternion(new THREE.Quaternion());
+        var delta = turn.clone().multiply(localTurn).multiply(turn.clone().invert());
+        item.sagTurnTo.copy(delta).multiply(item.sagTurn);
+        item.sagScaleTo.copy(item.sagScale).multiply(localScale);
+      } else {
+        moved(f, sag, at.x, at.y, at.z, q);
+        item.sagTo.copy(item.sagFrom).add(body.localToWorld(q.clone()).sub(body.localToWorld(at)));
+        item.sagTurnTo.copy(item.sagTurn);
+        item.sagScaleTo.copy(item.sagScale);
+      }
+      paneSpring(item, f.spring == null ? 1 : f.spring);
     });
     f.heights = null;
   }
@@ -1095,8 +1150,10 @@ RC.buildingDamage = (function () {
   function flex(f, dt) {
     if (!f.bent || f.spring >= 1) return;
     f.spring = Math.min(1, f.spring + dt);
-    var k = f.spring >= 1 ? 1 : 1 - Math.exp(-5 * f.spring) * Math.cos(11 * f.spring);
-    f.bent.forEach(function (rec) { if (rec.moving) shape(rec, k); });
+    f.bent.forEach(function (rec) { if (rec.moving) shape(rec, f.spring); });
+    panes.forEach(function (item) {
+      if (item.sagTo && buildingOf(item.obj || item.body) === f.body) paneSpring(item, f.spring);
+    });
   }
 
   /* Work on a building in its true shape, then bend it again. */
@@ -1122,6 +1179,20 @@ RC.buildingDamage = (function () {
     var gap = alongX ? { x0: at.x - half, x1: at.x + half, z0: at.z - 1, z1: at.z + 1 } :
       { x0: at.x - 1, x1: at.x + 1, z0: at.z - half, z1: at.z + half };
     f.notches.push.apply(f.notches, ragged(gap, alongX, at.y - 2.16).concat(ragged(gap, alongX, at.y)));
+    /* the hospital has real floors behind the wall: those are cut open */
+    var breach = f.body.name === 'hospital' && RC.jetBreach && RC.jetBreach.plan(at,
+      alongX ? 0 : Math.sign(out.x), alongX ? Math.sign(out.z) : 0, half, size);
+    if (breach) {
+      (f.breaches || (f.breaches = [])).push(breach);
+      var hole = new THREE.Group();     /* for the panes that stood there */
+      hole.userData.ruin = true;
+      hole.userData.half = half;
+      hole.position.set(at.x, at.y, at.z);
+      f.body.add(hole);
+      (f.gutted || (f.gutted = [])).push(hole);
+      panes.forEach(function (p) { if (p.body === f.body && tornOut(f.body, p.at)) p.mesh.visible = false; });
+      return;
+    }
     var round = !!ROUND[f.body.name];
     var wide = Math.min(half * 2 + 0.6, long * (round ? 0.6 : 1) - 0.6);
     var deep = Math.min(5, through - 1), high = Math.min(5, size.height - 0.4);
@@ -1645,8 +1716,9 @@ RC.buildingDamage = (function () {
     // Prepare all replacements off scene. Commit the break together
     // so an intact floor is never left hanging over a half-cut shell.
     var meshes = [], replacements = [];
+    if (RC.buildingStream) RC.buildingStream.ensure(body);     /* its rooms are cut too */
     body.traverse(function (o) {
-      if (o.isMesh && !o.isInstancedMesh && o !== f.ruin && !o.userData.ruin && !o.userData.canopy) meshes.push(o);
+      if (o.isMesh && o.name !== 'pane-stand-in' && !o.isInstancedMesh && o !== f.ruin && !o.userData.ruin && !o.userData.canopy) meshes.push(o);
     });
     for (var o of meshes) {
       yield;
@@ -1725,6 +1797,7 @@ RC.buildingDamage = (function () {
       prev.bare = r.bare;
       mesh.geometry = r.geo;
     });
+    var standingTops = bays.map(function (b) { return b.top; });
     bays.forEach(function (b) {
       b.drop = (b.top - level) * f.storey;
       b.top = level;
@@ -1760,6 +1833,9 @@ RC.buildingDamage = (function () {
     }, 0);
     var floor = ground + (level ? low : body.userData.floorY || 0);
     var drift = out.clone().applyQuaternion(turn);
+    var deformation = RC.models.structuralDeformation;
+    /* Read the joints as they were immediately before this section let go. */
+    bays.forEach(function (b, i) { b.top = standingTops[i]; });
     var slabs = RC.roofDebris.gather(roofs, toBody).map(function (parts) {
       box.makeEmpty();
       parts.forEach(function (part) {
@@ -1772,7 +1848,6 @@ RC.buildingDamage = (function () {
       g.updateMatrixWorld(true);
       var inverse = new THREE.Matrix4().copy(g.matrixWorld).invert();
       parts.forEach(function (part) { show(g, inverse, part.mesh, part.geo); });
-      RC.core.scene.add(g);
       g.userData.high = level > 0;    /* lying upstairs: not stepped on */
       var at = body.worldToLocal(g.position.clone());
       g.supportBay = bays.find(function (b) {
@@ -1780,9 +1855,26 @@ RC.buildingDamage = (function () {
       }) || bays[0];
       g.position.y += moved(f, f.sag, at.x, at.y, at.z, new THREE.Vector3()).y - at.y;
       var behind = Math.max(0, lead - (at.x - mid.x) * out.x - (at.z - mid.z) * out.z);
-      var s = RC.roofDebris.piece(g, floor, Math.min(1.1, behind * 0.09) + Math.abs(at.x * 7.3 + at.z * 3.1) % 0.12);
+      var delay = Math.min(1.1, behind * 0.09) + Math.abs(at.x * 7.3 + at.z * 3.1) % 0.12;
+      var hinge = deformation && deformation.connection(f, g.supportBay, level, at);
+      if (hinge) delay = hinge.delay;
+      var s = RC.roofDebris.piece(g, floor, delay);
+      if (hinge) {
+        s.hinge = body.localToWorld(hinge.point.clone());
+        s.hingeAxis = hinge.axis.clone().applyQuaternion(turn);
+        s.preTip = hinge.preTip;
+        s.preSag = hinge.preSag;
+      }
       s.drift = drift;
       return s;
+    });
+    bays.forEach(function (b) { b.top = level; });
+    /* what lay up there is no longer there to be landed on */
+    if (RC.structuralDebris) RC.structuralDebris.unsettle(body, function (x, y, z) {
+      var p = body.worldToLocal(new THREE.Vector3(x, y, z));
+      return p.y > (level ? level * f.storey - 0.3 : 2.5) && bays.some(function (b) {
+        return p.x >= b.x0 && p.x <= b.x1 && p.z >= b.z0 && p.z <= b.z1;
+      });
     });
     // A slab left on a floor in an earlier wave loses that perch too.
     f.pieces = f.pieces.filter(function (g) {
@@ -1796,15 +1888,22 @@ RC.buildingDamage = (function () {
     });
     RC.models.fracturedWall.shatter(body, walls, low,
       isTimber(body));
-    RC.core.scene.add(walls);
     var distance = slabs.reduce(function (most, p) { return Math.max(most, p.drop); }, 0);
     var crumple = Math.sqrt(Math.max(distance, f.storey) / 4.905);
     var tip = new THREE.Vector3(out.z, 0, -out.x).applyQuaternion(turn);
-    falling.push({ f: f, slabs: slabs, walls: walls, t: 0, bays: bays, level: level,
+    var record = { f: f, slabs: slabs, walls: walls, t: 0, bays: bays, level: level,
       crumple: crumple, time: slabs.reduce(function (most, p) { return Math.max(most, p.over); }, crumple),
-      tip: tip, turn: turn.clone(), dusted: false,
+      tip: tip, turn: turn.clone(), dusted: false, ready: false,
       at: body.localToWorld(new THREE.Vector3(mid.x, 0.9, mid.z)),
-      out: out.clone().applyQuaternion(turn) });
+      out: out.clone().applyQuaternion(turn) };
+    slabs.forEach(function (s) { s.g.visible = false; });
+    walls.visible = false;
+    falling.push(record);
+    if (deformation) yield* deformation.prepareCrumple(record);
+    slabs.forEach(function (s) { RC.core.scene.add(s.g); s.g.visible = true; });
+    RC.core.scene.add(walls);
+    walls.visible = true;
+    record.ready = true;
     f.eaves = eaves;
     buildRuin(f);
     tidy(f);
@@ -2005,7 +2104,7 @@ RC.buildingDamage = (function () {
         var x = cx + side[1] * w / 2, z = cz + side[2] * d / 2;
         // Match the slab positions used by exposedRoom.create.
         for (var floor = 1; floor < other.top; floor++) {
-          var y = (body.userData.floorY || 0.3) + floor * f.rise;
+          var y = roomBase(body) + floor * f.rise;
           if (y + 1.4 >= f.eaves) break;
           block(x, y - 0.12, z, side[1] ? 0.24 : w, 0.24,
             side[2] ? 0.24 : d, 0, 0, 0, '#795641');
@@ -2056,11 +2155,19 @@ RC.buildingDamage = (function () {
     openRooms(f, colours[0], timber && (body.userData.wallColour || colours[1]));
   }
 
+  /* The ground floor of the rooms laid open. The hospital has floors of its
+     own at every storey's height: these lie just under them, not across them. */
+  function roomBase(body) {
+    return body.name === 'hospital' ? -0.07 : body.userData.floorY || 0.3;
+  }
+
   function openRooms(f, brick, boards) {
     var body = f.body;
     if (f.rooms) remove(f.rooms);
+    /* a shop hit before anybody came near it still shows its own fittings */
+    if (body.userData.premises && RC.homes && RC.homes.furnish) RC.homes.furnish(body);
     f.rooms = HOLLOW[body.name] ? null : RC.models.exposedRoom.create({ bare: !!LARGE[body.name], storey: f.rise, bays: f.bays, brick: brick, boards: boards || null, real: !!insideOf(body),
-      base: body.userData.floorY || 0.3,
+      base: roomBase(body), laid: body.name === 'hospital',
       next: function (bay, side) { return next(f, bay, side); },
       top: f.eaves });
     if (f.rooms) {
@@ -2256,6 +2363,12 @@ RC.buildingDamage = (function () {
 
   /* Ground floor gaps in the building's own frame: at broken walls, and the
      whole of a fallen bay. whole is false once any floor is missing. */
+  /* where a plane has carried into a building's floors (jet-breach.js) */
+  function breaches(obj) {
+    var f = frames.get(obj);
+    return f && f.breaches || [];
+  }
+
   function openings(obj) {
     var f = frames.get(obj);
     if (!f || !f.down && !f.walls.some(function (w) { return w.broken && !w.level; })) return null;
@@ -2275,8 +2388,17 @@ RC.buildingDamage = (function () {
       cores: f.bays.filter(function (b) { return b.settled && b.core; }).map(function (b) {
         var c = b.core;
         return { x0: c.x - c.hx, x1: c.x + c.hx, z0: c.z - c.hz, z1: c.z + c.hz, top: c.height };
-      }) };
+      }).concat(fallenSolids(obj)) };
     return f.open;
+  }
+
+  /* what lies too high to climb, in the building's own frame */
+  function fallenSolids(obj) {
+    return (RC.structuralDebris ? RC.structuralDebris.blockers(obj) : []).map(function (q) {
+      var a = obj.worldToLocal(new THREE.Vector3(q.x0, 0, q.z0)), b = obj.worldToLocal(new THREE.Vector3(q.x1, 0, q.z1));
+      return { x0: Math.min(a.x, b.x), x1: Math.max(a.x, b.x), z0: Math.min(a.z, b.z), z1: Math.max(a.z, b.z),
+        top: q.top - obj.position.y };
+    });
   }
 
   function follow(obj, part) {
@@ -2383,7 +2505,95 @@ RC.buildingDamage = (function () {
     });
   }
 
+  /* A floor that lands upstairs or below passes its impact to the joints
+     that actually carry that floor. Framed landmarks share most of the blow
+     with the surviving frame; the old whole-building shortcut stays gone. */
+  function secondary(p, s) {
+    var f = p.f, bay = s.supportBay;
+    if (!framed(f.body) || !bay) return;
+    var level = Math.max(0, p.level - 1);
+    var supports = Object.values(wallsAt(bay, level)).filter(live);
+    if (!supports.length) {
+      SIDES.forEach(function (side) {
+        var other = next(f, bay, side);
+        if (other) supports.push.apply(supports, Object.values(wallsAt(other, level)).filter(live));
+      });
+    }
+    if (!supports.length) return;
+    var area = (bay.x1 - bay.x0) * (bay.z1 - bay.z0);
+    var energy = Math.min(55000, area * 135 * 9.81 * s.drop * s.drop * 0.035);
+    supports.forEach(function (w) {
+      w.taken += Math.min(w.holds * 0.2, energy / supports.length);
+    });
+    shed(f);
+  }
+
+  /* What a piece of a broken building comes down on at (x, z), y about its
+     own height: the ground, a car, or the highest floor still up below it. */
+  function floorUnder(f, cars) {
+    var body = f.body, at = new THREE.Vector3();
+    return function (x, z, y) {
+      at.set(x, y, z);
+      body.worldToLocal(at);
+      var base = body.userData.floorY || 0, height = null;
+      var bay = f.bays.find(function (b) { return at.x >= b.x0 && at.x <= b.x1 && at.z >= b.z0 && at.z <= b.z1; });
+      var root = y - at.y;
+      if (bay) {
+        height = root + base;
+        for (var n = 1; n < bay.top && base + n * f.rise <= at.y + 0.3; n++) height = root + base + n * f.rise;
+      }
+      if (height === null) height = RC.car && RC.car.groundHeight ? RC.car.groundHeight(x, z) : root;
+      for (var i = 0; i < cars.length; i++) {
+        var c = cars[i], dx = x - c.x, dz = z - c.z;
+        if (Math.abs(dx * c.cos - dz * c.sin) < c.hx && Math.abs(dx * c.sin + dz * c.cos) < c.hz) {
+          height = Math.max(height, root + CAR_TOP);
+        }
+      }
+      return height;
+    };
+  }
+
+  /* the cars standing by a building, as it comes down */
+  function carsBy(body) {
+    var at = body.position, size = body.userData.size, reach = (size.x + size.z) / 2 + 4;
+    var list = RC.car && RC.car.solidsNear ? RC.car.solidsNear(at.x, at.z, reach).filter(function (o) {
+      return o.obj && o.obj.userData.wheels !== undefined;
+    }) : [];
+    var own = RC.car && RC.car.state;
+    if (own && own.pos && Math.hypot(own.pos.x - at.x, own.pos.z - at.z) < reach) {
+      list.push({ x: own.pos.x, z: own.pos.z, cos: Math.cos(own.heading), sin: Math.sin(own.heading), hx: 0.95, hz: 2.2 });
+    }
+    return list;
+  }
+
+  /* one slab at time t of its collapse: sagging on its joint until that lets
+     go, then loose (js/structural-debris.js) */
+  function letGo(p, s, t) {
+    var debris = RC.structuralDebris;
+    if (!debris) return RC.roofDebris.step(s, t);
+    if (s.body) {
+      if (s.body.asleep && !s.settled) {
+        s.settled = true;
+        debris.settle(s.body, p.f.body);
+      }
+      return;
+    }
+    RC.roofDebris.step(s, Math.min(t, s.delay));
+    if (t < s.delay) return;
+    var v = s.drift ? new THREE.Vector3(s.drift.x, 0, s.drift.z).multiplyScalar(0.9) : new THREE.Vector3();
+    var w = s.hingeAxis ? s.hingeAxis.clone().multiplyScalar(0.9) : s.axis.clone().multiplyScalar(s.tumble * 0.6);
+    p.floor = p.floor || floorUnder(p.f, carsBy(p.f.body));
+    s.body = debris.body(s.g, { v: v, w: w, floor: p.floor, up: s.normal });
+  }
+
+  function struck(s, before, t) {
+    if (!s.body) return s.drop > 1.5 && before < s.lands && t >= s.lands;
+    if (s.heard || s.drop <= 1.5 || s.body.hit < 3) return false;
+    return s.heard = true;
+  }
+
   function update(dt) {
+    if (RC.structuralDebris) RC.structuralDebris.step(dt);
     if (RC.buildingRestoration) RC.buildingRestoration.update(dt);
     warmUp();
     thin();
@@ -2417,23 +2627,31 @@ RC.buildingDamage = (function () {
     RC.models.interiorDamage.update();
     if (RC.structuralParts) RC.structuralParts.update(dt);
     if (RC.models.landmarkDamage) RC.models.landmarkDamage.update(dt);
+    var deformation = RC.models.structuralDeformation;
     for (var i = falling.length - 1; i >= 0; i--) {
       var p = falling[i];
+      if (!p.ready) continue;
       var before = p.t;
       p.t = Math.min(p.time, p.t + dt);
       var k = Math.min(1, p.t / p.crumple), fall = k * k;
       var thud = null;
       p.slabs.forEach(function (s) {
-        RC.roofDebris.step(s, p.t);
+        letGo(p, s, p.t);
         /* the big ones are heard and seen striking, one after another */
-        if (s.drop > 1.5 && before < s.lands && p.t >= s.lands) thud = s;
+        if (struck(s, before, p.t)) {
+          if (!s.secondary) { s.secondary = true; secondary(p, s); }
+          thud = s;
+        }
       });
       if (thud && RC.impactDebris && !(p.thudded > p.t - 0.25)) {
         p.thudded = p.t;
         RC.impactDebris.emit('masonry', thud.g.position, new THREE.Vector3(0, 1, 0), 9);
       }
-      p.walls.quaternion.setFromAxisAngle(p.tip, -0.22 * fall).multiply(p.turn);
-      p.walls.scale.y = Math.max(0.04, 1 - fall);
+      if (deformation && p.crumpleMeshes) deformation.crumple(p, p.t);
+      else {
+        p.walls.quaternion.setFromAxisAngle(p.tip, -0.22 * fall).multiply(p.turn);
+        p.walls.scale.y = Math.max(0.04, 1 - fall);
+      }
       if (k > 0.55 && !p.dusted) {
         p.dusted = true;
         if (RC.impactDebris) {
@@ -2443,8 +2661,12 @@ RC.buildingDamage = (function () {
         }
         if (RC.audio && RC.audio.crash) RC.audio.crash(0.8);
       }
-      if (p.t < p.time) continue;
+      if (p.t < p.time || p.slabs.some(function (s) { return s.body && !s.settled; })) continue;
       /* the walls are rubble now; the flattened roof lies on the heap */
+      if (RC.structuralDebris) {
+        RC.structuralDebris.block(p.f.body, p.slabs.map(function (s) { return s.g; })
+          .filter(function (g) { return !g.userData.high; }), p.f.body.position.y);
+      }
       land(p);
       scrap(p.walls);
       RC.roofDebris.batch(p.slabs.map(function (s) { return s.g; })).forEach(function (g) {
@@ -2481,6 +2703,7 @@ RC.buildingDamage = (function () {
       scrap(p.walls);
     });
     falling = [];
+    if (RC.structuralDebris) RC.structuralDebris.clear();
     frames.forEach(unmake);
     RC.models.interiorDamage.clear();
     frames.clear();
@@ -2646,6 +2869,7 @@ RC.buildingDamage = (function () {
       scrap(p.walls);
       return false;
     });
+    if (RC.structuralDebris) RC.structuralDebris.clear(body);
     var f = frames.get(body);
     if (f) {
       unmake(f);
@@ -2684,8 +2908,8 @@ RC.buildingDamage = (function () {
     return rec && mesh.geometry === rec.geo ? rec.base : mesh.geometry;
   }
 
-  return { carve: carve, restore: restore, revision: revision, busy: busy, bodyOf: buildingOf, straight: straight, indoors: indoorsOf, unbent: unbent, rotor: rotor, prepare: prepare, wallChanged: wallChanged, covers: covers, hit: hit, blast: blast, porch: porch, post: post, fold: fold, railingGone: railingGone, clear: clear,
-    update: update, ceilingAt: ceilingAt, sightAt: sightAt, fallen: fallen, furnished: furnished, fallenAt: bayDown, storeysAt: storeysAt, footprint: footprint,
+  return { carve: carve, breaches: breaches, restore: restore, revision: revision, busy: busy, bodyOf: buildingOf, straight: straight, indoors: indoorsOf, unbent: unbent, rotor: rotor, prepare: prepare, wallChanged: wallChanged, covers: covers, hit: hit, blast: blast, porch: porch, post: post, fold: fold, railingGone: railingGone, clear: clear,
+    update: update, ceilingAt: ceilingAt, sightAt: sightAt, fallen: fallen, harmed: function (b) { return damaged.has(b); }, furnished: furnished, fallenAt: bayDown, storeysAt: storeysAt, footprint: footprint,
     openings: openings, follow: follow, holed: holed, timber: isTimber, breach: breach,
     refresh: refresh, snapshot: snapshot, surface: surface, version: function () { return changes; } };
 })();

@@ -1,7 +1,7 @@
 /* Real Car — js/world/road-profile.js: the deterministic shared surface
  * sampler for road height, normal, material and drainage direction.
  *
- * RC.roadProfile = { init, heightAt, sample, materialAt, segHeight,
+ * RC.roadProfile = { init, heightAt, groundAt, sloped, sample, materialAt, segHeight,
  *   centerHeight, camberHeight, segmentFor, segments, ready,
  *   SURFACE_Y, WIDTHS }
  *
@@ -16,9 +16,12 @@
  *   building thresholds, the runway and Mill Lane house entrances all
  *   meet the road exactly where they did before.
  * - Country edges between two country nodes, at least BUMP_MIN_LEN
- *   long, rise over a gentle deterministic crest mid-edge:
- *   h(t) = A * sin(pi * t), A from the edge hash. The airport road
- *   (N24) and short edges stay flat.
+ *   long, rise over a gentle crest or, every other one, sink into a dip,
+ *   the depth from the edge hash. Some town streets climb a little. Both
+ *   start and end level, clear of the junctions. The airport road (N24),
+ *   short edges and the streets by the park and the places stay flat.
+ * - groundAt is that rise or fall of the land itself: under the road, its
+ *   shoulders or pavements, and blending out to 0 beside them.
  * - Every road class carries a camber (crowned cross-section): the
  *   centre is CROWNS[class] above the edges, fading to 0 at the road
  *   edge and near junction nodes so intersection patches stay flush.
@@ -48,6 +51,12 @@ RC.roadProfile = (function () {
   var BUMP_MIN_LEN = 80;  /* country edges shorter than this stay flat */
   var BUMP_MAX_A = 1.5;   /* tallest crest, m */
   var AIRPORT_NODE = 'N24'; /* airport turnaround: keep the road flat */
+  var FLAT = { country: 10, street: 16 };  /* m level at each end of a slope */
+  var PAVEMENT = 3.2;     /* a town street's land reaches this far past it */
+  var STREET_BLEND = 2.3; /* and is level again this much further out */
+  /* the park's ramps and the places people stand at are laid out level */
+  var PARK = { x0: -500, x1: -400, z0: -200, z1: -100 };
+  var slopes = [];        /* { x0, x1, z0, z1 } of the land that is not level */
   var GRID_CELL = 32;     /* m, spatial index cell for heightAt */
 
   var segs = [];
@@ -70,6 +79,19 @@ RC.roadProfile = (function () {
     var h = 0;
     for (var k = 0; k < key.length; k++) h = (h * 31 + key.charCodeAt(k)) | 0;
     return h;
+  }
+
+  /* whether a street has somewhere near it that must stay level */
+  function builtOn(a, b) {
+    function touches(x0, x1, z0, z1, room) {
+      return Math.max(a.x, b.x) > x0 - room && Math.min(a.x, b.x) < x1 + room &&
+        Math.max(a.z, b.z) > z0 - room && Math.min(a.z, b.z) < z1 + room;
+    }
+    var pois = (RC.data && RC.data.pois) || {};
+    return touches(PARK.x0, PARK.x1, PARK.z0, PARK.z1, 5) || Object.keys(pois).some(function (id) {
+      var p = pois[id];
+      return touches(p.x, p.x, p.z, p.z, 45);
+    });
   }
 
   function init(graph) {
@@ -105,12 +127,17 @@ RC.roadProfile = (function () {
          the airport turnaround */
       var bumpA = 0;
       var bothCountry = a.class === 'country' && b.class === 'country';
+      var r = hash01(edgeSeed(e.a, e.b, e.class));
       if (e.class === 'country' && bothCountry && len >= BUMP_MIN_LEN &&
           e.a !== AIRPORT_NODE && e.b !== AIRPORT_NODE) {
-        var r = hash01(edgeSeed(e.a, e.b, e.class));
         var maxA = Math.min(BUMP_MAX_A, len / 80);
-        bumpA = 0.3 + r * (maxA - 0.3);
+        bumpA = 0.5 + r * (maxA - 0.5);
+        /* along a road a crest, then a dip */
+        if ((Math.floor((a.x + b.x) / 200) + Math.floor((a.z + b.z) / 200)) & 1) bumpA = -bumpA;
+      } else if (e.class === 'street' && len >= BUMP_MIN_LEN && r < 0.5 && !builtOn(a, b)) {
+        bumpA = 0.4 + r * 0.6;
       }
+      var town = e.class === 'street';
 
       segs.push({
         ax: a.x, az: a.z, bx: b.x, bz: b.z,
@@ -120,6 +147,9 @@ RC.roadProfile = (function () {
         crown: CROWNS[e.class] || 0.06,
         len: len, ux: ux, uz: uz, nx: -uz, nz: ux,
         bumpA: bumpA,
+        flat: FLAT[e.class] || 0,
+        core: width / 2 + (town ? PAVEMENT : e.class === 'country' ? SHOULDER_W : 0),
+        blend: town ? STREET_BLEND : e.class === 'country' ? VERGE_W : 0,
         patchA: nodePatchHalf[e.a] || 0,
         patchB: nodePatchHalf[e.b] || 0,
         edge: [e.a, e.b]
@@ -129,9 +159,14 @@ RC.roadProfile = (function () {
     /* spatial index: cell -> list of segment indices whose corridor
        (road + shoulder + verge) reaches into the cell */
     grid = {};
+    slopes = [];
     for (i = 0; i < segs.length; i++) {
       var s = segs[i];
-      var reach = s.halfW + (s.cls === 'country' ? SHOULDER_W + VERGE_W : 0) + 1;
+      var reach = s.core + s.blend + 1;
+      if (s.bumpA !== 0) {
+        slopes.push({ x0: Math.min(s.ax, s.bx) - reach, x1: Math.max(s.ax, s.bx) + reach,
+          z0: Math.min(s.az, s.bz) - reach, z1: Math.max(s.az, s.bz) + reach });
+      }
       var minX = Math.floor((Math.min(s.ax, s.bx) - reach) / GRID_CELL);
       var maxX = Math.floor((Math.max(s.ax, s.bx) + reach) / GRID_CELL);
       var minZ = Math.floor((Math.min(s.az, s.bz) - reach) / GRID_CELL);
@@ -171,9 +206,31 @@ RC.roadProfile = (function () {
   /* Centerline height at distance d along segment s (the crest). */
   function centerHeight(s, d) {
     if (s.bumpA === 0) return 0;
-    var t = d / s.len;
-    if (t < 0) t = 0; else if (t > 1) t = 1;
-    return s.bumpA * Math.sin(Math.PI * t);
+    var t = (d - s.flat) / (s.len - 2 * s.flat);
+    if (t <= 0 || t >= 1) return 0;
+    var rise = Math.sin(Math.PI * t);
+    return s.bumpA * rise * rise;
+  }
+
+  /* the land at a point nearest segment n.seg */
+  function landAt(n) {
+    var s = n.seg;
+    if (!s || s.bumpA === 0) return 0;
+    var out = n.dist - s.core;
+    if (out >= s.blend) return 0;
+    return centerHeight(s, n.d) * (out <= 0 ? 1 : 1 - out / s.blend);
+  }
+
+  function groundAt(x, z) { return landAt(nearestSegment(x, z)); }
+
+  /* whether any of a rectangle of the world may not be level */
+  function sloped(x0, z0, x1, z1) {
+    if (!initialized) init();
+    for (var i = 0; i < slopes.length; i++) {
+      var r = slopes[i];
+      if (x1 > r.x0 && x0 < r.x1 && z1 > r.z0 && z0 < r.z1) return true;
+    }
+    return false;
   }
 
   /* Camber height at lateral offset lat, distance d along segment s. */
@@ -224,10 +281,9 @@ RC.roadProfile = (function () {
     return nearest;
   }
 
-  /* Surface height at world (x, z): the road surface (crest + camber)
-     inside the roadway, the road edge height on the shoulder, a blend
-     down to terrain across the verge, and 0 (the ground plane)
-     elsewhere. */
+  /* Surface height at world (x, z): the road surface (land + camber)
+     inside the roadway, its edge height on the shoulder, and the land
+     (groundAt) elsewhere. */
   function heightAt(x, z) {
     var n = nearestSegment(x, z);
     var s = n.seg;
@@ -243,7 +299,7 @@ RC.roadProfile = (function () {
       var f = (n.dist - outerW) / VERGE_W;
       return edgeH * (1 - f);
     }
-    return 0;
+    return landAt(n);
   }
 
   /* Surface material at world (x, z): the road class on the roadway,
@@ -282,6 +338,8 @@ RC.roadProfile = (function () {
   return {
     init: init,
     heightAt: heightAt,
+    groundAt: groundAt,
+    sloped: sloped,
     sample: sample,
     materialAt: materialAt,
     segHeight: segHeight,

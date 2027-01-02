@@ -4,7 +4,7 @@
  * and tanks (walls are broken by the gunner's own shell, state.js). What a
  * blast does to armour is the host's to say, and a late friend gets it all.
  *
- * RC.lanTanks = { init(), update(dt), tanks() } */
+ * RC.lanTanks = { init(), update(dt), tanks(), abandoned() } */
 RC.lanTanks = (function () {
   'use strict';
 
@@ -134,7 +134,8 @@ RC.lanTanks = (function () {
 
   function pose() {
     var t = own(), s = t.state;
-    return [cm(s.pos.x), cm(s.pos.z), mrad(s.heading), mrad(t.turret.rotation.y), mrad(t.barrel.rotation.x)];
+    return [cm(s.pos.x), cm(s.pos.z), mrad(s.heading), mrad(t.turret.rotation.y), mrad(t.barrel.rotation.x),
+      RC.tankDrive.active() ? 1 : 0];
   }
 
   /* ---- shells ---- */
@@ -191,11 +192,17 @@ RC.lanTanks = (function () {
     had = null;
   }
 
+  /* friends' tanks that stand with nobody in them, for the host to time */
+  function abandoned() {
+    return Object.keys(others).filter(function (seat) { return !others[seat].pose[5]; })
+      .map(function (seat) { return { seat: Number(seat), tank: others[seat].tank }; });
+  }
+
   function tanks() { return Object.keys(others).map(function (seat) { return others[seat].tank; }); }
 
   function init() {
     var net = lan();
-    net.define('tank', { relay: true, valid: function (d) { return whole(d, 5) ? d : null; } });
+    net.define('tank', { relay: true, valid: function (d) { return whole(d, 6) ? d : null; } });
     net.define('tankgone', { relay: true, valid: function (d) { return d === 1 ? d : null; } });
     net.define('tankfire', { relay: true, valid: function (d) { return whole(d, 6) ? d : null; } });
     net.define('hurt', { valid: function (d) { return whole(d, 7) && d[0] > 0 && d[0] <= 10000 ? d : null; } });
@@ -220,5 +227,5 @@ RC.lanTanks = (function () {
     net.on('leave', drop);
   }
 
-  return { init: init, update: update, fired: fired, tanks: tanks };
+  return { init: init, update: update, fired: fired, tanks: tanks, abandoned: abandoned };
 })();

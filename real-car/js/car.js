@@ -14,7 +14,7 @@
  * convention as RC.data.pois start.headingVector { x: 0, z: -1 }.
  * world.startPose() must return headings in this convention.
  *
- * Physics (engine and gearbox defaults mirror js/data/tuning.js):
+ * Physics (engine defaults mirror js/data/tuning.js):
  * - Full throttle follows accelCurve (knots [speedMps, accelMps2],
  *   linear interpolation); speed is capped at maxSpeed. 0-50 km/h in
  *   about 6 s per the curve.
@@ -23,9 +23,8 @@
  *   keeps the brakes on, including after a collision.
  * - The steering rack feeds the two axles in tyre-forces.js. Their
  *   forces integrate forward, lateral and yaw velocity, including drag.
- * - Automatic 5-speed gearbox: upshift at each gear's upAt (m/s),
- *   downshift 2 m/s below the lower gear's upAt (hysteresis).
- *   rpm = 700 + |v| * ratio * 140, clamped to 700..6500 (redline),
+ * - Automatic gearbox, its own for each kind of vehicle: gears, ratios,
+ *   shift points and revs come from js/transmission.js.
  *   exposed in state for the HUD and the engine audio; wheelspin
  *   adds its slip speed so flooring it from rest revs the engine.
  * - Body attitude (js/body-attitude.js): roll up to bodyRoll degrees
@@ -108,13 +107,6 @@ RC.car = (function () {
     brakeDecel: 8.5,
     steerLowSpeed: 1.8,
     steerHighSpeed: 0.55,
-    gears: [
-      { upAt: 5.6, ratio: 3.2 },
-      { upAt: 11.1, ratio: 2.0 },
-      { upAt: 18.1, ratio: 1.4 },
-      { upAt: 26.4, ratio: 1.0 },
-      { upAt: 50, ratio: 0.78 }
-    ],
     bodyRoll: 4
   };
 
@@ -129,7 +121,7 @@ RC.car = (function () {
   ];
   var REVERSE_PAUSE = 0.35;         /* s held at a stop until it selects R */
   var IDLE_RPM = 700;
-  var REDLINE_RPM = 6500;
+  var gearbox, wheelSpeed = 0;      /* the running box; m/s at the tyres */
   var physics = RC.data.physicsTuning;
   var DEG = Math.PI / 180;
   var SLIP_V_FLOOR = 2;             /* m/s denominator floor for the slip ratio */
@@ -153,6 +145,7 @@ RC.car = (function () {
   var CRASH_GAP = 0.3;              /* s between crash reports with one vehicle */
   var SIDE_TURN_RATE = 0.9;         /* rad/s, the deflection eases in, not one frame */
   var sideTurn = 0;                 /* rad of deflection still to turn */
+  var sprayTimer = 0;               /* s until the next tyre-spray emission */
   var POLICE_HIT_TURN = 0.35;       /* rad the nose swings on a takedown's first touch */
   var POLICE_HIT_SPEED_LOSS = 0.15; /* share of speed a takedown hit takes */
   var POLICE_HIT_SOUND = 0.5;       /* crash intensity of the takedown hit */
@@ -177,7 +170,6 @@ RC.car = (function () {
   var sedanSize = null;
   var interior = null;
   var wheelSpin = null;
-  var exteriorWheel = null;
   var wheels = [];
   var updateLights = null;
   var tailLamp = null, tailBase = 1;
@@ -185,6 +177,7 @@ RC.car = (function () {
   var gaugeUpdate = null;       /* cockpit dashboard userData.updateGauges */
   var driverPose = null;        /* cockpit driver: feet on the pedals, arms */
   var cockpit = false;
+  var fitted = null;            /* the cockpit in his own car's body */
   var wheelAngle = 0;           /* road wheel, degrees right */
   var tyres = RC.tyreForces.create();
   var chassisTune = null;
@@ -610,6 +603,11 @@ RC.car = (function () {
   /* Same downward triangle test as the mesh raycast. Keep the highest
      hit where strips overlap, without allocating a hit list per wheel. */
   function groundHeight(x, z) {
+    var pool = RC.gardenPools ? RC.gardenPools.floorAt(x, z) : null;
+    if (pool !== null) {
+      groundRidge = false;
+      return pool;
+    }
     if (!kerbGrid) buildKerbGrid();
     /* the shaped road surface is the base height: crests and camber
        from the shared profile, so wheels never sink under a crest and
@@ -632,7 +630,8 @@ RC.car = (function () {
       }
     }
     var floor = RC.vehicleBreach && RC.vehicleBreach.floorAt(x, z);
-    if (floor > height) height = floor;
+    /* null where nothing is broken into: a dip lies below that "0" */
+    if (floor !== null && floor !== undefined && floor > height) height = floor;
     /* hill ridges live in their own grid so the shadow can tell them
        from road and kerb (which keep the flat shadow) */
     var rcolumn = ridgeGrid && ridgeGrid[Math.floor(x / KERB_CELL)];
@@ -926,6 +925,11 @@ RC.car = (function () {
           minY: b.minY, maxY: b.maxY, aircraft: mesh, key: b });
       });
     });
+    /* fallen slabs too high to drive over, wherever they came down */
+    if (RC.structuralDebris) RC.structuralDebris.near(x0, z0, reach).forEach(function (q) {
+      add({ x: (q.x0 + q.x1) / 2, z: (q.z0 + q.z1) / 2, cos: 1, sin: 0,
+        hx: (q.x1 - q.x0) / 2, hz: (q.z1 - q.z0) / 2, key: q });
+    });
     if (signalPosts) {
       var at = signalPosts.instanceMatrix.array;
       for (var i = 0; i < signalPosts.count; i++) {
@@ -1049,11 +1053,18 @@ RC.car = (function () {
       me.own = true;
       list.push(me);
     }
+    /* a friend's car on the move: also in the roster, as a standing one */
+    var friends = RC.lanAircraftContact ? RC.lanAircraftContact.cars() : [];
     roster.forEach(function (v) {
       if (v.dead && !v.wreck) return;
+      if (friends.some(function (c) { return c.mesh === v.mesh; })) return;
       var b = vehicleBody(v), one = contactVehicle(v.mesh, v.x, v.z, b.heading, b.vx, b.vz, b.yawRate);
       one.of = v;
       list.push(one);
+    });
+    friends.forEach(function (c) {
+      list.push(contactVehicle(c.mesh, c.mesh.position.x, c.mesh.position.z, c.mesh.rotation.y,
+        c.vx || 0, c.vz || 0));
     });
     return list;
   }
@@ -1132,6 +1143,7 @@ RC.car = (function () {
   function moveVehicle(v, dx, dz, turn) {
     v.x += dx;
     v.z += dz;
+    if (RC.trafficSteering) RC.trafficSteering.shift(v, dx, dz, turn);
     if (v.loose || v.wreck) {
       if (v.own) {
         state.pos.x = v.x;
@@ -2616,7 +2628,7 @@ RC.car = (function () {
           if (nose) h = surfacePoint(cx - sinH * 3, 0.63, cz - cosH * 3, sinH, cosH, target);
         }
         /* an open hole shows the damage: no dent on the seats or engine */
-        if (h && h.object.name !== 'sedan-interior' && !nearMissingWheel(self, h)) {
+        if (h && !h.object.userData.noDent && !nearMissingWheel(self, h)) {
           addDecal(dents, DENT_MAX, dentMats, h.panel || (self === root && bodyTilt ? bodyTilt : self),
             h.x + h.nx * 0.02, h.y, h.z + h.nz * 0.02, h.nx, h.ny, h.nz,
             nose ? 0.16 : impact < DENT_IMPACT ? 0.28 : 0.9, seed, 'crashDent');
@@ -2722,6 +2734,7 @@ RC.car = (function () {
   }
 
   function init(scene) {
+    gearbox = RC.transmission.create();
     if (RC.data && RC.data.tuning && RC.data.tuning.car) {
       tuning = RC.data.tuning.car;
       api.maxSpeed = tuning.maxSpeed;
@@ -2781,13 +2794,8 @@ RC.car = (function () {
     sedanRest = wheelRest;
     skidInit(scene);
     buildDamageAssets();
+    fitCabin();         /* needs the panels, cut just above */
 
-    if (panels && wheelSpin) {
-      exteriorWheel = RC.models.cockpit.wheel();
-      exteriorWheel.position.set(-0.12, 0.07, -0.12);
-      exteriorWheel.visible = false;
-      exterior.add(exteriorWheel);
-    }
   }
 
   /* The wheels on the side he slides towards may meet a kerb. */
@@ -2943,6 +2951,8 @@ RC.car = (function () {
     state.speed = 0;
     state.rpm = IDLE_RPM;
     state.gear = 1;
+    gearbox = RC.transmission.create();
+    wheelSpeed = 0;
     if (RC.tuningEngine) RC.tuningEngine.reset();
     state.steer = 0;
     state.throttle = 0;
@@ -2979,15 +2989,37 @@ RC.car = (function () {
     if (tailLamp) tailLamp.material.emissiveIntensity = tailBase;
     if (updateLights) updateLights();
     if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer);
+    if (fitted && fitted.gauges) fitted.gauges(state.speed, state.rpm, state.odometer);
     sync();
     syncLights();
     updateShadow();
   }
 
+  /* His own car carries its cockpit in its body; another's, which he sits
+     in, is shown from inside by the set built round the eye. */
+  function fitCabin() {
+    if (!panels || !RC.fittedCabin) return;
+    var model = panels.doorLeft && panels.doorLeft.pivot.parent;
+    fitted = model ? RC.fittedCabin.fit(model) : null;
+  }
+
   function setCockpitView(on) {
     cockpit = !!on;
-    if (exterior) exterior.visible = !cockpit;
-    if (interior) interior.visible = cockpit;
+    var own = !!fitted && drivenRoot() === root;
+    if (exterior) exterior.visible = !cockpit || own;
+    if (interior) interior.visible = cockpit && !own;
+    if (fitted) RC.fittedCabin.view(fitted, cockpit && own);
+    state.seatEye = own ? seatEye() : null;
+  }
+
+  /* where his eyes are, from the middle of the car on the road */
+  function seatEye() {
+    var a = RC.fittedCabin.anchors.eye, at = new THREE.Vector3(a.x, a.y, a.z);
+    for (var node = fitted.group.parent; node && node !== root; node = node.parent) {
+      node.updateMatrix();
+      at.applyMatrix4(node === bodyTilt ? new THREE.Matrix4().makeTranslation(node.position.x, 0, node.position.z) : node.matrix);
+    }
+    return { x: at.x, y: at.y, z: at.z };
   }
 
   /* ---- car health: damage accumulates, fire at zero, then explosion ----
@@ -3450,18 +3482,21 @@ RC.car = (function () {
     var v = state.speed;
 
     var grip = physics.grip;
-    var mu = grip.asphaltDry, grass = false;
+    var mu = grip.asphaltDry, grass = false, surface = 'asphalt';
     if (RC.world && RC.world.nearestRoad) {
       var near = RC.world.nearestRoad(state.pos);
       var widths = RC.roads && RC.roads.widths;
       var half = near && widths && widths[near.class] ? widths[near.class] / 2 : RC.world.halfWidth;
       if (near && near.dist > half) {
         var pavement = near.class === 'street' || near.class === 'arterial';
-        if (onForecourt(state.pos)) mu = grip.concrete;
-        else if (near.dist <= half + (pavement ? 3 : 0.6)) mu = pavement ? grip.concrete : grip.gravel;
-        else { mu = grip.grass; grass = true; }
+        if (onForecourt(state.pos)) { mu = grip.concrete; surface = 'concrete'; }
+        else if (near.dist <= half + (pavement ? 3 : 0.6)) {
+          mu = pavement ? grip.concrete : grip.gravel;
+          surface = pavement ? 'concrete' : 'gravel';
+        } else { mu = grip.grass; grass = true; surface = 'grass'; }
       }
     }
+    state.surface = surface;   /* the road audio reads this (js/sounds/road-audio.js) */
     groundGrass = grass;
 
     var car = physics.vehicle;
@@ -3475,7 +3510,10 @@ RC.car = (function () {
     var topSpeed = tuning.maxSpeed * kind.top;
     var tune = chassisTune;
     var tyreGrip = tune ? grass ? tune.grass : tune.grip : 1;
-    mu *= handling * kind.grip * tyreGrip;
+    /* water and snow on this surface, unless something is overhead */
+    var slick = RC.roadGrip ? RC.roadGrip.factor(surface,
+      RC.roadGrip.under(dt, state.pos.x, state.pos.y + 2.5, state.pos.z), tune) : 1;
+    mu *= handling * kind.grip * tyreGrip * slick;
     pedalIn = throttle ? Math.min(1, pedalIn + dt / (kind.lag || dt || 1)) : 0;
     /* Down/S and the touch pedal share a latch. Pressed at rest it backs
        at once; held after braking to a stop, after a short pause. A crash
@@ -3498,12 +3536,21 @@ RC.car = (function () {
     var scale = Math.pow(Math.min(1, car.massKg / mass), 0.25);
     /* fitted engine and turbo parts, by the revs (js/tuning-engine.js);
        stepped every frame so boost falls away off the throttle too */
+    /* the gearbox of this vehicle (js/transmission.js) */
+    var tuneId = RC.tuningParts ? (mesh === root ? 'own' : RC.tuningParts.current()) : null;
+    var box = RC.transmission.of(mesh === root ? null : mesh,
+      tuneId && RC.tuningParts.fitted(tuneId).transmission);
+    var shifted = RC.transmission.step(gearbox, box, dt,
+      { road: v, wheel: wheelSpeed, radius: tyreRadius, reverse: reversing || v < -0.2,
+        throttle: braking || handbrake ? 0 : pedalIn });
+    state.gear = gearbox.gear;
+    state.rpm = gearbox.rpm;
     var tuned = RC.tuningEngine ? RC.tuningEngine.step(dt, state.rpm,
       braking || handbrake ? 0 : pedalIn, state.gear) : 1;
     var drive = 0;
     if (!braking && !handbrake) {
       if (throttle) {
-        drive = interpolate(tuning.accelCurve, Math.max(0, v)) * scale * kind.accel * pedalIn * tuned;
+        drive = interpolate(tuning.accelCurve, Math.max(0, v)) * scale * kind.accel * pedalIn * tuned * shifted;
       }
       else if (reversing) drive = -back[1];
     }
@@ -3512,8 +3559,10 @@ RC.car = (function () {
     /* Led by its unsteered end a car turns ever sharper with speed, so
        the lock comes off early in reverse. Parking speed keeps it all. */
     var lockV = v < 0 ? absV + 0.5 * Math.max(0, absV - 3) : absV;
+    /* a driver is gentler with the wheel on a slippery road, at speed */
+    var gentle = 1 - (1 - slick) * 0.5 * clamp(absV / 15, 0, 1);
     var target = steer * Math.min(rack.maxAngleDeg,
-      handling * kind.steer * tyreGrip * interpolate(rack.angleBySpeed, lockV));
+      handling * kind.steer * tyreGrip * gentle * interpolate(rack.angleBySpeed, lockV));
     /* Unwind promptly on release or reversal. At highway speeds keep
        enough travel time for a tap to give only a fraction of lock. */
     var rate = rack.maxRateDegPerSec * handling * kind.rate;
@@ -3541,6 +3590,8 @@ RC.car = (function () {
       drive: hurt ? drive * hurt.drive : drive, brake: braking, handbrake: handbrake, mu: mu, grass: grass,
       frontMu: hurt ? mu * hurt.muFront : null, rearMu: hurt ? mu * hurt.muRear : null,
       massKg: mass, wheelbaseM: wheelbase, radiusM: tyreRadius,
+      rimMax: RC.transmission.speed(RC.transmission.of(mesh === root ? null : mesh), gearbox.gear,
+        RC.transmission.REDLINE, tyreRadius),
       frontBias: kind.bias, drag: kind.drag, recovery: kind.recovery, cgHeightM: kind.cg,
       yawInertia: mass * wheelbase * wheelbase * 0.23 * kind.turnIn * (tune ? tune.turnIn : 1),
       stiffness: tune ? tune.stiffness : 1,
@@ -3645,6 +3696,16 @@ RC.car = (function () {
     applyTerrain(dt, false, hitF, hitR);
     if (canTip) rollOver(dt, mesh, motion.ay, motion.front.loadN + motion.rear.loadN, hitR);
 
+    /* tyre spray on a wet road, throttled to avoid flooding the pool */
+    if (RC.wetRoads && Math.abs(state.speed) > 3) {
+      sprayTimer -= dt;
+      if (sprayTimer <= 0) {
+        sprayTimer = 0.08;
+        RC.wetRoads.spray(state.pos.x, mesh ? mesh.position.y : 0, state.pos.z,
+          Math.abs(state.speed), state.heading);
+      }
+    }
+
     /* speed over the ground, slide included — the skid audio reads this;
        forward speed alone collapses once the car is sideways */
     state.groundSpeed = Math.sqrt(state.speed * state.speed + latVel * latVel);
@@ -3654,17 +3715,7 @@ RC.car = (function () {
     state.slip = Math.min(SLIP_MAX, Math.max(lateralSlip, state.wheelSlip, Math.abs(motion.rear.slip)));
     absV = Math.abs(state.speed);
 
-    /* automatic gearbox with hysteresis */
-    var gears = tuning.gears;
-    var gear = state.gear;
-    if (state.speed < -0.2) gear = 1;      /* one reverse gear */
-    else while (gear < gears.length && absV > gears[gear - 1].upAt * kind.gear) gear++;
-    while (gear > 1 && absV < gears[gear - 2].upAt * kind.gear - 2) gear--;
-    state.gear = gear;
-
-    var ratio = gears[gear - 1].ratio;
-    var rpmSpeed = Math.abs(motion.front.omega) * tyreRadius;
-    state.rpm = clamp(IDLE_RPM + rpmSpeed * ratio * 140, IDLE_RPM, REDLINE_RPM);
+    wheelSpeed = Math.abs(motion.front.omega) * tyreRadius;
 
     /* session odometer: distance actually moved this frame (pos delta,
        so impact pushes count); reset re-syncs the reference so
@@ -3714,9 +3765,9 @@ RC.car = (function () {
        towards the left). Left steer gives a negative steerVis, hence
        the minus sign; the road wheels above use -steerVis in Y. */
     if (wheelSpin) wheelSpin.rotation.z = -steerVis * rack.ratio;
-    if (exteriorWheel) {
-      exteriorWheel.visible = !panels.doorLeft.pivot.visible || !panels.doorRight.pivot.visible;
-      exteriorWheel.userData.wheel.rotation.z = wheelSpin.rotation.z;
+    if (fitted) {
+      if (fitted.wheel && wheelSpin) fitted.wheel.rotation.z = wheelSpin.rotation.z;
+      if (fitted.pose && cockpit) fitted.pose(dt, !braking && !!(throttle || brake), braking);
     }
     /* backing up, the "brake" key is the accelerator */
     if (driverPose && cockpit) driverPose(dt, !braking && !!(throttle || brake), braking);
@@ -3724,6 +3775,7 @@ RC.car = (function () {
     if (tailLamp) tailLamp.material.emissiveIntensity = braking ? tailBase * 3 : tailBase;
     if (updateLights) updateLights();
     if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer);
+    if (fitted && fitted.gauges) fitted.gauges(state.speed, state.rpm, state.odometer);
     syncLights();
     skidUpdate(dt, driving);
     updateParts(dt);
@@ -3752,10 +3804,9 @@ RC.car = (function () {
         return e ? e.state : 'ok';
       }
     },
-    /* The exposed seat follows the sprung body, including pitch and roll. */
+    /* The seated driver follows the sprung body through glass or an open door. */
     exposedCabin: function () {
-      return panels && exterior.visible && root.visible &&
-        (!panels.doorLeft.pivot.visible || !panels.doorRight.pivot.visible) ? exterior : null;
+      return panels && !cockpit && exterior.visible && root.visible ? exterior : null;
     },
     setCockpitView: setCockpitView,
     /* a walker run down: the felt half of the hit (pedestrians.js) */
@@ -3773,6 +3824,8 @@ RC.car = (function () {
       if (mesh !== drivenRoot()) RC.models.wheelDamage.pose(rig);
       return true;
     },
+    /* the bonnet, doors and boot of any car, cut if they were not yet */
+    panels: function (mesh) { return mountsOf(mesh === api.mesh ? root : mesh); },
     /* a car left at speed rolls on by itself until it stands or hits */
     coast: function (mesh, vx, vz) {
       setSkid(atMesh(mesh), { vx: vx, vz: vz, yawRate: 0 });

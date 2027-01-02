@@ -147,7 +147,7 @@ RC.models.sedanParts = (function () {
 
   /* One shared draw behind the openings. Keep the fittings recessed so
      they cannot poke through an intact car's skin. */
-  function interior() {
+  function interior(under) {
     var positions = [], colors = [];
     function box(x, y, z, w, h, d, tint, tilt) {
       var shape = new THREE.BoxGeometry(w, h, d).toNonIndexed();
@@ -160,12 +160,42 @@ RC.models.sedanParts = (function () {
       }
     }
     var dark = 0x191e24, fabric = 0x343942, metal = 0x798089;
+    /* what a fitted cockpit (models/fitted-cabin.js) takes the place of */
+    var shell = { positions: positions, colors: colors }, front = { positions: [], colors: [] };
+    function into(list) { positions = list.positions; colors = list.colors; }
+    function finish(name) {
+      var g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(positions.length / 3 * 2), 2));
+      g.computeVertexNormals();
+      var mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }));
+      mesh.name = name;
+      mesh.receiveShadow = true;
+      /* seen through a hole in the skin: no crash dent is painted on it */
+      mesh.userData.noDent = true;
+      return mesh;
+    }
+    if (under) {
+      /* Engine cover, intake, battery and front crash bar. */
+      box(0, -0.26, -1.44, 1.02, 0.32, 0.94, dark);
+      box(0, -0.36, -1.97, 1.12, 0.12, 0.09, metal);
+      box(0, -0.08, -1.44, 0.53, 0.19, 0.49, fabric);
+      for (var i = 0; i < 4; i++) box(-0.15 + i * 0.10, 0.02, -1.44, 0.04, 0.02, 0.34, metal);
+      box(-0.38, -0.065, -1.39, 0.2, 0.12, 0.3, metal);
+      box(0.38, -0.05, -1.39, 0.19, 0.14, 0.25, dark);
+      box(0.42, 0.03, -1.47, 0.06, 0.03, 0.05, 0xa32620);
+      return finish('engine-block');
+    }
     box(0, -0.44, 0, 1.51, 0.06, 1.75, dark);
+    into(front);
     box(0, -0.04, -0.88, 1.38, 0.23, 0.23, dark);
     box(0, 0.065, -0.86, 1.43, 0.07, 0.29, fabric);
     box(0, 0.015, -0.759, 1.31, 0.012, 0.024, metal);
     box(0, -0.30, -0.04, 0.22, 0.24, 1.2, dark);
+    into(shell);
     box(0, -0.02, 0.84, 1.42, 0.48, 0.16, fabric);
+    into(front);
     [-0.4, 0.4].forEach(function (x) {
       // Recessed rails, cushion and bolsters. The centre of the
       // cushion stays at the original seated height.
@@ -194,27 +224,17 @@ RC.models.sedanParts = (function () {
     rim.dispose();
     box(-0.4, 0.165, -0.6, 0.3, 0.034, 0.028, dark);
     box(-0.4, 0.096, -0.69, 0.068, 0.072, 0.245, dark, -0.64);
-    /* Engine cover, intake, battery and front crash bar. */
-    box(0, -0.26, -1.44, 1.02, 0.32, 0.94, dark);
-    box(0, -0.36, -1.97, 1.12, 0.12, 0.09, metal);
-    box(0, -0.08, -1.44, 0.53, 0.19, 0.49, fabric);
-    for (var i = 0; i < 4; i++) box(-0.15 + i * 0.10, 0.02, -1.44, 0.04, 0.02, 0.34, metal);
-    box(-0.38, -0.065, -1.39, 0.2, 0.12, 0.3, metal);
-    box(0.38, -0.05, -1.39, 0.19, 0.14, 0.25, dark);
-    box(0.42, 0.03, -1.47, 0.06, 0.03, 0.05, 0xa32620);
+    into(shell);
     /* Carpeted luggage well and rear bulkhead. */
     box(0, -0.34, 1.67, 1.02, 0.06, 0.68, fabric);
     box(0, -0.04, 1.46, 1.08, 0.62, 0.1, dark);
     box(0, -0.17, 1.99, 1.02, 0.34, 0.06, dark);
     [-0.51, 0.51].forEach(function (x) { box(x, -0.08, 1.73, 0.06, 0.52, 0.53, dark); });
-    var g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-    g.computeVertexNormals();
-    var mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }));
-    mesh.name = 'sedan-interior';
-    mesh.receiveShadow = true;
-    return mesh;
+    var cabin = finish('sedan-interior');
+    into(front);
+    cabin.add(finish('front-furniture'));
+    cabin.add(interior(true));
+    return cabin;
   }
 
   var fittings = interior();
@@ -320,6 +340,15 @@ RC.models.sedanParts = (function () {
     };
   }
 
+  /* the same seats, wheel and dash in a road car, whose origin is the road */
+  function roadCabin(car) {
+    var cabin = fittings.clone();
+    cabin.position.y = 0.72;
+    cabin.scale.z = car.userData.cabinZ || 1.06;
+    cabin.scale.y = car.userData.roof || 1;
+    return cabin;
+  }
+
   function attachRoad(car) {
     if (attached.has(car)) return attached.get(car);
     var body = car.getObjectByName('body');
@@ -327,12 +356,8 @@ RC.models.sedanParts = (function () {
     var model = body.parent, defs = roadPanels(car), pivots = {};
     /* The saloons and van have the same cabin and axle spacing as the
        player sedan, but their mesh origin is at road level. */
-    if (car.name !== 'ambulance' && car.name !== 'fire-truck') {
-      var cabin = fittings.clone();
-      cabin.position.y = 0.72;
-      cabin.scale.z = car.userData.cabinZ || 1.06;
-      cabin.scale.y = car.userData.roof || 1;
-      model.add(cabin);
+    if (car.name !== 'ambulance' && car.name !== 'fire-truck' && !model.getObjectByName('sedan-interior')) {
+      model.add(roadCabin(car));
     }
     skins(model).forEach(function (mesh) {
       // The atlas is single skinned. The back of a window is visible
@@ -368,5 +393,5 @@ RC.models.sedanParts = (function () {
     return pivots;
   }
 
-  return { attach: attach, attachRoad: attachRoad };
+  return { attach: attach, attachRoad: attachRoad, cabin: roadCabin };
 })();

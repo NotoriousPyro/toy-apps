@@ -23,12 +23,17 @@
  * global.THREE set and no document (textures fall back to plain colors).
  *
  *   terminal()      20 x 15, walls 6 — the Station Fare destination
- *                   building (placed at (30,400)). Light
- *                   walls with window bays, flat roof slab with parapet,
- *                   entrance door, two framed windows, a canopied
- *                   walkway and a TERMINAL sign on -X = the west side,
+ *                   building (placed at (30,400)). Walls with real
+ *                   window openings on the civic-detail bay-5 grid
+ *                   (transparent panes, no painted backing), flat roof
+ *                   slab with parapet, entrance door and two framed
+ *                   windows as real openings on -X = the west side,
  *                   facing the N15-N24 access road and the N24
- *                   turnaround (doorSide '-x'). Canopy in
+ *                   turnaround (doorSide '-x'), a canopied walkway and
+ *                   a TERMINAL sign. The fitted hall
+ *                   (js/models/terminal-fittings.js: desks, seating,
+ *                   signage) hangs inside with its bounds and clear
+ *                   routes in userData.fittings. Canopy in
  *                   userData.canopy, roof overhang in
  *                   userData.overhang. size stays the map-nominal
  *                   {x: 20, z: 15, height: 6}; the roof slab + parapet
@@ -40,10 +45,14 @@
  *                   observation cab with mullions, roof disc, antenna
  *                   with a red beacon. Entrance door on -X (toward the
  *                   terminal and apron; honest derivation — the docs do
- *                   not pin the tower door side; doorSide '-x'). size
- *                   stays the map-nominal {x: 6, z: 6, height: 12};
- *                   the cab floor ring and cab (r=3.2) and roof disc
- *                   (r=3.5) exceed the nominal shaft, documented as
+ *                   not pin the tower door side; doorSide '-x'). The
+ *                   furnished cabin (js/models/tower-cabin.js: console,
+ *                   instruments, chair facing the runway) sits inside
+ *                   the cab with its bounds and the clear shaft
+ *                   opening in userData.cabin. size stays the
+ *                   map-nominal {x: 6, z: 6, height: 12}; the cab
+ *                   floor ring and cab (r=3.2) and roof disc (r=3.5)
+ *                   exceed the nominal shaft, documented as
  *                   userData.overhang = {cab: 0.2, roof: 0.5}.
  *   propPlane()     one small parked prop plane (parked at
  *                   (-70,480) on the runway strip, which runs along X).
@@ -140,45 +149,6 @@
     return t;
   }
 
-  /* Wall material with a tiling window grid (same pattern as the other
-   * building files). Falls back to a plain color without a document. */
-  function facadeMat(faceW, faceH, wallCss, opts) {
-    opts = opts || {};
-    var bay = opts.bay || 3.5;
-    var cv = makeCanvas(64, 64, function (g, w, h) {
-      g.fillStyle = wallCss;
-      g.fillRect(0, 0, w, h);
-      g.fillStyle = 'rgba(0,0,0,0.08)';
-      g.fillRect(0, h - 4, w, 4);
-      g.fillStyle = opts.frameCss || 'rgba(255,255,255,0.35)';
-      g.fillRect(12, 8, 40, 44);
-      g.fillStyle = opts.glassCss || '#3a4a5a';
-      g.fillRect(16, 12, 32, 36);
-      g.fillStyle = 'rgba(255,255,255,0.22)';
-      g.fillRect(16, 12, 32, 6);
-    });
-    if (!cv) return mat(wallCss, 0.8);
-    var t = texFrom(cv);
-    t.wrapS = THREE.RepeatWrapping;
-    t.wrapT = THREE.RepeatWrapping;
-    t.repeat.set(Math.max(1, Math.round(faceW / bay)), Math.max(1, Math.round(faceH / bay)));
-    return new THREE.MeshStandardMaterial({ map: t, roughness: 0.8, metalness: 0.02 });
-  }
-
-  /* Building box: the four walls get the window facade, top and bottom
-   * stay plain. Material order is +x, -x, +y, -y, +z, -z. */
-  function buildingBox(w, h, d, wallCss, opts) {
-    var sideX = facadeMat(d, h, wallCss, opts);
-    var sideZ = facadeMat(w, h, wallCss, opts);
-    var plain = mat(wallCss, 0.8);
-    var m = prep(new THREE.Mesh(
-      new THREE.BoxGeometry(w, h, d),
-      [sideX, sideX, plain, plain, sideZ, sideZ]
-    ));
-    m.position.y = h / 2;
-    return m;
-  }
-
   /* Sign board material: canvas text on a colored board. */
   function signMat(text, bgCss, fgCss) {
     var cv = makeCanvas(256, 64, function (g, w, h) {
@@ -208,20 +178,56 @@
     return box(t, h, w, mat(css, 0.5), (side === '+x' ? 1 : -1) * (faceW / 2 + t / 2), 0, off);
   }
 
-  /* Framed window on a face: light frame slab with a dark pane. */
-  function windowPane(w, h, side, faceW, faceD, off, yBase, frameCss) {
-    var g = new THREE.Group();
-    var t1 = 0.08;
-    var t2 = 0.14;
-    function slab(ww, hh, tt, css, out) {
-      if (side === '+z' || side === '-z') {
-        return box(ww, hh, tt, mat(css, 0.4), off || 0, yBase, (side === '+z' ? 1 : -1) * (faceD / 2 + out));
-      }
-      return box(tt, hh, ww, mat(css, 0.4), (side === '+x' ? 1 : -1) * (faceW / 2 + out), yBase, off || 0);
-    }
-    g.add(slab(w + 0.24, h + 0.24, t1, frameCss || '#f0ece0', t1 / 2));
-    g.add(slab(w, h, t2, '#3a4a5a', t1 + t2 / 2 - 0.02));
-    return g;
+  /* Axis-aligned boxes merged into one mesh — one draw call for a whole
+   * wall of segments; normals from three's own box geometry. */
+  function mergeBoxes(list, material) {
+    var pos = [], nor = [];
+    list.forEach(function (b) {
+      var geo = new THREE.BoxGeometry(b.w, b.h, b.d).toNonIndexed();
+      geo.translate(b.x, b.y, b.z);
+      pos.push.apply(pos, geo.attributes.position.array);
+      nor.push.apply(nor, geo.attributes.normal.array);
+      geo.dispose();
+    });
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    var m = new THREE.Mesh(geo, material);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    return m;
+  }
+
+  /* The west windows' transparent panes, standing in their openings on
+   * the same plane the civic-detail panes use on the other faces (5 cm
+   * proud of the outer wall). Named 'window-glass' and carrying UVs:
+   * building-damage.js reads these as breakable panes by itself.
+   * Glass neither casts nor receives shadows. */
+  function westPanes(W) {
+    var pos = [], nor = [], uv = [];
+    [-5, 5].forEach(function (z) {
+      /* normal -X: right = +Z, up = +Y, so cross(right, up) = -X */
+      var x = -W / 2 - 0.05, hw = 1.2, hh = 0.8, cy = 2.0;
+      [[cy - hh, z - hw, 0, 0], [cy - hh, z + hw, 1, 0], [cy + hh, z + hw, 1, 1],
+       [cy - hh, z - hw, 0, 0], [cy + hh, z + hw, 1, 1], [cy + hh, z - hw, 0, 1]]
+        .forEach(function (p) {
+          pos.push(x, p[0], p[1]);
+          nor.push(-1, 0, 0);
+          uv.push(p[2], p[3]);
+        });
+    });
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    var m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+      color: '#a8c4d8', roughness: 0.08, metalness: 0.35,
+      transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide
+    }));
+    m.name = 'window-glass';
+    m.castShadow = false;
+    m.receiveShadow = false;
+    return m;
   }
 
   /* cancels the green of the grass on edges seen from below */
@@ -255,20 +261,74 @@
 
   function terminal() {
     var g = new THREE.Group();
-    var W = 20, D = 15, H = 6;           /* 20x15, height 6 */
-    g.add(buildingBox(W, H, D, '#d9d5c8', { bay: 5 }));
-    /* flat roof slab with a small overhang, plus a parapet ring —
-       cap slabs: they sit on the walls/slab and must not cast */
-    g.add(cap(box(W + 0.6, 0.3, D + 0.6, mat('#9a968c', 0.8), 0, H, 0)));
+    var W = 20, D = 15, H = 6, T = 0.3;  /* 20x15, height 6, walls 0.3 */
+    /* Walls with real openings instead of the painted facade and its
+       opaque backing. The ribbon windows sit on the civic-detail bay-5
+       grid, whose window units ring these holes from outside: panes
+       2.5 x 3.375, centres y 3.1875, on the north, east and south
+       faces. The west face keeps the door and the two framed windows
+       as real openings with transparent panes, so the fitted hall
+       shows through the windows from the pavement. */
+    var wall = [], frame = [];
+    function seg(list, w, h, d, x, yBase, z) {
+      list.push({ w: w, h: h, d: d, x: x, y: yBase + h / 2, z: z });
+    }
+    /* north and south faces: ribbon openings at x -7.5, -2.5, 2.5, 7.5 */
+    [-1, 1].forEach(function (s) {
+      var z = s * (D / 2 - T / 2);
+      seg(wall, W, 1.5, T, 0, 0, z);                  /* sill band */
+      seg(wall, W, H - 4.875, T, 0, 4.875, z);        /* head band */
+      [[-10, -8.75], [-6.25, -3.75], [-1.25, 1.25], [3.75, 6.25], [8.75, 10]]
+        .forEach(function (p) {
+          seg(wall, p[1] - p[0], 3.375, T, (p[0] + p[1]) / 2, 1.5, z);
+        });
+    });
+    /* east face: ribbon openings at z -5, 0, 5 */
+    (function () {
+      var x = W / 2 - T / 2;
+      seg(wall, T, 1.5, D, x, 0, 0);
+      seg(wall, T, H - 4.875, D, x, 4.875, 0);
+      [[-7.5, -6.25], [-3.75, -1.25], [1.25, 3.75], [6.25, 7.5]]
+        .forEach(function (p) {
+          seg(wall, T, 3.375, p[1] - p[0], x, 1.5, (p[0] + p[1]) / 2);
+        });
+    })();
+    /* west face: the door (z +/-1.2, up to 2.8) and the two windows
+       (z +/-5, 2.4 wide, y 1.2..2.8) as real openings, framed */
+    (function () {
+      var x = -W / 2 + T / 2;
+      [[-7.5, -6.2], [-3.8, -1.2], [1.2, 3.8], [6.2, 7.5]].forEach(function (p) {
+        seg(wall, T, H, p[1] - p[0], x, 0, (p[0] + p[1]) / 2);
+      });
+      [-5, 5].forEach(function (z) {
+        seg(wall, T, 1.2, 2.4, x, 0, z);                 /* under the window */
+        seg(wall, T, H - 2.8, 2.4, x, 2.8, z);           /* over the window */
+        seg(frame, T + 0.04, 1.6, 0.12, x, 1.2, z - 1.26);
+        seg(frame, T + 0.04, 1.6, 0.12, x, 1.2, z + 1.26);
+        seg(frame, T + 0.04, 0.12, 2.64, x, 2.8, z);
+        seg(frame, T + 0.04, 0.1, 2.64, x, 1.1, z);
+      });
+      seg(wall, T, H - 2.8, 2.4, x, 2.8, 0);             /* over the door */
+      seg(frame, T + 0.04, 2.8, 0.12, x, 0, -1.26);
+      seg(frame, T + 0.04, 2.8, 0.12, x, 0, 1.26);
+      seg(frame, T + 0.04, 0.12, 2.64, x, 2.8, 0);
+    })();
+    g.add(mergeBoxes(wall, mat('#d9d5c8', 0.8)));
+    g.add(mergeBoxes(frame, mat('#f0ece0', 0.5)));
+    g.add(westPanes(W));
+    /* flat roof slab with a small overhang, plus a parapet ring. The
+       slab CASTS (unlike the thin caps): with real window openings the
+       sun would otherwise pour through them and flood the hall floor —
+       a roof shadows its interior. The parapet ring stays a cap. */
+    g.add(box(W + 0.6, 0.3, D + 0.6, mat('#9a968c', 0.8), 0, H, 0));
     g.add(cap(box(W + 0.6, 0.5, 0.25, mat('#8a867c', 0.8), 0, H + 0.3, D / 2 + 0.175)));
     g.add(cap(box(W + 0.6, 0.5, 0.25, mat('#8a867c', 0.8), 0, H + 0.3, -D / 2 - 0.175)));
     g.add(cap(box(0.25, 0.5, D + 0.6, mat('#8a867c', 0.8), W / 2 + 0.175, H + 0.3, 0)));
     g.add(cap(box(0.25, 0.5, D + 0.6, mat('#8a867c', 0.8), -W / 2 - 0.175, H + 0.3, 0)));
     /* entrance on -X = the west side, facing the N15-N24 access road
-       and the N24 turnaround */
-    g.add(door(2.4, 2.8, '#44546a', '-x', W, D, 0));
-    g.add(windowPane(2.4, 1.6, '-x', W, D, -5, 1.2, '#f0ece0'));
-    g.add(windowPane(2.4, 1.6, '-x', W, D, 5, 1.2, '#f0ece0'));
+       and the N24 turnaround: the door slab stands in its opening (the
+       access work works the door controls) */
+    g.add(box(T - 0.04, 2.8, 2.4, mat('#44546a', 0.5), -W / 2 + T / 2, 0, 0));
     /* canopied walkway over the entrance, projecting 2.2 m west */
     var cd = 2.2;
     g.add(cap(box(cd, 0.18, 5, mat('#b8b4a8', 0.7), -W / 2 - cd / 2, 3.4, 0)));
@@ -290,6 +350,19 @@
        parapet (0.5) rise 0.8 m above the nominal 6 m walls */
     g.userData.overhang = { roof: 0.3, y: 0.8 };
     neutralUndersides(g);
+    /* the fitted hall (js/models/terminal-fittings.js): check-in desks,
+       seating, departure signage, and the furniture bounds and clear
+       routes the access work walks against. Installed after the
+       undersides pass: the grass-bounce tint is for outdoor edges, not
+       for furniture inside a hall. */
+    if (models.terminalFittings) {
+      var fit = models.terminalFittings.build({ w: W, d: D, h: H });
+      if (fit) {
+        g.add(fit.group);
+        g.userData.fittings = { colliders: fit.colliders, route: fit.route,
+          gate: fit.gate, door: fit.door };
+      }
+    }
     return g;
   }
 
@@ -312,7 +385,8 @@
     var g = new THREE.Group();
     var glass = new THREE.MeshStandardMaterial({
       color: '#5a7a9a', roughness: 0.1, metalness: 0.5,
-      transparent: true, opacity: 0.65,
+      /* clear enough to see the furnished cabin inside (tower-cabin.js) */
+      transparent: true, opacity: 0.42,
       emissive: '#ffcf9a', emissiveIntensity: 0
     });
     g.add(cyl(3, 9, mat('#d9d5c8', 0.8), 0, 0, 0, 20));          /* shaft, r=3 */
@@ -347,7 +421,8 @@
     function nightGlow() {
       var on = towerNight();
       beaconMat.emissiveIntensity = on ? 1.5 : 0.25;
-      glass.emissiveIntensity = on ? 0.4 : 0;
+      /* a faint warm glow only: the cabin inside must still read */
+      glass.emissiveIntensity = on ? 0.22 : 0;
     }
     nightGlow();
     beacon.onBeforeRender = nightGlow;
@@ -370,6 +445,19 @@
        r=3.2 and the roof disc r=3.5, documented here, not in size */
     done.userData.size = { x: 6, z: 6, height: 12 };
     done.userData.overhang = { cab: 0.2, roof: 0.5, y: 1.66 };   /* y: mast and beacon */
+    /* the furnished cabin (js/models/tower-cabin.js): console,
+       instruments and chair inside the glazed cab, facing the runway;
+       the middle disc stays clear for the floor opening up the shaft
+       (the access work cuts it). Installed after finish(), so the
+       bounds are in the frame the world sees. */
+    if (models.towerCabin) {
+      var cabin = models.towerCabin.build({ r: 3.2, floorY: 9.25 });
+      if (cabin) {
+        done.add(cabin.group);
+        done.userData.cabin = { colliders: cabin.colliders,
+          shaftOpening: cabin.shaftOpening, floorY: 9.25, radius: 3.2 };
+      }
+    }
     return done;
   }
 

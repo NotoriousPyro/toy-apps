@@ -177,6 +177,19 @@ RC.models.loot = (function () {
     });
   }
 
+  function buildCamera() {
+    return model('camera', function (box, disc) {
+      box(130, 82, 55, black, 0, 41, 0);
+      box(44, 22, 40, graphite, -10, 93, -4);
+      box(30, 90, 62, 0x1d2024, 50, 45, 0);
+      disc(34, 34, graphite, -12, 40, 43, front);
+      disc(29, 10, silver, -12, 40, 62, front);
+      disc(21, 4, 0x1c3a55, -12, 40, 68, front);
+      disc(9, 8, silver, 44, 86, 6);
+      box(26, 5, 14, silver, -44, 84, 0);
+    });
+  }
+
   function buildWristwatch() {
     return model('wristwatch', function (box, disc) {
       var leather = 0x5a3a22, steel = 0xc8cdd2, dial = 0xf2ecdc;
@@ -221,7 +234,7 @@ RC.models.loot = (function () {
   var templates = {
     jewellery: buildJewellery(), cash: buildCash(), tv: buildTv(),
     electronics: buildElectronics(), laptop: buildLaptop(),
-    wristwatch: buildWristwatch(), necklace: buildNecklace()
+    wristwatch: buildWristwatch(), necklace: buildNecklace(), camera: buildCamera()
   };
   function shared(name) { return templates[name].clone(); }
 
@@ -232,9 +245,10 @@ RC.models.loot = (function () {
   function laptop() { return shared('laptop'); }
   function wristwatch() { return shared('wristwatch'); }
   function necklace() { return shared('necklace'); }
+  function camera() { return shared('camera'); }
 
   return {
     jewellery: jewellery, cash: cash, tv: tv, electronics: electronics,
-    laptop: laptop, wristwatch: wristwatch, necklace: necklace
+    laptop: laptop, wristwatch: wristwatch, necklace: necklace, camera: camera
   };
 })();

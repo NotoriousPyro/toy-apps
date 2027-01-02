@@ -116,9 +116,11 @@ RC.models.distantRooms = (function () {
 
   /* Light on the parts, and which rooms have a lamp on tonight. Heights are
      above the floor of the storey, which lies at y in the house. */
-  function lit(parts, rooms, y, random) {
+  /* the slow part, so it can be left and taken up between any two pieces */
+  function* lit(parts, rooms, y, random) {
     rooms.forEach(function (r) { r.on = !random || random() < LIT; });
-    parts.forEach(function (p) {
+    for (var n = 0; n < parts.length; n++) {
+      var p = parts[n];
       RC.models.interiors.light(p, rooms);
       for (var i = 0; i < p.pos.length; i += 3) {
         /* never black: a curtain's back has the street's light on it */
@@ -131,7 +133,8 @@ RC.models.distantRooms = (function () {
         }
         p.pos[i + 1] += y;
       }
-    });
+      yield;
+    }
     return parts;
   }
 
@@ -149,7 +152,7 @@ RC.models.distantRooms = (function () {
   }
 
   /* One storey of a street house, from the parts of its real rooms. */
-  function storey(plan, k) {
+  function* storey(plan, k) {
     var X = plan.outline[1][0], Z = plan.front.z, s = workshop();
     var up = RC.models.upperRooms.build(plan, k, function (x, y, z, w, h, d, css, round) {
       /* nobody sees the seams of the boards, or what lies in the facade */
@@ -175,11 +178,11 @@ RC.models.distantRooms = (function () {
       var side = Math.abs(w[0]) > X - 0.01, nx = side ? Math.sign(w[0]) : 0, nz = side ? 0 : Math.sign(w[1]);
       opening(RC.models.interiors.roomAt(rooms, w[0], w[1]), w[0], w[1], w[2] / 3, w[3], w[4], nx, nz);
     });
-    return lit(s.parts, rooms, data.floorY);
+    return yield* lit(s.parts, rooms, data.floorY);
   }
 
   /* A room under the roof, or the garage: what the pane shows of it. */
-  function loft(o, random) {
+  function* loft(o, random) {
     var s = workshop(), z1 = o.z - 0.1, z0 = o.z - o.d, w = o.w, mid = (z0 + z1) / 2, d = z1 - z0;
     var wall = { css: o.garage ? '#cfc9bd' : '#ddd3bf' }, wood = { css: '#8d6a48' };
     s.box(w, 0.04, d, o.x, -0.04, mid, { css: o.garage ? '#8e8a83' : '#a47a52' });
@@ -200,7 +203,7 @@ RC.models.distantRooms = (function () {
     var r = room(o.x - w / 2, z0, o.x + w / 2, z1);
     r.lamps.push({ p: [o.x, o.h - 0.15, mid], power: 0.6 });
     opening(r, o.x, o.z, o.win[0], o.win[1], o.win[2], 0, 1);
-    return lit(s.parts, [r], o.y, random);
+    return yield* lit(s.parts, [r], o.y, random);
   }
 
   function shape(parts) {
@@ -220,7 +223,7 @@ RC.models.distantRooms = (function () {
     return geo;
   }
 
-  function shapes(kind, plan, lofts) {
+  function* shapes(kind, plan, lofts) {
     var seed = 5;
     for (var i = 0; i < kind.length; i++) seed = (seed * 31 + kind.charCodeAt(i)) % 2147483647;
     function random() { seed = seed * 16807 % 2147483647; return seed / 2147483647; }
@@ -235,9 +238,9 @@ RC.models.distantRooms = (function () {
     /* Match the lamps in furnished rooms. Only garages and dormers have
        their own lighting and no detailed replacement. Keep their indices
        between the two floors so any combination is one draw range. */
-    var ground = lit(s.parts, rooms, plan.floorY), extra = [];
-    for (var k = 1; plan.stairs && k < plan.stairs.levels.length; k++) upper = upper.concat(storey(plan, k));
-    (lofts || []).forEach(function (o) { extra = extra.concat(loft(o, random)); });
+    var ground = yield* lit(s.parts, rooms, plan.floorY), extra = [];
+    for (var k = 1; plan.stairs && k < plan.stairs.levels.length; k++) upper = upper.concat(yield* storey(plan, k));
+    for (var j = 0; lofts && j < lofts.length; j++) extra = extra.concat(yield* loft(lofts[j], random));
     var geo = shape(ground.concat(extra, upper)), count = 0;
     function group(parts, index) {
       var start = count;
@@ -250,7 +253,8 @@ RC.models.distantRooms = (function () {
     return geo;
   }
 
-  function create(kind, plan, lofts) {
+  /* one house's rooms, made a step at a time: returns the mesh */
+  function* job(kind, plan, lofts) {
     var interiors = RC.models.interiors;
     if (!material) {
       material = new THREE.MeshBasicMaterial({ vertexColors: true });
@@ -260,7 +264,7 @@ RC.models.distantRooms = (function () {
           shader.vertexShader.replace('#include <color_vertex>', 'vColor = mix(color, lampTint, nightMix);');
       };
     }
-    made[kind] = made[kind] || shapes(kind, plan, lofts);
+    if (!made[kind]) made[kind] = yield* shapes(kind, plan, lofts);
     /* the shapes are shared, what is drawn of them is each house's own */
     var geo = new THREE.BufferGeometry(), of = made[kind];
     Object.keys(of.attributes).forEach(function (name) { geo.setAttribute(name, of.attributes[name]); });
@@ -284,5 +288,15 @@ RC.models.distantRooms = (function () {
     return mesh;
   }
 
-  return { create: create };
+  /* all at once */
+  function create(kind, plan, lofts) {
+    var work = job(kind, plan, lofts), step;
+    do step = work.next(); while (!step.done);
+    return step.value;
+  }
+
+  /* shapes that no other house will ask for */
+  function forget(kind) { delete made[kind]; }
+
+  return { create: create, job: job, forget: forget };
 })();

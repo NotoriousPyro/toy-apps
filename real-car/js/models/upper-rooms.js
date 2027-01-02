@@ -471,6 +471,7 @@
     });
     g.add(UF.bakeGroup(fixed.parts, data.rooms, H, null, true));
     g.add(UF.bakeGroup(floors.planks.parts.concat(floors.tiles.parts), data.rooms, H, null, true));
+    if (window.RC.upperLoot) window.RC.upperLoot.place(g);
     return g;
   }
 

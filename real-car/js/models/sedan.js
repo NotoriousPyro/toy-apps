@@ -198,14 +198,14 @@
     var materials = {
       paint: standard({
         color: options.color === undefined ? 0x9e2a2b : options.color,
-        roughness: 0.32,
-        metalness: 0.28
+        roughness: 0.26,
+        metalness: 0.12
       }),
       dark: standard({ color: 0x202326, roughness: 0.72, metalness: 0.18 }),
       glass: standard({
-        color: 0x182a38,
-        roughness: 0.16,
-        metalness: 0.35,
+        color: 0x1e3242,
+        roughness: 0.1,
+        metalness: 0.3,
         side: THREE.DoubleSide,
         flatShading: true
       }),
@@ -491,9 +491,9 @@
       shader.fragmentShader
         .replace('#include <map_fragment>',
           '#include <map_fragment>\n\tfloat lampD = lampDist();\n' +
-          /* Fade the scanned crease out of the paint below the doors. */
-          '\tfloat panel = smoothstep(0.75, 0.82, abs(vLampPos.x)) * (1.0 - smoothstep(0.84, 0.99, abs(vLampPos.z)));\n' +
-          '\tpanel *= 1.0 - smoothstep(0.045, 0.16, abs(vLampPos.y + 0.235));\n' +
+          /* The scan's flanks carry blotches: plain paint from sill to window. */
+          '\tfloat panel = smoothstep(0.70, 0.78, abs(vLampPos.x)) * (1.0 - smoothstep(1.55, 1.85, abs(vLampPos.z)));\n' +
+          '\tpanel *= 1.0 - smoothstep(0.20, 0.32, vLampPos.y);\n' +
           '\tfloat arch = length(vLampPos.yz - vec2(-0.445, -1.267));\n' +
           '\tpanel = max(panel, smoothstep(0.74, 0.82, abs(vLampPos.x)) * (1.0 - smoothstep(0.46, 0.64, arch)));\n' +
           '\tdiffuseColor.rgb = mix(diffuseColor.rgb, diffuse * 0.72, panel);\n' +
@@ -818,7 +818,10 @@
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <output_fragment>', reflection +
         'float rim = 1.0 - smoothstep(0.0, 0.32, abs(ray.y - 0.16));\n' +
-        'outgoingLight = mix(outgoingLight * (0.60 + 0.34 * ray.y), env, coat + 0.052 * rim * smoothstep(-0.18, 0.12, vLampPos.y));\n' +
+        /* The roof, hood and boot catch the sky face-on too, as the other
+           cars' paint does; the flanks and the glass are left as they were. */
+        'float shine = 0.1 * smoothstep(0.0, 0.3, ray.y);\n' +
+        'outgoingLight = mix(outgoingLight * (0.60 + 0.34 * ray.y), env, coat + shine + 0.052 * rim * smoothstep(-0.18, 0.12, vLampPos.y));\n' +
         '#include <output_fragment>')
       /* Filmic tone mapping washes bright reds toward white. Set the lens
          colour after it, retaining the existing idle/brake emissive signal. */
@@ -1013,6 +1016,46 @@
     });
   }
 
+  /* The scan's flanks are wavy, and the paint's reflection of road and sky
+   * draws every wave as a dent. A door skin has one profile from sill to
+   * window and one sweep from nose to tail, so give each side exactly that:
+   * the lean from the height alone, the plan curve from the length alone.
+   * Where the skin turns over into bonnet or roof it keeps its own. */
+  function fairFlanks(points, normals) {
+    function profile(axis, part, step) {
+      var bins = {};
+      points.forEach(function (p, i) {
+        var n = normals[i];
+        if (Math.abs(p[0]) < 0.6 || n[0] * Math.sign(p[0]) < 0.65) return;
+        var k = Math.floor(p[axis] / step), b = bins[k] = bins[k] || { sum: 0, count: 0 };
+        b.sum += n[part];
+        b.count++;
+      });
+      function mean(k) { return bins[k] && bins[k].sum / bins[k].count; }
+      return function (at, own) {
+        /* over three bins either way, nearer ones count for more */
+        var t = at / step - 0.5, sum = 0, weight = 0;
+        for (var k = Math.floor(t) - 2; k <= Math.floor(t) + 3; k++) {
+          if (!bins[k]) continue;
+          var w = Math.max(0, 3 - Math.abs(k - t));
+          sum += mean(k) * w;
+          weight += w;
+        }
+        return weight ? sum / weight : own;
+      };
+    }
+    var lean = profile(1, 1, 0.08), sweep = profile(2, 2, 0.2);
+    return normals.map(function (n, i) {
+      var p = points[i], side = Math.sign(p[0]);
+      var w = THREE.MathUtils.smoothstep(Math.abs(p[0]), 0.6, 0.73) *
+        THREE.MathUtils.smoothstep(n[0] * side, 0.45, 0.8);
+      if (!w) return n;
+      var y = lean(p[1], n[1]), z = sweep(p[2], n[2]);
+      var x = side * Math.sqrt(Math.max(0.1, 1 - y * y - z * z));
+      return vnorm([n[0] + (x - n[0]) * w, n[1] + (y - n[1]) * w, n[2] + (z - n[2]) * w]);
+    });
+  }
+
   function smoothPaintNormals(model) {
     var meshes = [];
     /* body and lamps together: they are one skin, a seam would show */
@@ -1122,6 +1165,7 @@
       }
       return wsum > 0 ? vnorm(acc) : e.n;
     });
+    out = fairFlanks(uniq.map(function (e) { return e.p; }), out);
     uniq.forEach(function (e, ui) {
       e.idx.forEach(function (at) { at[0].setXYZ(at[1], out[ui][0], out[ui][1], out[ui][2]); });
     });
@@ -1256,10 +1300,151 @@
     }
   }
 
+  /* The scan's glass and trim meet the paint along its triangles: teeth at the
+   * foot of the side windows and ragged windscreen posts. Cut the window
+   * mesh along a straight belt line, give what is below it to the paint, and
+   * stand a straight painted post beside the windscreen. In the skin's
+   * coordinates: */
+  var BELT = 0.237;                /* foot of the windows */
+  var POST = [                     /* a windscreen post, foot and head */
+    [0.65, 0.23, -0.9], [0.48, 0.61, -0.255]
+  ];
+  var POST_RADIUS = 0.032;
+  var windowCuts = null;
+
+  function cutWindows(glass, paint) {
+    function read(geo) {
+      var a = geo.attributes, index = geo.index, list = [];
+      for (var i = 0, n = index ? index.count : a.position.count; i < n; i++) {
+        var v = index ? index.getX(i) : i;
+        list.push([a.position.getX(v), a.position.getY(v), a.position.getZ(v),
+          a.normal.getX(v), a.normal.getY(v), a.normal.getZ(v), a.uv.getX(v), a.uv.getY(v)]);
+      }
+      return list;
+    }
+    /* the part of a polygon where d >= 0; the rest goes to `others` */
+    function cut(poly, d, others) {
+      var inside = [], rest = [];
+      poly.forEach(function (b, i) {
+        var a = poly[(i + poly.length - 1) % poly.length], da = d(a), db = d(b);
+        if (da * db < 0) {
+          var t = da / (da - db);
+          var m = a.map(function (v, k) { return v + t * (b[k] - v); });
+          inside.push(m);
+          rest.push(m);
+        }
+        if (db >= 0) inside.push(b);
+        if (db <= 0) rest.push(b);
+      });
+      if (rest.length >= 3 && rest.some(function (p) { return d(p) < 0; })) others.push(rest);
+      return inside.some(function (p) { return d(p) > 0; }) ? inside : [];
+    }
+    var kept = read(glass), polys = [], painted = [];
+    for (var t = 0; t < kept.length; t += 3) polys.push(kept.slice(t, t + 3));
+    [-1, 1].forEach(function (side) {
+      function flank(p) { return side * p[0] - 0.52; }
+      var left = [];
+      polys.forEach(function (poly) {
+        var part = cut(poly, flank, left);
+        if (part.length) part = cut(part, function (p) { return BELT - p[1]; }, left);
+        if (part.length) painted.push(part);
+      });
+      polys = left;
+    });
+    /* a straight post each side of the windscreen */
+    var posts = [];
+    [-1, 1].forEach(function (side) {
+      var foot = new THREE.Vector3(side * POST[0][0], POST[0][1], POST[0][2]);
+      var along = new THREE.Vector3(side * POST[1][0], POST[1][1], POST[1][2]).sub(foot);
+      var bar = new THREE.CylinderGeometry(POST_RADIUS, POST_RADIUS, along.length(), 10)
+        .toNonIndexed();
+      bar.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(
+        new THREE.Vector3(0, 1, 0), along.clone().normalize()));
+      bar.translate(foot.x + along.x / 2, foot.y + along.y / 2, foot.z + along.z / 2);
+      posts = posts.concat(read(bar));
+      bar.dispose();
+    });
+    function fan(list) {
+      var out = [];
+      list.forEach(function (poly) {
+        for (var i = 2; i < poly.length; i++) out.push(poly[0], poly[i - 1], poly[i]);
+      });
+      return out;
+    }
+    function build(list) {
+      var geo = new THREE.BufferGeometry();
+      [['position', 0, 3], ['normal', 3, 3], ['uv', 6, 2]].forEach(function (a) {
+        var array = [];
+        list.forEach(function (v) { for (var i = 0; i < a[2]; i++) array.push(v[a[1] + i]); });
+        geo.setAttribute(a[0], new THREE.Float32BufferAttribute(array, a[2]));
+      });
+      return geo;
+    }
+    /* what moves to the paint takes the colour of a plain bit of door */
+    var skin = read(paint), plain = skin[0], near = Infinity;
+    skin.forEach(function (v) {
+      var far = Math.pow(Math.abs(v[0]) - 0.78, 2) + v[1] * v[1] + v[2] * v[2];
+      if (far < near) { near = far; plain = v; }
+    });
+    var moved = fan(painted).concat(posts).map(function (v) { return v.slice(0, 6).concat(plain[6], plain[7]); });
+    return { glass: build(fan(polys)), paint: build(skin.concat(moved)) };
+  }
+
+  /* The windscreen's foot is as ragged where it meets the bonnet. As on the
+   * road, a black plastic cowl lies over the join. Across the car: x, then
+   * [y, z] of its front edge, its ridge and its back edge, on the skin. */
+  var COWL = [
+    [0, [0.228, -1.09], [0.258, -1.02], [0.285, -0.94]],
+    [0.2, [0.228, -1.09], [0.255, -1.02], [0.280, -0.94]],
+    [0.4, [0.218, -1.10], [0.236, -1.03], [0.270, -0.94]],
+    [0.55, [0.200, -1.07], [0.232, -0.98], [0.262, -0.88]],
+    [0.67, [0.205, -0.96], [0.237, -0.89], [0.250, -0.84]]
+  ];
+  var cowlGeometry = null;
+
+  function cowl(paint) {
+    if (!cowlGeometry) {
+      var across = COWL.slice(1).reverse().map(function (c) {
+        return [-c[0], c[1], c[2], c[3]];
+      }).concat(COWL);
+      var at = [];
+      var point = function (i, j) { at.push(across[i][0], across[i][j][0], across[i][j][1]); };
+      for (var i = 0; i + 1 < across.length; i++) {
+        for (var j = 1; j < 3; j++) {
+          point(i, j); point(i, j + 1); point(i + 1, j + 1);
+          point(i, j); point(i + 1, j + 1); point(i + 1, j);
+        }
+      }
+      cowlGeometry = new THREE.BufferGeometry();
+      cowlGeometry.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
+      cowlGeometry.computeVertexNormals();
+    }
+    var mesh = new THREE.Mesh(cowlGeometry, standard({ color: 0x08090a, roughness: 0.85 }));
+    mesh.name = 'cowl';
+    mesh.position.copy(paint.position);
+    mesh.castShadow = mesh.receiveShadow = true;
+    paint.parent.add(mesh);
+  }
+
+  function cleanWindows(model) {
+    var glass, paint;
+    model.traverse(function (o) {
+      if (o.isMesh && o.name === 'body') glass = o;
+      if (o.isMesh && o.name === 'body-paint') paint = o;
+    });
+    if (!glass || !paint) return;
+    windowCuts = windowCuts || cutWindows(glass.geometry, paint.geometry);
+    /* a copy each: the lamp and normal passes write into it */
+    glass.geometry = windowCuts.glass.clone();
+    paint.geometry = windowCuts.paint.clone();
+    cowl(paint);
+  }
+
   function packedSedan(options) {
     options = options || {};
     var color = options.color === undefined ? 0x9e2a2b : options.color;
     var model = RC.assets.buildModel('sedan', {});
+    cleanWindows(model);
     /* Per-instance paint: the prep-split body-paint mesh carries the body
      * panels (colormap texels neutralized to gray at prep time), so the
      * requested color multiplies them with the photo shading preserved.
@@ -1269,9 +1454,15 @@
     model.traverse(function (o) {
       if (o.isMesh && o.name === 'body-paint') {
         o.material.color.set(color);
+        o.material.roughness = 0.3;    /* a tight sun highlight, not chalk */
         mendBumper(o);
       }
-      if (o.isMesh && o.name === 'body') o.material.onBeforeCompile = playerGlass;
+      if (o.isMesh && o.name === 'body') {
+        o.material.onBeforeCompile = playerGlass;
+        /* see-through glass always, not only when somebody is inside:
+           the cabin fittings show through the pane */
+        if (RC.models.vehicleGlass) RC.models.vehicleGlass.apply(o.material, 'position');
+      }
     });
     /* The packed body carries taillight faces of its own (split out at
      * prep time so traffic brake lights work). They are part of the body
@@ -1469,4 +1660,7 @@
   /* Shared with vehicles.js: the same refinement for traffic and parked
    * sedans, applied at build time so parked-car merging carries it. */
   sedan.refineSharedLamps = refineSharedLamps;
+  /* the painted windscreen post of each side, foot and head at +x */
+  sedan.windscreenPost = { ends: POST, radius: POST_RADIUS };
+  sedan.fairFlanks = fairFlanks;
 }());

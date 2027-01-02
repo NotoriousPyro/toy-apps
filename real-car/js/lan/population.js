@@ -18,6 +18,7 @@ RC.lanPopulation = (function () {
   var MOODS = ['', 'investigate', 'chase', 'search'], VIEW = 53;
   var elapsed = 0, tick = 0, serial = 0, incoming = null, town = null, trail = {};
   var walkersSeen = {};
+  var JOINTS = ['spine', 'armL', 'armR', 'elbowL', 'elbowR', 'legL', 'legR', 'kneeL', 'kneeR'];
 
   function guest() { return !!(RC.lan && RC.lan.role === 'guest' && RC.lan.id); }
   function host() { return !!(RC.lan && RC.lan.role === 'host'); }
@@ -63,6 +64,16 @@ RC.lanPopulation = (function () {
 
   function netId(o) { return o.net || (o.net = ++serial); }
 
+  /* how he stands: height in cm, gun drawn, then each joint's turn */
+  function stance(cop) {
+    var out = [Math.round(cop.root.position.y * 100), cop.gun ? 1 : 0];
+    JOINTS.forEach(function (name) {
+      var r = cop.rig[name] && cop.rig[name].rotation;
+      out.push(r ? mrad(r.x) : 0, r ? mrad(r.y) : 0, r ? mrad(r.z) : 0);
+    });
+    return out;
+  }
+
   /* one the warhead put over is sent where it stood, with the side */
   function carRow(v, burnt) {
     var mesh = v.mesh, over = RC.vehicleRoll && RC.vehicleRoll.base(mesh);
@@ -70,7 +81,9 @@ RC.lanPopulation = (function () {
     return [netId(v), Math.max(0, TYPES.indexOf(v.type || 'cruiser')), mesh.userData.colour || 0,
       dm(at.x), dm(at.z), mrad(at.h),
       (mesh.userData.sirenActive ? 1 : 0) | (burnt ? 2 : 0) |
-      (over ? (over.side > 0 ? 4 : 8) : 0)];
+      (over ? (over.side > 0 ? 4 : 8) : 0) |
+      /* the lamp a driver shows to pull in or out (traffic-parking.js) */
+      (v.parkSignal === 'left' ? 16 : v.parkSignal === 'right' ? 32 : 0)];
   }
 
   function near(x, z, at, far) { return Math.hypot(x - at.x, z - at.z) < far; }
@@ -114,6 +127,13 @@ RC.lanPopulation = (function () {
           mrad(root.rotation.y), 3]);
       }
     });
+    /* the one who has come to arrest the host is on neither list */
+    var cop = RC.arrest && RC.arrest.figure;
+    if (cop && near(cop.root.position.x, cop.root.position.z, at, NEAR_PEOPLE)) {
+      var where = cop.root.position;
+      people.push([netId(cop.root), ('arrest' + netId(cop.root)).slice(0, 24), dm(where.x), dm(where.z),
+        mrad(cop.root.rotation.y), 2, stance(cop)]);
+    }
     var stars = RC.police.wantedOf(to);
     var mood = Math.max(0, MOODS.indexOf(RC.police.mood(to)));
     var views = stars ? RC.policeRadar.share(at, NEAR_CARS, RC.police.response().seat === to) : [];
@@ -132,19 +152,34 @@ RC.lanPopulation = (function () {
 
   /* ---- guest ---- */
 
+  function whole(a, length) {
+    return Array.isArray(a) && a.length === length && a.every(function (v) {
+      return Number.isInteger(v) && Math.abs(v) <= 1e6;
+    });
+  }
+
   function valid(d) {
     var ok = Array.isArray(d) && d.length === 7 && [0, 1, 2, 3, 4, 6].every(function (i) {
       return Number.isSafeInteger(d[i]) && d[i] >= 0;
     }) && d[2] <= 40 && d[1] < d[2] && d[4] <= 3 && d[6] < MOODS.length && Array.isArray(d[5]) && d[5].length <= ROWS &&
       d[5].every(function (r) {
         var long = d[4] === 3 ? Array.isArray(r) && r.length >= 3 && r.length <= VIEW && r.length % 2 === 1 :
-          Array.isArray(r) && r.length === (d[4] === 2 ? 6 : 7);
+          Array.isArray(r) && (d[4] === 2 ? r.length === 6 || r.length === 7 : r.length === 7);
         return long && r.every(function (v, i) {
           if (d[4] === 2 && i === 1) return typeof v === 'string' && v.length <= 24;
+          if (d[4] === 2 && i === 6) return whole(v, 2 + JOINTS.length * 3);
           return Number.isInteger(v) && Math.abs(v) <= 1e9;
         });
       });
     return ok ? d : null;
+  }
+
+  function pose(s) {
+    var joints = {};
+    JOINTS.forEach(function (name, i) {
+      joints[name] = [s[2 + i * 3] / 1000, s[3 + i * 3] / 1000, s[4 + i * 3] / 1000];
+    });
+    return { y: s[0] / 100, gun: !!s[1], joints: joints };
   }
 
   function receive(d) {
@@ -155,12 +190,13 @@ RC.lanPopulation = (function () {
     function car(r) {
       return { id: r[0], type: TYPES[r[1]] || 'sedan', colour: r[2], x: r[3] / 10, z: r[4] / 10,
         h: r[5] / 1000, siren: !!(r[6] & 1), burnt: !!(r[6] & 2),
-        over: r[6] & 4 ? 1 : r[6] & 8 ? -1 : 0 };
+        over: r[6] & 4 ? 1 : r[6] & 8 ? -1 : 0,
+        signal: r[6] & 16 ? 'left' : r[6] & 32 ? 'right' : null };
     }
     town = { cars: incoming.rows[0].map(car), blocks: incoming.rows[1].map(car),
       people: incoming.rows[2].map(function (r) {
         return { id: r[0], slot: r[1], x: r[2] / 10, z: r[3] / 10, h: r[4] / 1000,
-          down: !!(r[5] & 1), officer: !!(r[5] & 2) };
+          down: !!(r[5] & 1), officer: !!(r[5] & 2), stance: r[6] && pose(r[6]) };
       }) };
     RC.police.state.wanted = RC.wantedLevels.clamp(d[3]);
     RC.policeRadar.remote(incoming.rows[3], MOODS[d[6]]);

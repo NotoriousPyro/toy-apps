@@ -760,6 +760,23 @@ RC.carLod = (function () {
     wrapped = true;
   }
 
+  /* a resprayed car: its copy is made again in the new colour */
+  function repaint(group) {
+    for (var i = 0; i < entries.length; i++) {
+      var e = entries[i];
+      if (e.group !== group) continue;
+      group.remove(e.twin);
+      e.twin.geometry.dispose();
+      e.twin.material.dispose();
+      e.full.visible = true;
+      while (e.full.children.length) group.add(e.full.children[0]);
+      group.remove(e.full);
+      entries.splice(i, 1);
+      pending.push({ group: group, factory: e.factory });
+      return;
+    }
+  }
+
   function attach(group, factory) {
     if (!group || typeof factory !== 'function') return;
     if (RC.core && RC.core.weak === false) return;   /* hardware: never */
@@ -771,5 +788,5 @@ RC.carLod = (function () {
     evaluate(RC.camera && RC.camera.camera, null);
   }
 
-  return { attach: attach, update: update };
+  return { attach: attach, update: update, repaint: repaint };
 })()

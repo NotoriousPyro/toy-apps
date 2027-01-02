@@ -406,7 +406,7 @@ RC.satnav = (function () {
     var t = known || target;
     if (!t || !isFinite(t.x) || !isFinite(t.z) || typeof t.x !== 'number' || typeof t.z !== 'number') return null;
     return { id: id || null, name: t.name || (target && target.name) || id || '', x: t.x, z: t.z,
-      radius: (poi && poi.radius) || t.radius || 0, approach: t.approach || null,
+      radius: (poi && poi.radius) || t.radius || 0, approach: t.approach || null, mission: t.mission || null,
       lane: t.lane || null, around: t.around || null };
   }
 
@@ -689,7 +689,8 @@ RC.satnav = (function () {
     var off = !t.id && state.route.gap > ARRIVED;
     /* at the end of a way in: near enough to get in on foot, or to get out */
     var reach = t.lane ? (here.heading === undefined ? 2.5 : 6) : service(t) ? 4 : 0;
-    if (reach ? atEnd < reach : off ? atTarget < 8 : atEnd < ARRIVED || atTarget < Math.max(t.radius, 6)) {
+    /* a mission is reached only inside its marker, where it counts */
+    if (t.mission ? atTarget < Math.max(t.radius * 0.8, 5) : reach ? atEnd < reach : off ? atTarget < 8 : atEnd < ARRIVED || atTarget < Math.max(t.radius, 6)) {
       state.status = 'arrived';
       state.remaining = 0;
       state.next = null;

@@ -10,7 +10,12 @@
  *   others(dt)              a friend's helicopter on the car he drives
  *   settle(dt)              springs of the loaded cars, after traffic
  *   live(mesh)              true while these rules, not a wall, apply
- *   solve(heli, car)        where two poses touch (no side effects)
+ *   solve(heli, car)        where two poses touch (no side effects); the
+ *                           heli's quaternion q, if given, tilts it
+ *   weigh(car, load, support, impact), take(car, touch)
+ *                           springs, and damage, of a contact that was
+ *                           resolved on a friend's machine
+ *   unload(mesh)            the body back where its owner put it
  *   touches                 this frame's contacts, for damage and friends:
  *                           { vehicle, craft, x, y, z, load (N),
  *                             severity (m/s they met at), side }
@@ -52,7 +57,15 @@ RC.aircraftContact = (function () {
     return roof ? car.height : car.height * 0.64;
   }
 
-  /* heli: { x, y, z, yaw }, car: { x, y, z, heading, hx, hz, height }.
+  /* the point p of the helicopter turned by the quaternion q */
+  function turned(p, q) {
+    var tx = 2 * (q.y * p[2] - q.z * p[1]), ty = 2 * (q.z * p[0] - q.x * p[2]),
+      tz = 2 * (q.x * p[1] - q.y * p[0]);
+    return [p[0] + q.w * tx + q.y * tz - q.z * ty, p[1] + q.w * ty + q.z * tx - q.x * tz,
+      p[2] + q.w * tz + q.x * ty - q.y * tx];
+  }
+
+  /* heli: { x, y, z, yaw, q }, car: { x, y, z, heading, hx, hz, height }.
      null, or { lift (m up to clear the top), support: { x, z } in the
      car's frame, side: { nx, nz, depth, high }, x, y, z } */
   function solve(heli, car) {
@@ -61,7 +74,15 @@ RC.aircraftContact = (function () {
     var lift = 0, side = null, high = false, n = 0, sx = 0, sz = 0, at = null;
     for (var i = 0; i < POINTS.length; i++) {
       var p = POINTS[i];
-      var wx = heli.x + p[0] * hc + p[2] * hs, wz = heli.z - p[0] * hs + p[2] * hc;
+      var wx, wz;
+      if (heli.q) {
+        p = turned(p, heli.q);
+        wx = heli.x + p[0];
+        wz = heli.z + p[2];
+      } else {
+        wx = heli.x + p[0] * hc + p[2] * hs;
+        wz = heli.z - p[0] * hs + p[2] * hc;
+      }
       var h = heli.y + p[1] - car.y;
       var dx = wx - car.x, dz = wz - car.z;
       var lx = dx * cc - dz * cs, lz = dx * cs + dz * cc;
@@ -143,8 +164,26 @@ RC.aircraftContact = (function () {
     s.put = { y: p.y, rx: r.x, rz: r.z, sag: sag, roll: roll, pitch: pitch };
   }
 
+  function unload(mesh) {
+    var s = sprung.get(mesh);
+    if (s && s.put) {
+      pose(mesh, s, 0, 0, 0);
+      s.put = null;
+    }
+  }
+
+  /* a contact resolved on a friend's machine, as it acts on the car here */
+  function take(car, t) {
+    if (t.support) weigh(car, t.load, t.support, t.severity);
+    if (t.side && t.way) {
+      tip(car, { nx: t.way.x, nz: t.way.z, flank: t.flank, high: t.high }, t.severity);
+    }
+    if (RC.roofCrush) RC.roofCrush.touch(t);
+  }
+
   function settle(dt) {
     if (!(dt > 0)) return;
+    if (RC.lanAircraftContact) RC.lanAircraftContact.settle(dt);
     if (RC.roofCrush) RC.roofCrush.update(dt);
     var steps = Math.ceil(dt * 120), h = dt / steps;
     sprung.forEach(function (s, mesh) {
@@ -175,7 +214,8 @@ RC.aircraftContact = (function () {
 
   var seen = new Map();      /* helicopter mesh -> where it was, and when it moved */
   var clock = 0;
-  var api = { press: press, others: others, settle: settle, live: live, solve: solve, touches: [] };
+  var api = { press: press, others: others, settle: settle, live: live, solve: solve,
+    weigh: weigh, take: take, unload: unload, touches: [] };
 
   function live(mesh) {
     if (!mesh || mesh.name !== 'helicopter') return false;
@@ -186,7 +226,8 @@ RC.aircraftContact = (function () {
   }
 
   function heliPose(mesh) {
-    return { x: mesh.position.x, y: mesh.position.y, z: mesh.position.z, yaw: mesh.rotation.y };
+    return { x: mesh.position.x, y: mesh.position.y, z: mesh.position.z, yaw: mesh.rotation.y,
+      q: mesh.quaternion };
   }
 
   function near(mesh, car) {
@@ -211,6 +252,8 @@ RC.aircraftContact = (function () {
     /* the heavier it is, the faster he has to meet it: a lorry weighs
        several times what the helicopter does */
     var least = Math.max(4, Math.sqrt(2 * car.mass * G * 0.45 / HELI));
+    /* a friend's car is his to take over */
+    if (car.mesh.userData && car.mesh.userData.lanGhost) return;
     if (!side.flank || !side.high || car.height < 1.9 || closing < least || !RC.vehicleRoll) return;
     var right = side.nx * Math.cos(car.heading) - side.nz * Math.sin(car.heading);
     if (RC.vehicleRoll.topple(car.mesh, right > 0 ? -1 : 1) && RC.car.health && !car.own) {
@@ -218,13 +261,38 @@ RC.aircraftContact = (function () {
     }
   }
 
-  function note(car, craft, hit, load, severity, dt) {
+  function note(car, craft, hit, load, severity, dt, push) {
     var touch = { vehicle: car.mesh, craft: craft, x: hit.x, y: hit.y, z: hit.z,
-      load: load, severity: severity, side: !!hit.side, dt: dt,
+      load: load, severity: severity, side: !!hit.side, dt: dt, push: push,
+      flank: !!hit.side && hit.side.flank, high: !!hit.side && hit.side.high,
       mass: car.mass, support: hit.support, way: hit.side && { x: hit.side.nx, z: hit.side.nz } };
     api.touches.push(touch);
     /* at once: the blow that wrecks him ends the frame before settle() */
     if (RC.roofCrush) RC.roofCrush.touch(touch);
+  }
+
+  /* A friend's car is drawn here in the steps its words arrive in, and no
+     speed worked out from those holds him on it: what rests there is carried
+     with the copy, and his drift counts from it. Its driver says how hard it
+     brakes or turns; that drags him along the roof, as far as the skids let. */
+  function ghost(mesh) { return !!(mesh.userData && mesh.userData.lanGhost); }
+
+  function carried(c, cars, keys, dt) {
+    var on = c.on, car = on && cars.find(function (v) { return v.mesh === on.mesh; });
+    if (!car) return;
+    var p = c.mesh.position, dx = p.x - on.x, dz = p.z - on.z;
+    var turn = car.heading - on.heading, cos = Math.cos(turn), sin = Math.sin(turn);
+    p.x = car.x + dx * cos + dz * sin;
+    p.z = car.z - dx * sin + dz * cos;
+    car.drawn = { x: car.vx, z: car.vz };
+    car.vx = car.vz = 0;
+    var pull = !keys.up && RC.lanAircraftContact && RC.lanAircraftContact.pull(car.mesh);
+    if (pull) {
+      c.driftX -= pull.x * dt;
+      c.driftZ -= pull.z * dt;
+    }
+    on.x = car.x;
+    on.z = car.z;
   }
 
   function press(c, keys, dt) {
@@ -235,7 +303,12 @@ RC.aircraftContact = (function () {
     api.touches.length = 0;
     /* set down on a car, its weight keeps it there over every bump */
     c.seated = Math.max(0, (c.seated || 0) - dt);
+    var friend = c.on && ghost(c.on.mesh) ? c.on : null;
     if (!c.seated) c.on = null;
+    if (friend && !c.on) {          /* off it again, at the speed it had */
+      c.driftX += friend.vx;
+      c.driftZ += friend.vz;
+    } else if (friend) carried(c, cars, keys, dt);
     if (c.seated && !keys.up && c.climb > -0.6) { c.climb = -0.6; p.y -= 0.6 * dt; }
     for (var i = 0; i < cars.length; i++) {
       var car = cars[i];
@@ -248,8 +321,8 @@ RC.aircraftContact = (function () {
       if (!hit) continue;
       result = result || { resting: false, crash: false };
       var hv = {
-        x: -Math.sin(c.yaw) * c.speed + c.driftX,
-        z: -Math.cos(c.yaw) * c.speed + c.driftZ
+        x: -Math.sin(c.yaw) * c.speed + c.driftX + (c.slideX || 0),
+        z: -Math.cos(c.yaw) * c.speed + c.driftZ + (c.slideZ || 0)
       };
       var dvx = 0, dvz = 0, cvx = 0, cvz = 0, load = 0, severity = 0;
       if (hit.side) {
@@ -266,6 +339,12 @@ RC.aircraftContact = (function () {
         }
       }
       if (hit.support) {
+        var speeds = car.drawn || { x: car.vx, z: car.vz };
+        if (ghost(car.mesh) && !(c.on && c.on.mesh === car.mesh)) {
+          c.driftX -= car.vx; c.driftZ -= car.vz;
+          hv.x -= car.vx; hv.z -= car.vz;
+          car.vx = car.vz = 0;
+        }
         var sink = Math.max(0, -c.climb);
         if (c.climb < HARD) result.crash = true;
         severity = Math.max(severity, sink);
@@ -290,7 +369,8 @@ RC.aircraftContact = (function () {
         if (share && was && was.mesh === car.mesh) {
           c.yaw += Math.atan2(Math.sin(car.heading - was.heading), Math.cos(car.heading - was.heading));
         }
-        c.on = { mesh: car.mesh, heading: car.heading };
+        c.on = { mesh: car.mesh, heading: car.heading, x: car.x, z: car.z,
+          vx: speeds.x, vz: speeds.z };
         weigh(car, load, hit.support, sink);
         /* it tips that way, no further than this, and slides off */
         if (over) {
@@ -303,7 +383,7 @@ RC.aircraftContact = (function () {
       c.driftX += dvx;
       c.driftZ += dvz;
       if (cvx || cvz) RC.car.contactPush(car, cvx, cvz);
-      note(car, mesh, hit, load, severity, dt);
+      note(car, mesh, hit, load, severity, dt, { x: cvx, z: cvz });
     }
     return result;
   }
@@ -318,6 +398,9 @@ RC.aircraftContact = (function () {
     crafts.forEach(function (c) {
       if (c.kind !== 'heli' || c === flying) return;
       var p = c.mesh.position, s = seen.get(c.mesh);
+      /* in a LAN game its pilot's machine says what it touches (lan/) */
+      var theirs = !!(c.remote && RC.lanAircraftContact);
+      if (s && theirs && c.lanOn) s.moved = clock;
       if (!s) {
         seen.set(c.mesh, { x: p.x, y: p.y, z: p.z, moved: -9, vx: 0, vy: 0, vz: 0 });
         return;
@@ -325,7 +408,7 @@ RC.aircraftContact = (function () {
       if (Math.hypot(p.x - s.x, p.y - s.y, p.z - s.z) > 0.002) s.moved = clock;
       s.vx = (p.x - s.x) / dt; s.vy = (p.y - s.y) / dt; s.vz = (p.z - s.z) / dt;
       s.x = p.x; s.y = p.y; s.z = p.z;
-      if (!live(c.mesh) || Math.hypot(s.vx, s.vz) > 90) return;
+      if (theirs || !live(c.mesh) || Math.hypot(s.vx, s.vz) > 90) return;
       RC.car.contactVehicles().forEach(function (car) {
         if (!car.own || !near(c.mesh, car)) return;
         var hit = solve(heliPose(c.mesh), car);

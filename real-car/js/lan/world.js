@@ -154,13 +154,20 @@ RC.lanWorld = (function () {
       a.in = mesh;
     }
     mesh.updateMatrixWorld();
+    a.root.visible = true;
+    a.label.visible = a.shadow.visible = false;
+    /* the driver: both hands on the wheel, as the front wheels stand */
+    var front = (mesh.userData.wheels || []).find(function (w, i) {
+      return w.userData.front === undefined ? i < 2 : w.userData.front;
+    });
+    if (!at.seat && RC.models.driveByArm && RC.models.driveByArm.seat(a.root, a.rig, mesh,
+      front ? -front.rotation.y / 0.55 : 0)) return;
+    RC.models.driveByArm && RC.models.driveByArm.rest(a.rig);
     a.root.position.set(at.seat % 2 ? -a.wheel.x : a.wheel.x, a.wheel.y - 0.91,
       a.wheel.z + (at.seat > 1 ? 0.85 : 0.09)).applyMatrix4(mesh.matrixWorld);
     mesh.getWorldQuaternion(a.root.quaternion);
-    /* the driver holds the wheel; the others rest their hands in their laps */
+    /* the others rest their hands in their laps */
     limbs(a.rig, 1.88, -0.8, at.seat ? 0.3 : 0.85, at.seat ? 0.9 : 1.05);
-    a.root.visible = true;
-    a.label.visible = a.shadow.visible = false;
   }
 
   function limbs(rig, leg, knee, arm, elbow) {
@@ -179,6 +186,7 @@ RC.lanWorld = (function () {
     if (at) { RC.lanArms.restore(a); a.crouch.restore(); return seat(a, at); }
     if (a.in) {
       a.in = null;
+      RC.models.driveByArm && RC.models.driveByArm.rest(a.rig);
       limbs(a.rig, 0, 0, 0, 0);
       a.root.rotation.set(0, p.h, 0);
       a.root.position.set(p.x, p.y, p.z);
@@ -186,6 +194,7 @@ RC.lanWorld = (function () {
     }
     a.root.visible = a.label.visible = a.shadow.visible = p.m === 1;
     if (!p.m) return;
+    RC.lanArrest.restore(a);
     RC.lanArms.restore(a);
     a.fight.restore();
     knocked(a, p);
@@ -215,7 +224,8 @@ RC.lanWorld = (function () {
     }
     var ground = function () { return p.y; };
     a.gait.step(dt, p.x, p.y, p.z, p.h, ground);
-    var stair = RC.homes.stairAt(p.x, p.z, p.y);
+    var stair = RC.homes.stairAt(p.x, p.z, p.y) ||
+        RC.hospitalFloors && RC.hospitalFloors.stairAt && RC.hospitalFloors.stairAt(p.x, p.z, p.y);
     if (stair || a.climb.active) a.climb.step(dt, p.x, p.y, p.z, p.h, ground, null, stair);
     a.crouch.update(dt, { down: !!(p.pose & 2), peek: !!(p.pose & 4),
       lean: p.pose & 8 ? -1 : p.pose & 16 ? 1 : 0, speed: speed });
@@ -265,13 +275,18 @@ RC.lanWorld = (function () {
     if (state !== 'menu' && state !== 'intro') RC.lanMotion.update(dt);
     if (state === 'play') { RC.lanPopulation.update(dt); RC.lanFoot.update(dt); RC.lanFalls.update(dt); }
     if (state !== 'menu' && state !== 'intro') RC.lanCombat.update(dt);
+    if (state !== 'menu' && state !== 'intro' && RC.lanWounds) RC.lanWounds.update(dt);
     if (state !== 'menu' && state !== 'intro') RC.lanVehicles.update(dt);
     if (state !== 'menu' && state !== 'intro' && RC.lanTanks) RC.lanTanks.update(dt);
     if (state !== 'menu' && state !== 'intro') RC.lanAircraft.update(dt);
     if (state !== 'menu' && state !== 'intro') RC.lanState.update(dt);
     for (var id in avatars) if (avatars[id].trail.length) show(avatars[id], dt, Number(id));
+    if (state !== 'menu' && state !== 'intro') RC.lanArrest.update(dt);
     aboard();
-    if (state !== 'menu' && state !== 'intro') RC.lanBikes.update(dt);
+    if (state !== 'menu' && state !== 'intro') {
+      RC.lanBikes.update(dt);
+      if (RC.lanStandby) RC.lanStandby.update();
+    }
   }
 
   /* where a friend is, as it is drawn here: on foot, in a car or an
@@ -312,6 +327,7 @@ RC.lanWorld = (function () {
     var lan = RC.lan;
     RC.lanLobby.init();
     RC.lanNames.init();
+    if (RC.lanPlayers) RC.lanPlayers.init();
     RC.lanNames.on(function (ids) {
       ids.forEach(function (id) {
         var a = avatars[id];
@@ -322,18 +338,28 @@ RC.lanWorld = (function () {
     });
     RC.lanMotion.init(moved, arrive);
     RC.lanPopulation.init();
+    RC.lanArrest.init();
     RC.lanState.init();
     if (RC.gardenBoundaries) RC.gardenBoundaries.init();
+    if (RC.farm) RC.farm.init();
     RC.lanVehicles.init();
+    if (RC.lanAircraftContact) RC.lanAircraftContact.init();
+    if (RC.lanRespray) RC.lanRespray.init();
+    if (RC.lanStartAgain) RC.lanStartAgain.init();
     RC.lanFoot.init();
     RC.lanCombat.init();
+    if (RC.lanWounds) RC.lanWounds.init();
     if (RC.lanTanks) RC.lanTanks.init();
     RC.lanBikes.init();
+    if (RC.lanStandby) RC.lanStandby.init();
+    if (RC.lanRespawn) RC.lanRespawn.init();
     RC.lanAircraft.init();
     RC.lanBunker.init();
     RC.lanFalls.init();
+    if (RC.lanLoot) RC.lanLoot.init();
     RC.ammoCaches.init();
     if (RC.hostSpawn) RC.hostSpawn.init();
+    if (RC.hostSpawnVehicles) RC.hostSpawnVehicles.init();
     lan.on('leave', remove);
     lan.on('end', function () {
       Object.keys(avatars).forEach(remove);

@@ -10,7 +10,8 @@
  * phone action button shows here too (labeled Garage), driving the same
  * key - the shared hint() pattern the dealership introduced.
  * Service is refused while the police want him (RC.police.state.wanted
- * above 0), the same rule the corner-shop restock uses.
+ * above 0), the same rule the corner-shop restock uses. Only a respray
+ * (js/garage-paint.js) is done for a wanted man, with his car in the bay.
  *
  * Damage: no damage system exists elsewhere, so this module keeps one,
  * per car (an unhurt stolen car must not show his own
@@ -63,6 +64,7 @@ RC.garage = (function () {
   'use strict';
 
   var POI_ID = 'garage';
+  var SYSTEMS = ['Engine', 'Turbo', 'Chassis', 'Transmission'];
   var STOP_KMH = 5;          /* same stop speed as the quest markers */
   var DECEL_CRASH = 30;      /* m/s^2 above which a slowdown is a crash */
   var DAMAGE_PER_MS = 2;     /* damage points per m/s of speed lost */
@@ -86,6 +88,8 @@ RC.garage = (function () {
   var data = null;           /* RC.save.load() result */
   var g = null;              /* data.garage: { damage, engine, handling, plate } - damage is HIS OWN car's */
   var base = null;           /* tuning copy captured before any upgrade */
+  var KEEP = ['Tab', 'Enter', 'NumpadEnter', 'Space'];
+  var undo = null, drawnExtra = '', extraNames = '';
   var poi = null;
   var panel = null;
   var el = {};
@@ -210,6 +214,8 @@ RC.garage = (function () {
   function repairCurrentCar() {
     var d = drivenCar();
     if (!d || !g) return;
+    /* shut first, or closing later would put the damaged bonnet back */
+    if (RC.workshopHood) RC.workshopHood.close();
     if (RC.car && RC.car.health && typeof RC.car.health.reset === 'function') {
       RC.car.health.reset(d.mesh);
     }
@@ -247,6 +253,7 @@ RC.garage = (function () {
       handling: Number(s.handling) || 0,
       plate: typeof s.plate === 'string' ? s.plate : ''
     };
+    if (typeof s.paint === 'number') g.paint = s.paint;
     data.garage = g;
   }
 
@@ -577,144 +584,174 @@ RC.garage = (function () {
     }
   }
 
-  /* ---- panel UI (inline styles, class overlay so clicks count as UI) ---- */
+  /* ---- panel UI (class overlay so clicks count as UI) ---- */
 
-  function makeButton(id, label, secondary) {
+  /* the workshop's own drawings, when the art module is loaded */
+  function art(name, cls) {
+    var span = document.createElement('span');
+    span.className = cls || 'ws-ico';
+    if (RC.workshopArt) span.innerHTML = RC.workshopArt.icon(name);
+    return span;
+  }
+
+  /* the text of a button that carries an icon: never wipe the drawing */
+  function setLabel(button, text) {
+    var span = button.querySelector ? button.querySelector('.ws-btn-label, .ws-cat-label') : null;
+    if (span) span.textContent = text;
+    else button.textContent = text;
+  }
+
+  function makeButton(id, label, secondary, iconName) {
     var b = document.createElement('button');
     b.id = id;
-    b.textContent = label;
-    b.style.display = 'block';
-    b.style.width = '100%';
-    b.style.margin = '6px 0';
-    b.style.padding = '10px 8px';
-    b.style.minHeight = '44px';
-    b.style.fontSize = '15px';
-    b.style.color = '#ffffff';
-    b.style.background = secondary ? '#444a52' : '#2f6fed';
-    b.style.border = 'none';
-    b.style.borderRadius = '8px';
-    b.style.cursor = 'pointer';
+    b.type = 'button';
+    b.className = secondary ? 'ws-btn' : 'ws-btn ws-go';
+    if (iconName) b.appendChild(art(iconName));
+    var text = document.createElement('span');
+    text.className = 'ws-btn-label';
+    text.textContent = label;
+    b.appendChild(text);
     return b;
   }
 
+  function box(parent, id, className) {
+    var d = document.createElement('div');
+    if (id) d.id = id;
+    if (className) d.className = className;
+    parent.appendChild(d);
+    return d;
+  }
+
+  function railButton(id, label, run, iconName) {
+    var b = document.createElement('button');
+    b.id = id;
+    b.type = 'button';
+    b.className = 'ws-cat';
+    b.appendChild(art(iconName || 'gear'));
+    var text = document.createElement('span');
+    text.className = 'ws-cat-label';
+    text.textContent = label;
+    b.appendChild(text);
+    b.addEventListener('click', run);
+    el.rail.appendChild(b);
+    return b;
+  }
+
+  /* one view for the whole visit: categories on the left, choices along the
+     bottom, the comparison on the right, the car in the open middle */
   function buildPanel() {
     panel = document.createElement('div');
     panel.id = 'garage-panel';
     panel.className = 'overlay';
-    var phone = window.innerWidth < 600;
-    panel.style.position = 'fixed';
-    panel.style.top = phone ? '96px' : '112px';
-    panel.style.bottom = 'auto';   /* the .overlay class sets inset: 0 */
-    panel.style.right = phone ? 'auto' : '14px';
-    panel.style.left = phone ? '50%' : 'auto';
-    panel.style.transform = phone ? 'translateX(-50%)' : 'none';
-    panel.style.width = phone ? 'min(92vw, 340px)' : '264px';
-    panel.style.maxHeight = '76vh';
-    panel.style.overflowY = 'auto';
-    panel.style.background = 'rgba(20,22,26,0.94)';
-    panel.style.color = '#eeeeee';
-    panel.style.borderRadius = '10px';
-    panel.style.padding = '14px';
-    panel.style.font = '14px sans-serif';
-    panel.style.zIndex = '30';
     panel.style.display = 'none';
-    panel.style.boxSizing = 'border-box';
 
-    /* Typing must not play the game, but the panel
-       must not swallow the game either : core.js, player.js
-       and app.js all listen for keys on window in the bubble phase, so
-       only keydowns whose target is the plate field are stopped here -
-       every keystroke stays in the field, space included, while keys
-       aimed at the panel's buttons bubble on to the game. Each button
-       blurs itself after its click (listener below), so Up/F/Esc work
-       again right after a purchase and Space reaches the game instead
-       of re-clicking the focused button. Enter in the field applies
-       the plate, Escape closes the panel. keyup is left to bubble so
-       a key held from before the panel opened still releases. */
+    /* Enter in the plate field applies the plate, Escape closes the view;
+       what is typed stays in the field. Arrow keys walk the category rail. */
     panel.addEventListener('keydown', function (e) {
-      if (e.target !== el.plateInput) return;
-      e.stopPropagation();
-      if (e.code === 'Enter' || e.code === 'NumpadEnter') {
-        doPlate();
-      } else if (e.code === 'Escape') {
-        closePanel();
+      if (e.target === el.plateInput) {
+        e.stopPropagation();
+        if (e.code === 'Enter' || e.code === 'NumpadEnter') doPlate();
+        else if (e.code === 'Escape') closePanel();
+        return;
       }
+      var from = e.target && e.target.closest ? e.target.closest('.ws-cat') : null;
+      if (!from || !/^(ArrowUp|ArrowDown|ArrowLeft|ArrowRight|Home|End)$/.test(e.code)) return;
+      var cats = Array.prototype.slice.call(el.rail.querySelectorAll('.ws-cat')).filter(function (b) {
+        return b.style.display !== 'none';
+      });
+      var at = cats.indexOf(from);
+      if (at < 0 || !cats.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      var step = e.code === 'ArrowUp' || e.code === 'ArrowLeft' ? -1 : 1;
+      var next = e.code === 'Home' ? 0 : e.code === 'End' ? cats.length - 1 :
+        (at + step + cats.length) % cats.length;
+      if (cats[next] && cats[next].focus) cats[next].focus();
     });
     panel.addEventListener('click', function (e) {
       var t = e.target;
-      if (t && t.tagName === 'BUTTON' && t.blur) t.blur();
+      /* a button reached with Tab keeps the focus for the next Tab */
+      if (t && t.closest) t = t.closest('button');
+      if (t && t.tagName === 'BUTTON' && t.blur && e.detail) t.blur();
     });
 
-    var title = document.createElement('div');
+    var head = box(panel, 'workshop-head');
+    var brand = box(head, 'workshop-brand', 'ws-brand');
+    var mark = box(brand, null, 'ws-emblem');
+    if (RC.workshopArt) mark.innerHTML = RC.workshopArt.emblem();
+    var titleBox = box(brand, null, 'ws-titlebox');
+    var title = box(titleBox, null, 'ws-title');
     title.textContent = 'Garage';
-    title.style.fontSize = '18px';
-    title.style.fontWeight = 'bold';
-    title.style.marginBottom = '8px';
-    panel.appendChild(title);
     el.title = title;
+    el.model = box(titleBox, 'workshop-model', 'ws-model');
+    var status = box(head, null, 'ws-status');
+    el.rail = box(panel, 'workshop-rail');
+    var tray = box(panel, 'workshop-tray');
+    var pane = box(panel, 'workshop-pane');
 
-    el.condition = document.createElement('div');
-    el.condition.id = 'garage-condition';
-    el.condition.style.margin = '4px 0 8px';
-    panel.appendChild(el.condition);
+    el.condition = box(status, 'garage-condition');
+    el.wallet = box(status, 'garage-wallet');
+    el.wallet.appendChild(art('wallet'));
+    el.walletText = document.createElement('span');
+    el.walletText.className = 'ws-btn-label';
+    el.wallet.appendChild(el.walletText);
+    el.compare = makeButton('workshop-compare', 'Compare', true, 'compare');
+    el.compare.addEventListener('click', function () { panel.classList.toggle('ws-drawer'); });
+    head.appendChild(el.compare);
+    el.close = makeButton('garage-close', 'Close', true, 'close');
+    el.close.addEventListener('click', closePanel);
+    head.appendChild(el.close);
 
-    el.services = document.createElement('div');
-    panel.appendChild(el.services);
+    railButton('workshop-service', 'Repair & plate', function () { show('service'); }, 'wrench');
+    el.respray = railButton('garage-respray', 'Paint', openPaint, 'spray');
+    el.systems = SYSTEMS.map(function (name) {
+      return railButton('tuning-tab-' + name.toLowerCase(), name, function () { show(name); }, name.toLowerCase());
+    });
+    el.extra = box(el.rail, null, 'ws-extra');
 
-    el.repair = makeButton('garage-repair', 'Repair');
+    el.note = box(tray, 'workshop-note', 'ws-caption');
+    el.services = box(tray, null, 'ws-services');
+
+    el.repair = makeButton('garage-repair', 'Repair', false, 'wrench');
     el.repair.addEventListener('click', doRepair);
     el.services.appendChild(el.repair);
 
-    el.engine = makeButton('garage-engine', 'Engine');
+    el.engine = makeButton('garage-engine', 'Engine', false, 'engine');
     el.engine.addEventListener('click', function () { doUpgrade('engine'); });
     el.services.appendChild(el.engine);
 
-    el.handling = makeButton('garage-handling', 'Handling');
+    el.handling = makeButton('garage-handling', 'Handling', false, 'chassis');
     el.handling.addEventListener('click', function () { doUpgrade('handling'); });
     el.services.appendChild(el.handling);
 
-    el.parts = makeButton('garage-parts', 'Parts workshop');
-    el.parts.addEventListener('click', openParts);
-    el.services.appendChild(el.parts);
-
     var plateRow = document.createElement('div');
-    plateRow.style.margin = '10px 0 4px';
+    plateRow.className = 'ws-plate';
+    plateRow.appendChild(art('plate'));
     el.plateInput = document.createElement('input');
     el.plateInput.id = 'garage-plate-input';
     el.plateInput.maxLength = PLATE_MAX;
-    el.plateInput.style.width = '55%';
-    el.plateInput.style.padding = '8px';
-    el.plateInput.style.fontSize = '16px';
-    el.plateInput.style.textTransform = 'uppercase';
-    el.plateInput.style.background = '#f4f1e8';
-    el.plateInput.style.color = '#111111';
-    el.plateInput.style.border = 'none';
-    el.plateInput.style.borderRadius = '6px';
-    el.plateInput.style.boxSizing = 'border-box';
     /* a key held from before focus would otherwise keep driving */
     el.plateInput.addEventListener('focus', function () {
       if (RC.core && RC.core.input && RC.core.input.keys) RC.core.input.keys = {};
     });
     plateRow.appendChild(el.plateInput);
     el.plateApply = makeButton('garage-plate-apply', 'Set plate', true);
-    el.plateApply.style.display = 'inline-block';
-    el.plateApply.style.width = '40%';
-    el.plateApply.style.margin = '0 0 0 4%';
-    el.plateApply.style.minHeight = '38px';
-    el.plateApply.style.padding = '6px';
     el.plateApply.addEventListener('click', doPlate);
     plateRow.appendChild(el.plateApply);
     el.services.appendChild(plateRow);
-    el.plateRow = plateRow;
 
-    el.wallet = document.createElement('div');
-    el.wallet.id = 'garage-wallet';
-    el.wallet.style.margin = '8px 0';
-    panel.appendChild(el.wallet);
+    el.actions = box(tray, null, 'ws-actions');
+    el.list = box(tray, 'tuning-list');
+    el.setup = box(tray, 'workshop-setup');
+    el.graphs = box(pane, 'workshop-graphs');
+    if (RC.workshopGraphs) RC.workshopGraphs.mount(el.graphs);
+    el.detail = box(pane, 'tuning-detail');
+    el.extraPane = box(pane, 'workshop-compare-pane');
 
-    el.close = makeButton('garage-close', 'Close', true);
-    el.close.addEventListener('click', closePanel);
-    panel.appendChild(el.close);
+    if (RC.garagePaint) {
+      RC.garagePaint.build(tray, el.actions,
+        { makeButton: makeButton, label: setLabel, toast: toast, done: refreshPanel });
+    }
 
     document.body.appendChild(panel);
 
@@ -722,19 +759,7 @@ RC.garage = (function () {
        closed (e.g. pressing E with the police on his tail) */
     el.toast = document.createElement('div');
     el.toast.id = 'garage-toast';
-    el.toast.style.position = 'fixed';
-    el.toast.style.left = '50%';
-    el.toast.style.bottom = '88px';
-    el.toast.style.transform = 'translateX(-50%)';
-    el.toast.style.background = 'rgba(20,22,26,0.94)';
-    el.toast.style.color = '#ffd479';
-    el.toast.style.padding = '8px 14px';
-    el.toast.style.borderRadius = '8px';
-    el.toast.style.font = '14px sans-serif';
-    el.toast.style.zIndex = '31';
     el.toast.style.opacity = '0';
-    el.toast.style.transition = 'opacity 0.4s';
-    el.toast.style.pointerEvents = 'none';
     document.body.appendChild(el.toast);
   }
 
@@ -745,117 +770,282 @@ RC.garage = (function () {
     el.condition.textContent = 'Condition: ' + condition + '%';
     var cost = Math.max(REPAIR_MIN, Math.round(dmg * REPAIR_PER_POINT));
     if (dmg <= 0) {
-      el.repair.textContent = 'No damage to repair';
-      el.repair.style.opacity = '0.55';
+      setLabel(el.repair, 'No damage to repair');
+      el.repair.classList.add('ws-dim');
     } else {
-      el.repair.textContent = 'Repair — $' + cost;
-      el.repair.style.opacity = '1';
+      setLabel(el.repair, 'Repair — $' + cost);
+      el.repair.classList.remove('ws-dim');
     }
-    var id = RC.tuningParts.current();
-    var car = RC.tuningParts.cars().filter(function (c) { return c.id === id; })[0];
-    el.title.textContent = 'Garage' + (car ? ' - ' + car.name : '');
+    var id = RC.tuningParts.current(), car = ownCar(id);
+    modelStrip(car);
     kitButton(el.engine, id, 'engine', 'Engine');
     kitButton(el.handling, id, 'handling', 'Handling');
-    el.parts.textContent = id ? 'Parts workshop' : 'Parts: not your car';
-    el.parts.style.opacity = id ? '1' : '0.55';
-    el.wallet.textContent = 'Wallet: $' + RC.save.wallet();
-    if (RC.tuningMenu) RC.tuningMenu.refresh();
+    if (el.walletText) el.walletText.textContent = '$' + RC.save.wallet();
+    else el.wallet.textContent = 'Wallet: $' + RC.save.wallet();
+    refreshRespray();
+    refreshView(id);
   }
 
-  /* the full catalogue (js/tuning-menu.js) stands in for the short panel */
-  function openParts() {
-    var id = RC.tuningParts.current();
-    if (!id || !base || !RC.tuningMenu) {
+  /* the model strip under the title: the car's thumbnail, its name and
+     the gearbox it drives through */
+  function modelStrip(car) {
+    if (!el.model) return;
+    el.model.textContent = '';
+    var thumb = document.createElement('span');
+    thumb.className = 'ws-thumb';
+    if (RC.workshopArt) thumb.innerHTML = RC.workshopArt.carSide();
+    el.model.appendChild(thumb);
+    var name = document.createElement('span');
+    name.className = 'ws-modelname';
+    name.textContent = car ? car.name : 'No car of his here';
+    el.model.appendChild(name);
+    var d = drivenCar(), mesh = d ? d.mesh : null, gearbox = null;
+    var fitted = car && RC.tuningParts ? RC.tuningParts.fitted(car.id).transmission : null;
+    try {
+      gearbox = RC.transmission && RC.transmission.of(car && car.id === 'own' ? null : mesh, fitted);
+    } catch (e) { gearbox = null; }
+    if (gearbox && gearbox.ratios && gearbox.ratios.length) {
+      var tag = document.createElement('span');
+      tag.className = 'ws-tag';
+      tag.appendChild(art('transmission'));
+      var text = document.createElement('span');
+      text.textContent = gearbox.ratios.length + '-speed';
+      tag.appendChild(text);
+      el.model.appendChild(tag);
+    }
+  }
+
+  function ownCar(id) {
+    return RC.tuningParts.cars().filter(function (c) { return c.id === id; })[0] || null;
+  }
+
+  function tuned(system) { return SYSTEMS.indexOf(system) >= 0; }
+
+  function dropPreview() {
+    if (undo) undo();
+    undo = null;
+  }
+
+  /* a category of the left rail */
+  function show(system) {
+    if (system !== 'service' && wantedStars() > 0) return;
+    if (tuned(system) && (!RC.tuningParts.current() || !base || !RC.tuningMenu)) {
       toast('Only your own cars can be tuned');
       return;
     }
-    panel.style.display = 'none';
-    RC.tuningMenu.open({
-      car: function () {
-        var car = RC.tuningParts.cars().filter(function (c) { return c.id === id; })[0];
-        var d = drivenCar();
-        return { id: id, name: car.name, model: car.model,
-          mesh: d && RC.tuningParts.current() === id ? d.mesh : null };
-      },
-      base: base,
-      repair: function () {
-        var dmg = carDamage();
-        return { idle: dmg <= 0,
-          text: 'Repair — $' + Math.max(REPAIR_MIN, Math.round(dmg * REPAIR_PER_POINT)) };
-      },
-      onRepair: doRepair,
-      onChange: function () { applyUpgrades(); },
-      onBack: function () {
-        panel.style.display = 'block';
-        layoutPanel();
-        refreshPanel();
-      },
-      onClose: closePanel
+    if (RC.garagePaint) RC.garagePaint.cancel();
+    if (RC.tuningMenu) RC.tuningMenu.close();
+    dropPreview();
+    drawnExtra = '';
+    el.setup.textContent = '';
+    el.extraPane.textContent = '';
+    el.list.scrollLeft = 0;
+    panel.classList.remove('ws-drawer');
+    RC.workshop.set({ system: system, slot: null, candidate: null, fitted: {}, proposed: {},
+      settings: {} });
+    if (tuned(system)) {
+      var id = RC.tuningParts.current();
+      RC.tuningMenu.open({
+        system: system,
+        car: function () {
+          var car = ownCar(id), d = drivenCar();
+          return { id: id, name: car.name, model: car.model,
+            mesh: d && RC.tuningParts.current() === id ? d.mesh : null };
+        },
+        base: base,
+        list: el.list, actions: el.actions, detail: el.detail,
+        onChange: function () { applyUpgrades(); },
+        condition: function () { return 100 - Math.round(carDamage()); },
+        wear: function () {
+          var d = drivenCar(), wheels = RC.models.wheelDamage;
+          return d && wheels && wheels.effects(d.mesh) || null;
+        }
+      });
+    }
+    refreshPanel();
+  }
+
+  /* what the chosen category shows, and who is on the rail */
+  function refreshView(id) {
+    var session = RC.workshop, system = session.state().system;
+    var wanted = wantedStars() > 0, painting = !!(RC.garagePaint && RC.garagePaint.trying());
+    if (system === 'paint' && !painting || wanted && system !== 'paint' && system !== 'service' ||
+        tuned(system) && RC.tuningParts.current() !== (RC.tuningMenu.isOpen ? id : null)) {
+      show('service');
+      return;
+    }
+    var d = drivenCar(), car = ownCar(id), mesh = d ? d.mesh : null;
+    session.set({ car: car && { id: id, name: car.name, model: car.model, mesh: mesh }, mesh: mesh });
+    var categories = session.categories();
+    var names = categories.map(function (c) { return c.id; }).join();
+    if (names !== extraNames) {
+      extraNames = names;
+      el.extra.textContent = '';
+      categories.forEach(function (c) {
+        var b = document.createElement('button');
+        b.id = 'workshop-category-' + c.id;
+        b.type = 'button';
+        b.className = 'ws-cat';
+        if (c.icon) b.innerHTML = c.icon;
+        else b.appendChild(art(c.id));
+        var label = document.createElement('span');
+        label.className = 'ws-cat-label';
+        label.textContent = c.name;
+        b.appendChild(label);
+        b.addEventListener('click', function () { show(c.id); });
+        el.extra.appendChild(b);
+      });
+    }
+    var extra = session.category(system);
+    el.services.style.display = system === 'service' && !wanted ? '' : 'none';
+    el.note.textContent = wanted && !painting ?
+      'The police are looking for you: only a respray here.' : '';
+    el.list.style.display = tuned(system) ? '' : 'none';
+    el.actions.style.display = tuned(system) ? '' : 'none';
+    el.graphs.style.display = el.detail.style.display = tuned(system) ? '' : 'none';
+    el.setup.style.display = el.extraPane.style.display = extra ? '' : 'none';
+    var compare = tuned(system) || !!(extra && extra.pane);
+    el.compare.style.display = compare ? '' : 'none';
+    panel.classList.toggle('ws-compare', compare);
+    el.extra.style.display = wanted ? 'none' : '';
+    el.systems.forEach(function (b) {
+      b.style.display = wanted ? 'none' : '';
+      b.classList.toggle('ws-dim', !id);
     });
+    el.rail.children[0].classList.toggle('ws-on', system === 'service');
+    el.respray.classList.toggle('ws-on', system === 'paint');
+    el.systems.forEach(function (b, i) {
+      b.classList.toggle('ws-on', system === SYSTEMS[i]);
+    });
+    categories.forEach(function (c) {
+      var b = document.getElementById('workshop-category-' + c.id);
+      if (b) b.classList.toggle('ws-on', system === c.id);
+    });
+    if (tuned(system)) RC.tuningMenu.refresh();
+    if (extra) {
+      var state = session.state();
+      var now = JSON.stringify([extra.id, session.version(), state.slot, state.candidate]);
+      if (now !== drawnExtra) {
+        drawnExtra = now;
+        dropPreview();
+        el.setup.textContent = '';
+        el.extraPane.textContent = '';
+        if (extra.setup) extra.setup(el.setup, state);
+        if (extra.pane) extra.pane(el.extraPane, state);
+        if (extra.preview) undo = extra.preview(state) || null;
+      }
+    }
+  }
+
+  /* the front of the car, from wherever the chosen category looks */
+  function frame() {
+    if (!RC.workshopCamera) return;
+    var state = RC.workshop.state(), d = drivenCar(), extra = RC.workshop.category(state.system);
+    RC.workshopCamera.update(d && d.mesh, poi.building,
+      extra && extra.camera ? extra.camera(state) : engineView(state), state);
+  }
+
+  var SHOWS = { turbo: 'turbo', stage: 'turbo', intercooler: 'intercooler', intake: 'intake',
+    cooling: 'cooling' };
+
+  function underBonnet(state) { return state.system === 'Engine' || state.system === 'Turbo'; }
+
+  /* the bonnet up over the engine, or on its way down */
+  function bonnet(dt) {
+    if (!RC.workshopHood) return;
+    var state = RC.workshop.state(), d = drivenCar(), on = underBonnet(state);
+    var fitted = state.proposed || {};
+    RC.workshopHood.update(dt, d && d.mesh, on && !!RC.tuningParts.current(),
+      { turbo: !!fitted.turbo, intercooler: !!fitted.intercooler });
+  }
+
+  /* from over the nose, down into the bay at the part in question */
+  function engineView(state) {
+    var hood = RC.workshopHood, d = drivenCar();
+    /* the exhaust is an engine part, but its tip is round the back */
+    if (!hood || !d || !underBonnet(state) || state.slot === 'exhaust') return null;
+    var at = hood.anchor(SHOWS[state.slot]) || hood.anchor('engine');
+    if (!at) return null;
+    return { forward: 2.7, side: 0.85, up: 2.15, atWorld: at };
+  }
+
+  /* his car, all of it, in the open bay with him at the wheel */
+  function inBay() {
+    var ps = RC.player && RC.player.state;
+    var st = RC.car && RC.car.state;
+    if (ps && ps.mode !== 'driving' || !st || !st.pos) return false;
+    var dx = st.pos.x - poi.building.x, dz = st.pos.z - poi.building.z - BAY.z;
+    return dx >= BAY.front && dx <= BAY.back && Math.abs(dz) <= BAY.half;
+  }
+
+  function wantedStars() {
+    return RC.police && RC.police.state ? RC.police.state.wanted : 0;
+  }
+
+  function openPaint() {
+    var d = drivenCar();
+    if (!inBay()) toast('Drive into the bay to respray');
+    else if (!d || !RC.garagePaint || !RC.garagePaint.paintable(d.mesh)) toast('This one cannot be resprayed');
+    else {
+      show('service');
+      RC.workshop.set({ system: 'paint' });
+      RC.garagePaint.open(d.mesh);
+      refreshPanel();
+    }
+  }
+
+  /* a colour on trial is taken back if the car leaves the bay */
+  function refreshRespray() {
+    var paint = RC.garagePaint, d = drivenCar();
+    if (!paint) return;
+    var there = inBay();
+    if (paint.trying() && (!there || !d || paint.trying() !== d.mesh)) paint.cancel();
+    el.condition.hidden = wantedStars() > 0;
+    var can = there && d && paint.paintable(d.mesh);
+    setLabel(el.respray, !there ? 'Paint: drive into the bay' :
+      can ? 'Paint - $' + paint.PRICE : 'Paint: not this vehicle');
+    el.respray.classList.toggle('ws-dim', !can);
+    if (paint.trying()) paint.refresh();
   }
 
   function kitButton(button, id, kind, name) {
     var k = id ? RC.tuningParts.kit(id, kind) : null;
     var done = !k || !k.parts.length;
-    button.textContent = !k ? name + ': not your car'
+    setLabel(button, !k ? name + ': not your car'
       : done ? name + ': tier ' + k.tier + ' (max)'
-      : name + ' tier ' + (k.tier + 1) + (k.cost ? ' — $' + k.cost : ' — refit');
-    button.style.opacity = done ? '0.55' : '1';
-  }
-
-  /* A short touch screen (a phone held sideways): the panel stands left of
-     the right-hand buttons, ends above the brake, shows the services in two
-     columns and the wallet first. Elsewhere it keeps the tall column. */
-  function layoutPanel() {
-    var phone = isPhoneLike();
-    var compact = phone && window.innerHeight < 560;
-    var column = document.getElementById('btn-pause');
-    var right = column && column.getClientRects().length ?
-      column.getBoundingClientRect().left - 8 : window.innerWidth - 8;
-    var brake = document.getElementById('btn-brake');
-    var floor = brake && brake.getClientRects().length ?
-      brake.getBoundingClientRect().top - 8 : window.innerHeight - 8;
-    var width = Math.min(380, right - 8);
-    var narrow = window.innerWidth < 600;
-    panel.style.top = compact ? '8px' : narrow ? '96px' : '112px';
-    panel.style.left = compact ? (right - width) + 'px' : narrow ? '50%' : 'auto';
-    panel.style.right = compact || narrow ? 'auto' : '14px';
-    panel.style.transform = narrow && !compact ? 'translateX(-50%)' : 'none';
-    panel.style.width = compact ? width + 'px' : narrow ? 'min(92vw, 340px)' : '264px';
-    panel.style.maxHeight = compact ? (floor - 8) + 'px' : '76vh';
-    panel.style.padding = compact ? '8px 10px' : '14px';
-    el.services.style.display = compact ? 'grid' : 'block';
-    el.services.style.gridTemplateColumns = '1fr 1fr';
-    el.services.style.columnGap = '8px';
-    el.services.style.alignItems = 'center';
-    el.plateRow.style.margin = compact ? '6px 0' : '10px 0 4px';
-    el.title.style.marginBottom = compact ? '0' : '8px';
-    el.condition.style.margin = compact ? '0' : '4px 0 8px';
-    el.wallet.style.margin = compact ? '2px 0' : '8px 0';
-    el.wallet.style.fontWeight = compact ? 'bold' : 'normal';
-    el.plateApply.style.whiteSpace = 'nowrap';
-    el.plateApply.style.padding = compact ? '6px 0' : '6px';
-    panel.insertBefore(el.wallet, compact ? el.condition : el.close);
+      : name + ' tier ' + (k.tier + 1) + (k.cost ? ' — $' + k.cost : ' — refit'));
+    button.classList.toggle('ws-dim', done);
   }
 
   function openPanel() {
     open = true;
     bayArmed = false;
+    letGo();
+    holdStill();
+    if (RC.camera && RC.camera.releaseMouse) RC.camera.releaseMouse();
+    RC.workshop.set({ open: true });
     if (panel) {
       panel.style.display = 'block';
-      layoutPanel();
-      panel.scrollTop = 0;
+      document.body.classList.add('workshop-open');
+      if (el.plateInput) el.plateInput.value = sanitizePlate(g.plate);
+      show('service');
     }
-    if (el.plateInput) el.plateInput.value = sanitizePlate(g.plate);
-    refreshPanel();
   }
 
   function closePanel() {
     if (bayHeld) letGo();
     bayHeld = false;
     open = false;
-    if (panel) panel.style.display = 'none';
+    if (RC.garagePaint) RC.garagePaint.cancel();
+    dropPreview();
+    if (RC.workshopHood) RC.workshopHood.close();
+    if (panel) {
+      panel.style.display = 'none';
+      document.body.classList.remove('workshop-open');
+    }
     if (RC.tuningMenu) RC.tuningMenu.close();
+    if (RC.workshopCamera) RC.workshopCamera.release();
+    RC.workshop.reset();
   }
 
   /* ---- actions ---- */
@@ -927,7 +1117,7 @@ RC.garage = (function () {
     if (!atGarage(pp.pos)) return null;
     var reason = null;
     var wanted = RC.police && RC.police.state ? RC.police.state.wanted : 0;
-    if (wanted > 0) reason = 'lose the police first';
+    if (wanted > 0 && !inBay()) reason = 'lose the police first, or respray in the bay';
     else if (!pp.onFoot && pp.speed * 3.6 >= STOP_KMH) reason = 'stop the car to open';
     return { name: 'Garage', price: 0, reason: reason, phone: isPhoneLike() };
   }
@@ -972,9 +1162,8 @@ RC.garage = (function () {
     interactPressed = false;
     prevInteract = down;
     if (edge && inside && kmh < STOP_KMH && !open) {
-      var wanted = RC.police && RC.police.state ? RC.police.state.wanted : 0;
-      if (wanted > 0) {
-        toast('Lose the police first');
+      if (wantedStars() > 0 && !inBay()) {
+        toast('Lose the police first, or drive into the bay');
       } else {
         openPanel();
       }
@@ -1009,10 +1198,9 @@ RC.garage = (function () {
     var dx = st.pos.x - poi.building.x, dz = st.pos.z - poi.building.z - BAY.z;
     if (dx < BAY_CLEAR || dx > BAY.back + 3 || Math.abs(dz) > BAY.half + 1.2) bayArmed = true;
     var driving = !ps || ps.mode === 'driving';
-    var wanted = RC.police && RC.police.state ? RC.police.state.wanted : 0;
     var inside = dx >= BAY.front && dx <= BAY.back && Math.abs(dz) <= BAY.half;
     if (!driving) bayHeld = false;       /* he got out: he may walk */
-    if (!driving || wanted > 0) bayStopping = false;
+    if (!driving) bayStopping = false;
     else if (bayArmed && !open && inside && Math.abs(st.speed) * 3.6 <= BAY_KMH && !bayStopping) {
       bayStopping = true;
       letGo();
@@ -1042,9 +1230,6 @@ RC.garage = (function () {
     initSmoke();
     /* event-based edge on top of the per-frame key map: a quick tap
        between two frames (low fps) still opens the panel */
-    window.addEventListener('resize', function () {
-      if (panel && panel.style.display !== 'none') layoutPanel();
-    });
     window.addEventListener('keydown', function (e) {
       if (e.repeat) return;
       if (e.code === interactCode()) interactPressed = true;
@@ -1059,9 +1244,17 @@ RC.garage = (function () {
         closePanel();
         e.preventDefault();
         e.stopImmediatePropagation();
+      } else if (open && e.target !== el.plateInput &&
+          (!RC.app || RC.app.getState() === 'play')) {
+        /* browsing: Tab, Enter and Space work the buttons, nothing plays */
+        /* the browser's own keys (reload, zoom) stay the browser's */
+        var browsers = e.ctrlKey || e.metaKey || e.altKey || /^F\d/.test(e.code);
+        if (KEEP.indexOf(e.code) < 0 && !browsers) e.preventDefault();
+        e.stopImmediatePropagation();
       } else if (!e.repeat) delete muted[e.code];
       else if (muted[e.code]) e.stopImmediatePropagation();
     }, true);
+    RC.workshop.owner(closePanel);
     inited = true;
   }
 
@@ -1071,6 +1264,7 @@ RC.garage = (function () {
     var st = RC.car && RC.car.state;
     if (!st || !st.pos) return;
     applyUpgrades();
+    if (RC.garagePaint) RC.garagePaint.keepOwn(RC.car.mesh);
     trackDamage(dt, st);
     driveIn(dt, st);
     watchCar();
@@ -1078,7 +1272,12 @@ RC.garage = (function () {
     updateSmoke(dt, st);
     trigger();
     renderHint();
-    if (open) refreshPanel();
+    if (open) {
+      if (!RC.player || !RC.player.state || RC.player.state.mode === 'driving') holdStill();
+      refreshPanel();
+      bonnet(dt);
+      frame();
+    }
   }
 
   return {
@@ -1087,6 +1286,7 @@ RC.garage = (function () {
     resetDamage: resetDamage,
     state: function () { return g; },
     damage: carDamage,
-    hint: hint
+    hint: hint,
+    say: toast       /* a line at the foot of its panel */
   };
 })();

@@ -204,14 +204,14 @@ RC.core = (function () {
       renderer.outputEncoding = THREE.sRGBEncoding;
     }
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
+    renderer.toneMappingExposure = 0.72;  /* noon, data/atmosphere.js */
     container.appendChild(renderer.domElement);
 
     scene = new THREE.Scene();
     scene.background = new THREE.Color(0x9ec4e4);
     scene.fog = new THREE.Fog(0x9ec4e4, 1e7, 2e7);   /* none until the weather brings it */
 
-    sun = new THREE.DirectionalLight(0xfff1de, 2.2);
+    sun = new THREE.DirectionalLight(0xfff1de, 3.0);
     sun.position.set(70, 110, 45);
     sun.shadow.mapSize.set(4096, 4096); /* 0.063 m/texel over +/-130 m: fine enough that normalBias 0.10 (data/atmosphere.js) clears glass acne without detaching trunk shadows */
     sun.shadow.camera.left = -130;
@@ -224,7 +224,7 @@ RC.core = (function () {
     scene.add(sun);
     scene.add(sun.target);
 
-    var hemi = new THREE.HemisphereLight(0xcfe4ff, 0x4a7c3a, 0.9);
+    var hemi = new THREE.HemisphereLight(0xbfd4ee, 0x5c5e48, 0.65);
     scene.add(hemi);
 
     window.addEventListener('resize', onResize);
@@ -280,6 +280,8 @@ RC.core = (function () {
 
   var shadowFrame = 0;
   function frame(now) {
+    /* re-register first: one exception in update must not stop the whole loop */
+    requestAnimationFrame(frame);
     var dt = (now - last) / 1000;
     last = now;
     if (dt > 0.05) dt = 0.05;
@@ -292,7 +294,6 @@ RC.core = (function () {
       renderer.render(scene, RC.camera.camera);
     }
     if (renderer) keepShaders(renderer.info.programs);
-    requestAnimationFrame(frame);
   }
 
   var api = {

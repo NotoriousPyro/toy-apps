@@ -6,15 +6,18 @@
  * tank is the army's model (models/army-tank.js), already standing in the
  * scene as a solid. Whoever takes it over must first stop its crew driving
  * it. While aboard the player's mode is 'tank'. The pedals and arrows drive,
- * the gun follows the view, Space or the Fire button shoots. The two sights
- * — the fixed centre crosshair and the ring where the gun points — are
- * drawn by js/tank-sights.js, fed here every frame. */
+ * the gun follows the view, a click, Space or the Fire button shoots, and a
+ * held right button brings a closer, steadier sight. The two sights — the
+ * centre crosshair and the ring where the gun points — are drawn by
+ * js/tank-sights.js, fed here every frame. */
 window.RC = window.RC || {};
 RC.tankDrive = (function () {
   'use strict';
 
   var RELOAD = 3, LOOK = 0.12, FAR = 80, STEP = 2.5, REACH = 3.4;
+  var SLEW = 2.5;        /* rad/s the player's turret slews: a half turn in ~1.3 s */
   var tank = null, aboard = false, wait = 0, shell = null, button = null, looked = 0, falls = null;
+  var captureSeen = false;   /* the press that asked for the mouse has been seen */
 
   /* anything solid or any vehicle at p, other than the tank itself */
   function occupied(p, margin, driving) {
@@ -115,28 +118,36 @@ RC.tankDrive = (function () {
     return { pos: pos, dir: dir };
   }
 
-  /* where a shell from the gun as it lies now would stop */
-  function fall(dt) {
+  /* where a shell from the gun as it lies now would stop. While the gun is
+   still swinging the prediction is refreshed often, so that the ring never
+   shows a shot the barrel has already left behind. */
+  function fall(dt, err) {
     var m = muzzle();
-    /* a few times a second: it looks along the whole path */
     looked -= dt;
-    if (looked <= 0 || !falls) {
-      looked = LOOK;
+    if (looked <= 0) {
+      looked = err > 0.05 ? 0.04 : LOOK;
       falls = RC.tankShells.path(m.pos, m.dir, tank.group);
     }
     return { from: m.pos, to: falls };
   }
 
   /* where the camera's centre ray meets the world: the ground, a vehicle
-     or a wall, marched like a shell's path. A ground hit under the hull
-     itself is passed over — the ray only grazes the tank there. */
+     or a wall, marched like a shell's path. What stands between the eye and
+     the turret pivot — a car right behind the hull, the ground under the
+     camera — is not a target: honouring it would drag the gun back towards
+     the camera. A ground hit under the hull itself is passed over too — the
+     ray only grazes the tank there. Intentional rear aim still works: swing
+     the view round and the ray reaches what lies beyond the pivot. */
   function seen() {
     var cam = RC.camera.camera;
     var from = cam.getWorldPosition(new THREE.Vector3());
     var dir = cam.getWorldDirection(new THREE.Vector3());
     var p = from.clone(), s = tank.state;
+    var pivot = tank.turret.getWorldPosition(new THREE.Vector3());
+    var near = from.distanceTo(pivot) - 1.2;
     for (var d = STEP; d <= FAR; d += STEP) {
       p.copy(from).addScaledVector(dir, d);
+      if (d < near) continue;
       var ground = RC.car.groundHeight(p.x, p.z);
       if (p.y <= ground + 0.2) {
         if (Math.hypot(p.x - s.pos.x, p.z - s.pos.z) < tank.bounds.halfLength + 1) continue;
@@ -149,9 +160,10 @@ RC.tankDrive = (function () {
   }
 
   /* the turret and the gun slew to where the camera looks, at their own
-     bounded rates and the short way round; the hull never moves */
+     bounded rates and the short way round; the hull never moves. Returns
+     how far off they still point, rad. */
   function aim(dt) {
-    tank.aim(seen(), dt);
+    return tank.aim(seen(), dt, SLEW);
   }
 
   function fire() {
@@ -197,6 +209,8 @@ RC.tankDrive = (function () {
   function seated(on) {
     aboard = on;
     falls = null;
+    captureSeen = false;
+    if (!on && RC.camera && RC.camera.steady) RC.camera.steady(false);
     tank.group.userData.ownPlayer = on;   /* the camera looks past it */
     controls(on);
   }
@@ -210,8 +224,8 @@ RC.tankDrive = (function () {
     seated(true);
     RC.camera.setMode('chase');
     RC.camera.snap(view());
-    RC.hud.flash(RC.player.touch() ? 'Tank: drag to turn the gun, Fire to shoot' :
-      'Tank: drag to turn the gun, Space to shoot');
+    RC.hud.flash(RC.player.touch() ? 'Tank: drag to aim, Fire to shoot' :
+      'Tank: mouse to aim, click or Space to shoot, hold right for a closer sight');
     return true;
   }
 
@@ -260,8 +274,8 @@ RC.tankDrive = (function () {
     ps.heading = tank.state.heading;
     ps.speed = tank.state.speed;
     RC.camera.update(dt, view());
-    aim(dt);
-    var path = fall(dt);
+    var err = aim(dt);
+    var path = fall(dt, err);
     button.disabled = wait > 0;
     if (RC.tankSights) RC.tankSights.update(dt, { aboard: true,
       camera: RC.camera.camera, from: path.from, to: path.to });
@@ -295,6 +309,40 @@ RC.tankDrive = (function () {
     if (!aboard || e.repeat || RC.data.inputMap.keys.fire.indexOf(e.code) === -1) return;
     e.preventDefault();
     fire();
+  });
+  /* the mouse: a left click on the view shoots, a held right button is the
+     closer, steadier sight. The press that asks for the pointer lock is not
+     a shot (js/camera.js says so through takingPress) — only that first
+     press, though: a browser that refuses the lock without a word must not
+     mute the gun for ever. A click on a button or panel is not one either. */
+  function mouseButton(e) {
+    if (!aboard || e.pointerType !== 'mouse') return;
+    if (e.button === 2) {
+      /* let go while the left is still down, it is a move, not a pointerup */
+      if (RC.camera && RC.camera.steady) RC.camera.steady(e.type !== 'pointermove' || !!(e.buttons & 2));
+      return;
+    }
+    if (e.button !== 0 || (e.type === 'pointermove' && !(e.buttons & 1))) return;
+    var canvas = RC.core.renderer && RC.core.renderer.domElement;
+    if (e.target !== canvas) return;
+    var taking = RC.camera && RC.camera.takingPress && RC.camera.takingPress();
+    if (taking && !captureSeen) { captureSeen = true; return; }
+    if (!taking) captureSeen = false;
+    fire();
+  }
+  window.addEventListener('pointerdown', mouseButton);
+  /* a second button pressed while one is held arrives as a move */
+  window.addEventListener('pointermove', mouseButton);
+  /* a lock that is granted shows the refusal guard is not needed: after
+     Escape the press that takes the mouse back is not a shot either */
+  if (window.document && document.addEventListener) document.addEventListener('pointerlockchange', function () {
+    if (document.pointerLockElement) captureSeen = false;
+  });
+  window.addEventListener('pointerup', function (e) {
+    if (e.button === 2 && RC.camera && RC.camera.steady) RC.camera.steady(false);
+  });
+  window.addEventListener('pointercancel', function () {
+    if (RC.camera && RC.camera.steady) RC.camera.steady(false);
   });
   window.addEventListener('rc:vehicle-destroyed', function (e) {
     if (!aboard || e.detail.mesh !== tank.group) return;

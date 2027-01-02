@@ -1,0 +1,174 @@
+/* Real Car — the workshop view: charcoal instrument panels round an open
+   middle where the live car stands, white type on metal, one bold amber
+   selection, illustrated part cards along the bottom and the comparison
+   on the right. The art comes from js/workshop-art.js. */
+#garage-panel.overlay { display: block; z-index: 30; background: none; color: #eef1f4;
+  font: 14px/1.35 "Segoe UI", system-ui, sans-serif; backdrop-filter: none; }
+#workshop-head, #workshop-rail, #workshop-tray, #workshop-pane {
+  position: absolute; box-sizing: border-box; color: #eef1f4;
+  background: linear-gradient(180deg, rgba(30, 34, 41, 0.96), rgba(17, 19, 24, 0.96));
+  border: 1px solid #3a424e; border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+#workshop-head { left: 10px; right: 10px; top: 10px; display: flex; align-items: center;
+  gap: 10px 18px; padding: 8px 14px; min-height: 62px; }
+.ws-brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.ws-emblem { width: 42px; height: 42px; flex: none; line-height: 0; }
+.ws-emblem svg { width: 42px; height: 42px; }
+.ws-titlebox { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ws-title { font-size: 15px; font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase; color: #f4f6f8; }
+.ws-model { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ws-thumb { width: 46px; height: 22px; color: #cfd6de; line-height: 0; flex: none; }
+.ws-thumb svg { width: 46px; height: 22px; }
+.ws-modelname { font-size: 13px; color: #cfd6de; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ws-tag { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border: 1px solid #3a424e;
+  border-radius: 999px; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: #9aa3ad; }
+.ws-tag .ws-ico, .ws-tag svg { width: 14px; height: 14px; }
+.ws-status { flex: 1; display: flex; align-items: center; justify-content: flex-end; gap: 6px 18px; flex-wrap: wrap; }
+#garage-condition { font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: #9aa3ad; }
+#garage-wallet { display: inline-flex; align-items: center; gap: 7px; color: #ffc94d; font-weight: 700;
+  font-size: 16px; font-variant-numeric: tabular-nums; }
+#garage-wallet .ws-ico, #garage-wallet svg { width: 19px; height: 19px; }
+
+/* the category rail: large drawn icons with labels, one filled amber row */
+#workshop-rail { left: 10px; top: 84px; bottom: 10px; width: 172px; padding: 8px; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 6px; }
+.ws-extra { display: contents; }
+.ws-cat, .ws-btn, .ws-chip, .ws-card {
+  flex: none; font: inherit; color: #eef1f4; cursor: pointer;
+  background: linear-gradient(180deg, #2c333d, #232830);
+  border: 1px solid #3d4652; border-radius: 9px;
+}
+.ws-cat:hover, .ws-btn:hover, .ws-chip:hover, .ws-card:hover { border-color: #5a6472; background: #313945; }
+.ws-cat { display: flex; align-items: center; gap: 11px; min-height: 54px; padding: 8px 12px; text-align: left; }
+.ws-cat .ws-ico { width: 27px; height: 27px; flex: none; line-height: 0; color: #cfd6de; }
+.ws-cat .ws-ico svg { width: 27px; height: 27px; }
+.ws-cat-label { font-size: 12px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase; }
+.ws-cat.ws-on { background: linear-gradient(180deg, #ffc94d, #f5b01e); border-color: #ffd479; color: #1a1c20;
+  box-shadow: 0 2px 10px rgba(245, 176, 30, 0.35); }
+.ws-cat.ws-on .ws-ico { color: #1a1c20; }
+.ws-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 8px 14px;
+  font-size: 12px; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; }
+.ws-btn .ws-ico { width: 19px; height: 19px; line-height: 0; }
+.ws-btn .ws-ico svg { width: 19px; height: 19px; }
+.ws-go { background: linear-gradient(180deg, #ffc94d, #f5b01e); border-color: #ffd479; color: #1a1c20; font-weight: 700; }
+.ws-go:hover { background: linear-gradient(180deg, #ffd479, #ffc94d); }
+.ws-go .ws-ico { color: #1a1c20; }
+.ws-btn:disabled { opacity: 0.45; cursor: default; }
+.ws-chip { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; min-height: 34px;
+  font-size: 12px; letter-spacing: 0.05em; text-transform: uppercase; border-radius: 999px; }
+.ws-chip .ws-ico { width: 20px; height: 20px; line-height: 0; color: #9fc7e8; }
+.ws-chip .ws-ico svg { width: 20px; height: 20px; }
+.ws-chip.ws-on { background: linear-gradient(180deg, #ffc94d, #f5b01e); border-color: #ffd479; color: #1a1c20; font-weight: 700; }
+.ws-chip.ws-on .ws-ico { color: #1a1c20; }
+.ws-on { border-color: #ffb627; }
+.ws-dim { opacity: 0.5; }
+.ws-card.ws-on { background: linear-gradient(180deg, #3d3216, #2c2410); border-color: #ffb627;
+  box-shadow: inset 0 0 0 1px #ffb627; }
+
+/* the bottom tray: service tiles, slot chips and the illustrated part cards */
+#workshop-tray { left: 192px; right: 10px; bottom: 10px; max-height: 47%; overflow-y: auto; padding: 10px 12px; }
+.ws-compare #workshop-tray { right: 360px; }
+#workshop-tray:empty, .ws-services:empty, .ws-actions:empty, #tuning-list:empty { display: none; }
+.ws-services { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; }
+.ws-services .ws-btn { min-height: 56px; font-size: 13px; }
+.ws-services .ws-btn .ws-ico, .ws-services .ws-btn svg { width: 25px; height: 25px; }
+.ws-plate { display: flex; align-items: center; gap: 8px; }
+.ws-plate .ws-ico { width: 24px; height: 24px; color: #cfd6de; line-height: 0; }
+.ws-plate .ws-ico svg { width: 24px; height: 24px; }
+#garage-plate-input { width: 130px; padding: 8px 10px; font-size: 16px; letter-spacing: 0.12em;
+  text-transform: uppercase; background: #f4f1e8; color: #111; border: 0; border-radius: 7px; }
+.ws-actions { display: flex; align-items: center; gap: 12px; margin: 8px 0 6px; }
+.ws-about { flex: 1; color: #b8c0ca; font-size: 13px; }
+.ws-about b { color: #fff; font-size: 15px; letter-spacing: 0.02em; }
+.ws-warn { color: #ff9c7a; }
+#tuning-list { display: flex; flex-direction: column; gap: 8px; }
+.ws-row { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 3px; scrollbar-width: thin;
+  scrollbar-color: #8a6d2a #1c2027; }
+.ws-card { width: 134px; min-height: 116px; padding: 8px 6px; display: flex; flex-direction: column;
+  align-items: center; justify-content: flex-start; gap: 4px; text-align: center; }
+.ws-card .ws-art { width: 48px; height: 48px; line-height: 0; color: #9fc7e8; margin-top: 2px; }
+.ws-card .ws-art svg { width: 48px; height: 48px; }
+.ws-card.ws-on .ws-art { color: #ffc94d; }
+.ws-card .ws-name { font-size: 12px; line-height: 15px; font-weight: 600; }
+.ws-state { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; padding: 1px 7px;
+  border-radius: 999px; border: 1px solid transparent; }
+.ws-state.ws-fitted { color: #ffd479; border-color: #8a6d2a; background: rgba(245, 176, 30, 0.12); }
+.ws-state.ws-owned { color: #9aa3ad; border-color: #3d4652; }
+.ws-state.ws-price { color: #ffc94d; font-weight: 700; border-color: transparent; font-size: 12px; }
+.ws-state.ws-warn { color: #ff9c7a; border-color: #6b3a2a; }
+
+/* the right pane: the comparison, cool blue against warm amber */
+#workshop-pane { display: none; right: 10px; top: 84px; bottom: 10px; width: 340px; overflow-y: auto; padding: 12px 14px; }
+.ws-compare #workshop-pane { display: block; }
+#workshop-compare { display: none !important; }
+.ws-caption { color: #9aa3ad; font-size: 11px; letter-spacing: 0.09em; text-transform: uppercase; margin: 10px 0 3px; }
+.ws-caption:empty { display: none; }
+.ws-sub { display: block; margin: 12px 0 5px; font-size: 12px; letter-spacing: 0.09em; text-transform: uppercase; color: #cfd6de; }
+.ws-step { display: flex; align-items: center; gap: 8px; margin: 3px 0; font-size: 13px; }
+.ws-step > span:first-child { flex: 1; }
+.ws-step .ws-btn { min-height: 30px; padding: 3px 10px; }
+.ws-value { width: 66px; text-align: center; font-variant-numeric: tabular-nums; }
+
+/* the respray swatches, in the same card language */
+#garage-paint > div:nth-child(2) { grid-template-columns: repeat(8, 1fr) !important; }
+#garage-paint .ws-swatch { padding: 0; min-height: 46px; font-size: 10px; line-height: 12px;
+  letter-spacing: 0.04em; text-transform: uppercase; border-top-width: 24px; border-top-style: solid;
+  display: flex; align-items: flex-end; justify-content: center; overflow: hidden; }
+#garage-paint-outcome { letter-spacing: 0.06em; text-transform: uppercase; font-size: 12px; }
+#garage-toast { position: fixed; left: 50%; top: 84px; transform: translateX(-50%);
+  background: rgba(20, 22, 26, 0.96); color: #ffd479; border: 1px solid #8a6d2a;
+  padding: 9px 16px; border-radius: 9px; font: 13px sans-serif; z-index: 31;
+  transition: opacity 0.4s; pointer-events: none; }
+body.workshop-open :is(#hud, .shop-msg, .combat-choice, #player-enter-exit, #btn-fire, #btn-aim, #btn-buy,
+  #launcher-line, #job-line, .hud-notice:not(.hud-notice-danger)) { visibility: hidden !important; }
+
+/* keyboard focus stays visible on the metal */
+#garage-panel :focus-visible { outline: 2px solid #ffd479; outline-offset: 2px; }
+
+/* a phone held sideways */
+@media (max-height: 520px) {
+  #workshop-head { top: 4px; left: 4px; right: 4px; padding: 4px 10px; min-height: 48px; gap: 6px 12px; }
+  .ws-emblem, .ws-emblem svg { width: 32px; height: 32px; }
+  .ws-title { font-size: 13px; }
+  #workshop-rail { top: 60px; left: 4px; bottom: 4px; width: 132px; padding: 5px; gap: 4px; }
+  .ws-cat { min-height: 40px; padding: 5px 8px; gap: 8px; }
+  .ws-cat .ws-ico, .ws-cat .ws-ico svg { width: 20px; height: 20px; }
+  .ws-cat-label { font-size: 10px; }
+  #workshop-tray { left: 142px; bottom: 4px; right: 4px; padding: 6px 8px; max-height: 54%; }
+  .ws-compare #workshop-tray { right: 268px; }
+  #workshop-pane { top: 60px; right: 4px; bottom: 4px; width: 256px; padding: 8px 10px; }
+  .ws-card { width: 104px; min-height: 84px; padding: 5px 4px; }
+  .ws-card .ws-art, .ws-card .ws-art svg { width: 34px; height: 34px; }
+  .ws-actions { margin: 4px 0 3px; }
+  .ws-actions .ws-btn { min-height: 32px; padding: 4px 10px; }
+  .ws-chip { min-height: 28px; padding: 3px 9px; }
+}
+/* narrow: the comparison is a drawer */
+@media (max-width: 700px) {
+  #workshop-compare { display: inline-flex !important; }
+  #workshop-pane, .ws-compare #workshop-pane { display: none; }
+  .ws-compare.ws-drawer #workshop-pane { display: block; top: auto; left: 4px; right: 4px; bottom: 4px;
+    width: auto; height: 55%; z-index: 2; background: #14171c; }
+  #workshop-tray, .ws-compare #workshop-tray { right: 4px; }
+}
+@media (max-width: 700px) and (orientation: portrait) {
+  #workshop-head { flex-wrap: wrap; gap: 4px 10px; padding: 6px 10px; min-height: 112px;
+    align-content: flex-start; }
+  #workshop-compare { margin-left: auto; }
+  /* one row under the title: wrapped further down, Close went under the categories */
+  #workshop-head > .ws-btn { padding: 6px 8px; letter-spacing: 0.04em; }
+  /* the name on its own row; condition and wallet beside the buttons */
+  .ws-brand { flex-basis: 100%; }
+  #garage-condition { white-space: nowrap; }
+  #workshop-rail { top: 122px; bottom: auto; left: 4px; right: 4px; width: auto;
+    flex-direction: row; overflow-x: auto; padding: 5px; }
+  .ws-cat { flex-direction: column; gap: 3px; min-height: 62px; min-width: 74px; padding: 6px 4px;
+    text-align: center; justify-content: center; }
+  .ws-cat-label { font-size: 9px; white-space: nowrap; }
+  .ws-title { font-size: 12px; letter-spacing: 0.14em; }
+  .ws-status { justify-content: flex-start; flex-direction: column; min-width: 0; }
+  #workshop-tray, .ws-compare #workshop-tray { left: 4px; max-height: 40%; }
+  #garage-paint > div:nth-child(2) { grid-template-columns: repeat(4, 1fr) !important; }
+}
+#workshop-refocus[hidden] { display: none; }

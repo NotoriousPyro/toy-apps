@@ -66,7 +66,9 @@ RC.models.townDealer = (function () {
   }
 
   function showroom() {
-    var root = new THREE.Group(), frame = structure(root), box = frame.box;
+    /* one level: js/shop-access.js takes a building by its levels of detail */
+    var root = new THREE.LOD(), inner = new THREE.Group(), frame = structure(inner), box = frame.box;
+    root.addLevel(inner, 0);
     root.name = 'shop';  /* solid shell for the vehicle and walking colliders */
     root.userData.size = { x: 30, z: 12, height: 6.6 };
     box(0, 0.08, 0, 30, 0.16, 12, 0x888e91);
@@ -85,25 +87,28 @@ RC.models.townDealer = (function () {
     box(8, 2.66, -6.54, 2, 0.12, 1.2, steel);
     box(8, 2.58, -6.7, 1, 0.04, 0.15, white, 1);
     box(0, 5.58, 6.33, 13.6, 1.46, 0.2, 0x152334);
-    lettering(root, 'FAIRVIEW MOTORS', 13.4, 1.38, 0, 5.58, 6.44);
-    /* Split sliding doors, header track, safety stripes and steel pulls. */
+    lettering(inner, 'FAIRVIEW MOTORS', 13.4, 1.38, 0, 5.58, 6.44);
+    /* A glass door between two fixed panes, header track, safety stripes and steel pulls. */
     box(0, 3.15, 6.53, 2.82, 0.22, 2.5, steel);
     box(0, 3.02, 7.5, 2.6, 0.04, 0.12, white, 1);
-    box(0, 1.55, 6, 0.09, 2.9, 0.12, steel);
-    box(0, 1.36, 6.04, 3, 0.075, 0.03, trim);
+    [-1, 1].forEach(function (s) {
+      box(s * 0.91, 2.43, 5.91, 0.86, 4.5, 0.045, 0x5793ac, 2);
+      box(s * 0.52, 1.07, 5.93, 0.08, 2.14, 0.16, steel);
+    });
+    box(0, 2.12, 5.93, 1.12, 0.08, 0.16, steel);
+    box(0, 3.42, 5.91, 0.96, 2.5, 0.045, 0x5793ac, 2);
     for (var i = -5; i <= 5; i++) {
       var x = i * 2.7;
-      box(x, 2.43, 5.91, 2.68, 4.5, 0.045, 0x5793ac, 2);
+      if (i) box(x, 2.43, 5.91, 2.68, 4.5, 0.045, 0x5793ac, 2);
       box(x - 1.35, 2.43, 5.95, 0.105, 4.64, 0.16, steel);
       box(x, 3.76, 5.97, 2.7, 0.08, 0.1, steel);
-      box(x, 0.21, 5.95, 2.7, 0.12, 0.15, steel);
+      if (i) box(x, 0.21, 5.95, 2.7, 0.12, 0.15, steel);
       box(x, 5.56, -6.26, 0.035, 1.52, 0.035, trim);
       box(x, 2.43, -6.02, 0.14, 4.7, 0.1, 0x929ca0);
       if (Math.abs(i) >= 3) box(x, 5.58, 6.26, 0.032, 1.5, 0.035, 0x536475);
     }
     [-1, 1].forEach(function (s) {
       box(s * 15.27, 4.77, 0, 0.08, 0.1, 12.5, red, 1);
-      box(s * 0.2, 1.43, 6.11, 0.04, 0.78, 0.06, white);
       box(s * 14.85, 2.44, 5.95, 0.17, 4.7, 0.2, steel);
       box(s * 14.85, 2.44, -4, 0.26, 4.7, 4, 0xbfc4c5);
       box(s * 14.85, 2.44, 2, 0.04, 4.55, 8, 0x5793ac, 2);
@@ -118,7 +123,7 @@ RC.models.townDealer = (function () {
       delete car.userData.wheels;
       car.position.set(7.6 * s, 0.18, 2.35);
       car.rotation.y = Math.PI - s * 0.92;
-      root.add(car);
+      inner.add(car);
     });
     /* Reception island and walnut slats behind it. */
     box(0, 0.7, -2.7, 4.4, 1.1, 1.15, steel);
@@ -142,9 +147,23 @@ RC.models.townDealer = (function () {
       new THREE.MeshBasicMaterial({ map: floor }));
     tile.rotation.x = -Math.PI / 2;
     tile.position.y = 0.17;
-    root.add(tile);
+    inner.add(tile);
     frame.build();
+    inner.add(door());
     return root;
+  }
+
+  /* the hinge js/shop-access.js swings: a steel frame round one pane */
+  function door() {
+    var hinge = new THREE.Group(), frame = structure(hinge), box = frame.box;
+    hinge.name = 'front-door';
+    hinge.position.set(-0.461, 0.16, 5.92);
+    [0.035, 0.887].forEach(function (x) { box(x, 0.98, 0, 0.07, 1.92, 0.05, steel); });
+    [0.07, 1.91].forEach(function (y) { box(0.461, y, 0, 0.92, 0.1, 0.05, steel); });
+    box(0.461, 0.99, 0, 0.8, 1.76, 0.02, 0x5793ac, 2);
+    [-0.06, 0.06].forEach(function (z) { box(0.8, 1.05, z, 0.04, 0.5, 0.04, white); });
+    frame.build();
+    return hinge;
   }
 
   function forecourt(lot, stock) {

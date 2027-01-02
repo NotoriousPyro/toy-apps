@@ -97,10 +97,11 @@ RC.daycycle = (function () {
   function states() {
     var atmo = data() || {};
     return [
-      { name: 'day', sun: atmo.sun, fog: atmo.fog, ambient: atmo.ambient, sky: atmo.sky },
-      { name: 'evening', sun: atmo.dusk && atmo.dusk.sun, fog: atmo.dusk && atmo.dusk.fog,
+      { name: 'day', exposure: atmo.exposure, sun: atmo.sun, fog: atmo.fog,
+        ambient: atmo.ambient, sky: atmo.sky },
+      { name: 'evening', exposure: atmo.dusk && atmo.dusk.exposure, sun: atmo.dusk && atmo.dusk.sun, fog: atmo.dusk && atmo.dusk.fog,
         ambient: atmo.dusk && atmo.dusk.ambient, sky: atmo.dusk && atmo.dusk.sky },
-      { name: 'night', sun: atmo.night && atmo.night.sun, fog: atmo.night && atmo.night.fog,
+      { name: 'night', exposure: atmo.night && atmo.night.exposure, sun: atmo.night && atmo.night.sun, fog: atmo.night && atmo.night.fog,
         ambient: atmo.night && atmo.night.ambient, sky: atmo.night && atmo.night.sky }
     ];
   }
@@ -150,6 +151,7 @@ RC.daycycle = (function () {
 
   function blendState(a, b, k) {
     return {
+      exposure: lerp(a.exposure || 1, b.exposure || 1, k),
       sun: {
         azimuthDeg: lerp(a.sun.azimuthDeg, b.sun.azimuthDeg, k),
         elevationDeg: lerp(a.sun.elevationDeg, b.sun.elevationDeg, k),
@@ -228,8 +230,19 @@ RC.daycycle = (function () {
     if (old && old.dispose) old.dispose();
   }
 
+  /* written only when the hour changes it, so that a flash which raises it
+     for a moment (warhead-effects.js) is not undone under its hand */
+  var exposure = null;
+  function applyExposure(value) {
+    var renderer = RC.core && RC.core.renderer;
+    if (!renderer || value === exposure) return;
+    exposure = value;
+    renderer.toneMappingExposure = value;
+  }
+
   function apply(s) {
     if (!discover()) return false;
+    applyExposure(s.exposure);
     var weather = RC.weather && RC.weather.update(clock);
     var overcast = weather ? Math.round(weather.overcast * 32) / 32 : 0;
     var gloom = RC.stormEffects ? RC.stormEffects.gloom() : 0;
@@ -304,6 +317,8 @@ RC.daycycle = (function () {
      controls screen shows over the play state, so it is excluded by
      name — it is intro dwell, not control. */
   function driving() {
+    /* in a shared game the sky goes on for everybody, whoever sits in a menu */
+    if (RC.lan && RC.lan.id && RC.lan.peers.length) return true;
     if (!RC.app || typeof RC.app.getState !== 'function') return true;
     if (RC.app.getState() !== 'play') return false;
     var c = typeof document !== 'undefined' && document.getElementById('controls-overlay');
@@ -369,6 +384,7 @@ RC.daycycle = (function () {
     stateAt: stateAt,
     time: function () { return clock; },
     setTime: function (t) { clock = t; },
+    exposure: function () { return exposure; },
     phase: phase,
     isNight: isNight
   };

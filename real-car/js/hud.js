@@ -525,6 +525,11 @@ RC.hud = (function () {
     return row;
   }
 
+  function flyingRows(section, touch) {
+    if (!RC.flightGuide) return;
+    RC.flightGuide.rows(touch).forEach(function (row) { section.appendChild(controlRow(row[0], row[1])); });
+  }
+
   function buildControls() {
     controlsEl = el('div', 'overlay controls-overlay');
     controlsEl.id = 'controls-overlay';
@@ -548,6 +553,7 @@ RC.hud = (function () {
     phoneSection.appendChild(controlRow('Get in / out', 'Enter / Exit button. Moving: tap Exit to jump out, hold it to stop and step out'));
     phoneSection.appendChild(controlRow('Camera', 'Camera button'));
     phoneSection.appendChild(controlRow('Look around', 'Drag the road view'));
+    phoneSection.appendChild(controlRow('Players', 'Pause, then Multiplayer, then Players, in a shared game'));
     phoneSection.appendChild(controlRow('Pause', 'Pause button'));
     phoneSection.appendChild(controlRow('Weapon', 'Tap the weapon button on foot to switch, hold it for the wheel. Walk onto a weapon to take it: launcher, grenades and TNT by the road where you start (orange mark on the map), shotgun by the corner shop, SMG by the park, scoped rifle by the blue house. Hold Fire for the SMG'));
     phoneSection.appendChild(controlRow('Crouch', 'Tap to toggle. Aim to peek over cover'));
@@ -555,8 +561,9 @@ RC.hud = (function () {
     phoneSection.appendChild(controlRow('Fire', 'Fire button'));
     phoneSection.appendChild(controlRow('Aim', 'Aim button (tap), on foot'));
     phoneSection.appendChild(controlRow('Reload', 'Reload button when armed'));
-    phoneSection.appendChild(controlRow('Buy ammo', 'Buy button in shop range'));
+    phoneSection.appendChild(controlRow('Buy ammo', 'Buy button at the counter in the corner shop'));
     phoneSection.appendChild(controlRow('Steal', 'Take button, inside a house'));
+    flyingRows(phoneSection, true);
     scroll.appendChild(phoneSection);
 
     computerSection = el('section', 'controls-section');
@@ -570,7 +577,9 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Horn', 'H'));
     computerSection.appendChild(controlRow('Get in / out', 'F. Moving: tap to jump out, hold to stop and step out'));
     computerSection.appendChild(controlRow('Camera', 'Z in a vehicle'));
-    computerSection.appendChild(controlRow('Look around', 'Mouse on foot, drag when driving'));
+    computerSection.appendChild(controlRow('View distance', 'V for near or far, the wheel or a pinch between'));
+    computerSection.appendChild(controlRow('Look around', 'Mouse on foot and driving, or drag'));
+    computerSection.appendChild(controlRow('Players', 'Hold Tab, in a shared game'));
     computerSection.appendChild(controlRow('Pause', 'Esc'));
     computerSection.appendChild(controlRow('Crouch', 'C on foot · aim to peek over cover'));
     computerSection.appendChild(controlRow('Weapon', '1 Fists · 2 Pistol · 3 Launcher · 4 Grenade · 5 TNT · 6 Shotgun · 7 SMG · 8 Rifle on foot. Walk onto a weapon to take it: launcher, grenades and TNT by the road where you start (orange mark on the map), shotgun by the corner shop, SMG by the park, scoped rifle by the blue house. Hold fire for the SMG; aim the rifle to use its scope'));
@@ -579,11 +588,12 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Guard', 'Hold right mouse with fists'));
     computerSection.appendChild(controlRow('Aim', 'Hold right mouse, on foot'));
     computerSection.appendChild(controlRow('Kick / reload', 'R with fists / pistol'));
-    computerSection.appendChild(controlRow('Buy ammo', 'E, in shop range'));
+    computerSection.appendChild(controlRow('Buy ammo', 'E at the counter in the corner shop'));
     computerSection.appendChild(controlRow('Steal', 'E, inside a house'));
     computerSection.appendChild(el('p', 'help', 'On foot you walk the way you press. Click the view to look around with the mouse; ' +
       'Esc gives the mouse back. ' +
-      'Driving, look around works in chase view and recenters after release.'));
+      'Driving, the view goes all the way round the car and comes back behind it after a moment.'));
+    flyingRows(computerSection, false);
     scroll.appendChild(computerSection);
 
     /* says that rows are still to come, and takes him there */
@@ -1337,6 +1347,7 @@ RC.hud = (function () {
       var homes = RC.homes && RC.homes.list;
       for (var i = 0; homes && i < homes.length; i++) {
         var home = homes[i];
+        if (home.commercial) continue;
         var at = home.shell.worldToLocal(pos.clone());
         var near = home.walls.some(function (wall) {
           var dx = Math.max(wall.x0 - at.x, 0, at.x - wall.x1);
@@ -1510,6 +1521,7 @@ RC.hud = (function () {
     if (RC.minimap3d && RC.minimap3d.active()) RC.minimap3d.update(carState, false);
     else drawMinimap(carState, false);
     if (RC.satnavPosition) RC.satnavPosition.update(carState);
+    if (RC.hudNotices && typeof RC.hudNotices.update === 'function') RC.hudNotices.update();
   }
 
   /* Ammo readout: live mag/reserve from the weapons module's documented
@@ -1559,7 +1571,7 @@ RC.hud = (function () {
     if (!moneyValueEl || !moneyValueEl.parentNode) return;
     moneyValueEl.parentNode.style.display = '';
     var w = RC.save && typeof RC.save.wallet === 'function' ? RC.save.wallet() : 0;
-    var text = '$' + w;
+    var text = '$' + w.toLocaleString('en-US');
     if (text !== lastMoney) {
       lastMoney = text;
       moneyValueEl.textContent = text;
@@ -1571,7 +1583,8 @@ RC.hud = (function () {
   function updateLoot(onFoot) {
     var worth = onFoot && RC.loot ? RC.loot.totalValue() : 0;
     lootEl.style.display = worth ? '' : 'none';
-    if (worth && lootValueEl.textContent !== '$' + worth) lootValueEl.textContent = '$' + worth;
+    var loot = '$' + worth.toLocaleString('en-US');
+    if (worth && lootValueEl.textContent !== loot) lootValueEl.textContent = loot;
   }
 
   /* Action buttons (phone layout only): RELOAD and BUY AMMO drive the same
@@ -1806,6 +1819,14 @@ RC.hud = (function () {
 
   function flashShopMsg(text, ms) {
     if (!shopMsgEl) return;
+    if (RC.hudNotices && typeof RC.hudNotices.flash === 'function') {
+      if (shopMsgTimer) {
+        clearTimeout(shopMsgTimer);
+        shopMsgTimer = null;
+      }
+      RC.hudNotices.flash(text, ms, shopMsgEl);
+      return;
+    }
     shopMsgEl.textContent = text;
     shopMsgEl.classList.toggle('notice', !!ms);     /* a long one wraps */
     shopMsgEl.style.display = '';
@@ -1838,12 +1859,8 @@ RC.hud = (function () {
     var inRange = false;
     var shop = RC.data && RC.data.pois && RC.data.pois.shop;
     var ps = RC.player && RC.player.state;
-    var at = ps && ps.mode === 'foot' && ps.pos ? ps.pos : carState && carState.pos;
-    if (shop && at) {
-      var dx = shop.x - at.x, dz = shop.z - at.z;
-      var r = shop.radius || 10;
-      inRange = dx * dx + dz * dz <= r * r;
-    }
+    /* buying happens at the counter inside the corner shop, not from the street */
+    if (RC.legacyShopRooms) inRange = RC.legacyShopRooms.atCounter('buildings.shop', shop, ps);
     /* the same button also sells a dealership display car: dealership.js
        owns the buy and the hint, the button only drives the interact key,
        labeled with the car's price while one is in reach */
@@ -1874,7 +1891,7 @@ RC.hud = (function () {
         var label = buyBtn.querySelector('.pedal-label');
         if (label) {
           label.textContent = inRange ? 'Buy $' + buyAmmoPrice :
-            (dealer ? 'Buy $' + dealer.price : (garage ? 'Garage' : (fence ? 'Sell all' : take ? take.label || 'Take' : job.button)));
+            (dealer ? 'Buy ' + RC.dealership.money(dealer.price) : (garage ? 'Garage' : (fence ? 'Sell all' : take ? take.label || 'Take' : job.button)));
         }
         if (!inRange) {
           var extra = dealer || garage || fence;
@@ -1953,6 +1970,7 @@ RC.hud = (function () {
        resize placement while the HUD was hidden (every rect zero), which
        left the dash at the viewport middle, under the map. */
     if (v && lastCockpit) applyDashPlacement(true);
+    if (RC.hudNotices && typeof RC.hudNotices.show === 'function') RC.hudNotices.show(v);
   }
 
   function setMuted(m) {
@@ -1973,7 +1991,7 @@ RC.hud = (function () {
     update: update,
     setStars: setStars,
     setObjective: setObjective,
-    flash: flashShopMsg,   /* a message in the middle of the screen, short unless ms says */
+    flash: flashShopMsg,   /* a short notice in the shared edge area */
     show: show,
     setMuted: setMuted,
     togglePause: togglePause,

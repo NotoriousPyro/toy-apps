@@ -11,9 +11,10 @@
  *   sell()     sells everything; the record of the sale, or null
  * }
  *
- * The shop stands where RC.data.pois.cashAndCarry { x, z, radius } says;
- * without that place it never shows. Wanted stars do not stop a sale and a
- * sale does not change them. Needs save.js, loot.js and fence.js; the icons
+ * The sale happens at the counter inside the cash and carry — RC.legacyShopRooms
+ * says where the shop and its counter stand; out on the street it never shows.
+ * Wanted stars do not stop a sale and a sale does not change them. Needs
+ * save.js, loot.js, fence.js and legacy-shop-rooms.js; the icons
  * (assets/loot-icons.js) and the till (sounds/fence-sale.js) are optional. */
 window.RC = window.RC || {};
 RC.fenceShop = (function () {
@@ -21,7 +22,6 @@ RC.fenceShop = (function () {
 
   var POI = 'cashAndCarry';
   var NAME = 'Cash & carry';
-  var STOP_KMH = 5;        /* shop rule: stop inside the marker to sell */
   var TOAST_MS = 3500;
 
   var el = null;           /* the panel and its changing parts */
@@ -30,13 +30,6 @@ RC.fenceShop = (function () {
   var toastText = '', toastUntil = 0;
   var prevInteract = false;
   var pressed = false;     /* keydown edge: a tap between two frames counts */
-
-  function playerAt() {
-    var p = RC.player && RC.player.state;
-    if (p && p.mode === 'foot' && p.pos) return { pos: p.pos, kmh: 0 };
-    var c = RC.car && RC.car.state;
-    return c && c.pos ? { pos: c.pos, kmh: Math.abs(c.speed || 0) * 3.6 } : null;
-  }
 
   function isPhoneLike() {
     return window.innerWidth < 761 || (navigator.maxTouchPoints || 0) > 0;
@@ -59,16 +52,18 @@ RC.fenceShop = (function () {
   function shopState() {
     if (!playing()) return null;
     var poi = RC.data && RC.data.pois && RC.data.pois[POI];
-    var at = playerAt();
-    if (!poi || !at) return null;
-    var dx = poi.x - at.pos.x, dz = poi.z - at.pos.z, r = poi.radius || 10;
-    if (dx * dx + dz * dz > r * r) return null;
+    var ps = RC.player && RC.player.state;
+    if (!poi || !ps || ps.mode !== 'foot' || !ps.pos) return null;
+    /* at the counter inside the shop, not through the wall from the street */
+    var rooms = RC.legacyShopRooms;
+    var b = poi.building || poi;
+    var shell = rooms && rooms.shellAt('shops.cashAndCarry', b.x, b.z);
+    if (!shell || !rooms.inside(shell, ps.pos)) return null;
+    var c = rooms.counter(shell);
+    if (!c || Math.hypot(ps.pos.x - c.x, ps.pos.z - c.z) > 2.4) return null;
     var count = countOf(RC.loot.list());
-    var reason = null;
-    if (at.kmh >= STOP_KMH) reason = 'stop the car to sell';
-    else if (!count) reason = 'nothing to sell';
-    return { name: NAME, price: RC.fence.offer(), count: count, reason: reason,
-      phone: isPhoneLike() };
+    return { name: NAME, price: RC.fence.offer(), count: count,
+      reason: count ? null : 'nothing to sell', phone: isPhoneLike() };
   }
 
   /* The HUD action is optional; the receipt stays in the shop. */
@@ -200,7 +195,7 @@ RC.fenceShop = (function () {
   }
 
   function renderPanel(h) {
-    var open = !!h && h.reason !== 'stop the car to sell';
+    var open = !!h;
     if (!open) {
       if (el) el.root.style.display = 'none';
       return;

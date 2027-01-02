@@ -94,15 +94,6 @@
  *                      shifts the wear pattern.
  *                      userData.size = {x: 1.1, z: 3.1, height: 0}
  *                      straight, {x: 2.1, z: 2.4} for left/right.
- *   manhole()          manhole cover: one flat iron disc with a
- *                      lighter rim ring, a single vertex-colored mesh
- *                      at y = 0.03 with the road-paint polygon offset
- *                      (factor -4, matching the world's merged
- *                      markings) so it layers with paint without
- *                      z-fighting. userData.size = {x: 0.8, z: 0.8,
- *                      height: 0}. Placement is the world integration's
- *                      job (lane centers along city streets, clear of
- *                      junctions and paint).
  *   wearAt(x, z)       deterministic paint-wear brightness multiplier
  *                      (~0.2..1 linear, patchy cell noise plus grain) used for
  *                      the vertex colors of worn markings; exported so
@@ -484,63 +475,6 @@ RC.models.decals = (function () {
     return finish(g, 'laneArrow', turned ? 2.1 : 1.1, turned ? 2.4 : 3.1);
   }
 
-  /* Manhole cover: one flat iron disc with a lighter rim ring, built
-     as a single vertex-colored mesh (center fan plus rim strip) at
-     DECAL_Y with the road-paint polygon offset, so it layers with the
-     paint without z-fighting. userData.size = {x: 0.8, z: 0.8,
-     height: 0}. */
-  function manhole() {
-    var R1 = 0.30, R2 = 0.40;
-    var pos = [], col = [], nrm = [];
-    /* Iron tones in LINEAR space — vertex colors are not sRGB-decoded,
-       so these read as ~0.16 / 0.21 / 0.29 sRGB: dark cast iron with a
-       slightly lighter rim, both darker than the asphalt around them
-       (the old 0.16..0.38 values were picked as display tones and
-       rendered pale next to the road). */
-    var cDark = [0.02, 0.02, 0.022], cMid = [0.035, 0.035, 0.038], cRim = [0.07, 0.07, 0.075];
-    function vert(x, z, c) {
-      pos.push(x, 0, z); nrm.push(0, 1, 0); col.push(c[0], c[1], c[2]);
-    }
-    /* center disc + concentric rings + rim, built as non-overlapping
-       annuli (same winding throughout) so the cover reads as patterned
-       cast iron, not a flat dark blob — no coplanar overlays */
-    var SEG2 = 16;
-    var RINGS = [[0.07, 0.14, cMid], [0.14, 0.21, cDark],
-                 [0.21, R1, cMid], [R1, R2, cRim]];
-    for (var i = 0; i < SEG2; i++) {
-      var a0 = (i / SEG2) * Math.PI * 2, a1 = ((i + 1) / SEG2) * Math.PI * 2;
-      vert(0, 0, cDark);
-      vert(Math.cos(a1) * 0.07, Math.sin(a1) * 0.07, cDark);
-      vert(Math.cos(a0) * 0.07, Math.sin(a0) * 0.07, cDark);
-    }
-    for (var g2 = 0; g2 < RINGS.length; g2++) {
-      var rIn = RINGS[g2][0], rOut = RINGS[g2][1], cc = RINGS[g2][2];
-      for (var k = 0; k < SEG2; k++) {
-        var b0 = (k / SEG2) * Math.PI * 2, b1 = ((k + 1) / SEG2) * Math.PI * 2;
-        var i0x = Math.cos(b0) * rIn, i0z = Math.sin(b0) * rIn;
-        var i1x = Math.cos(b1) * rIn, i1z = Math.sin(b1) * rIn;
-        var o0x = Math.cos(b0) * rOut, o0z = Math.sin(b0) * rOut;
-        var o1x = Math.cos(b1) * rOut, o1z = Math.sin(b1) * rOut;
-        vert(i0x, i0z, cc); vert(i1x, i1z, cc); vert(o1x, o1z, cc);
-        vert(i0x, i0z, cc); vert(o1x, o1z, cc); vert(o0x, o0z, cc);
-      }
-    }
-    var geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    var mat = new THREE.MeshStandardMaterial({
-      vertexColors: true, roughness: 0.7, metalness: 0.1,
-      polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4
-    });
-    var m = new THREE.Mesh(geo, mat);
-    m.position.y = DECAL_Y;
-    m.name = 'manhole';
-    m.receiveShadow = true;
-    var g = new THREE.Group();
-    g.add(m);
-    return finish(g, 'manhole', R2 * 2, R2 * 2);
-  }
 
   /* ---- deterministic placement from the road graph ---- */
 
@@ -780,7 +714,6 @@ RC.models.decals = (function () {
     parkPath: parkPath,
     crosswalk: crosswalk,
     laneArrow: laneArrow,
-    manhole: manhole,
     wearAt: wearAt,
     intersectionMarkings: intersectionMarkings
   };

@@ -13,7 +13,6 @@ RC.buildingRestoration = (function () {
 
   var QUIET = 300;        /* s without harm */
   var LOOK = 1;           /* s between looks for one that is due */
-  var SIGHT = 420;        /* m: the fog has swallowed it (core.js) */
   var FRIEND = 80;        /* m: where a friend looks is not known here */
   var AROUND = 6;         /* m beyond its walls: its rubble, marks and fires */
   var CLEAR = 2;          /* m beyond its walls that must be empty */
@@ -33,13 +32,26 @@ RC.buildingRestoration = (function () {
       at.z > Math.min.apply(null, zs) - m && at.z < Math.max.apply(null, zs) + m;
   }
 
+  /* how far anything can be made out just now: the camera's reach, less in
+     fog or falling weather — vehicle-respawn.js sight(), the same measure
+     the vehicles use. The old fixed 420 m was the fog of the day; in clear
+     air a ruin 500-1500 m off is plainly visible and must wait. */
+  function sight() {
+    if (RC.vehicleRespawn && typeof RC.vehicleRespawn.sight === 'function') {
+      return RC.vehicleRespawn.sight();
+    }
+    var camera = RC.camera && RC.camera.camera;
+    var fog = RC.core && RC.core.scene && RC.core.scene.fog;
+    return Math.min(camera && camera.far || 1600, fog && fog.far || Infinity);
+  }
+
   function seen(body) {
     var camera = RC.camera.camera, size = body.userData.size;
     var middle = body.getWorldPosition(new THREE.Vector3());
     var high = size.height || 5;
     middle.y += high / 2;
     var radius = Math.hypot(size.x, high, size.z) / 2 + AROUND;
-    if (camera.position.distanceTo(middle) - radius > SIGHT) return false;
+    if (camera.position.distanceTo(middle) - radius > sight()) return false;
     camera.updateMatrixWorld();
     var view = new THREE.Frustum().setFromProjectionMatrix(
       new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));

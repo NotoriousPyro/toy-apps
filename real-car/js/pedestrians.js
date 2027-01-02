@@ -334,12 +334,23 @@ RC.pedestrians = (function () {
       return new THREE.Vector3((hex >> 16 & 255) / 255, (hex >> 8 & 255) / 255, (hex & 255) / 255);
     }
     var coat = { value: color(palette.coat) }, trousers = { value: color(palette.trousers) };
+    /* the palette's skin against the painted one, as light (gamma 2.2);
+       paler than painted only by a little, or a face washes out */
+    var skinTone = null;
+    if (palette.skin !== undefined) {
+      var own = color(palette.skin), painted = color(0xd6a590);
+      skinTone = { value: new THREE.Vector3(
+        Math.min(1.12, Math.pow(own.x / painted.x, 2.2)),
+        Math.min(1.12, Math.pow(own.y / painted.y, 2.2)),
+        Math.min(1.12, Math.pow(own.z / painted.z, 2.2))) };
+    }
     root.traverse(function (o) {
       if (!o.isMesh || !o.material) return;
       o.material.onBeforeCompile = function (shader) {
         shader.uniforms.coatColor = coat;
         shader.uniforms.trouserColor = trousers;
         RC.models.characters.crispMap(shader);
+        if (skinTone) shader.uniforms.skinTone = skinTone;
         shader.fragmentShader = 'uniform vec3 coatColor;\nuniform vec3 trouserColor;\n' +
           shader.fragmentShader.replace('#include <alphamap_fragment>', '#include <alphamap_fragment>\n' +
             '#ifdef USE_MAP\n' +
@@ -850,6 +861,7 @@ RC.pedestrians = (function () {
     var base = surfaceYBase(x, z);
     var P = RC.roadProfile;
     if (P && P.ready) {
+      base += P.groundAt(x, z);
       var ph = P.heightAt(x, z);
       if (ph > base) return ph;
     }
@@ -2290,6 +2302,8 @@ RC.pedestrians = (function () {
   function removeWalker(i) {
     var w = walkers[i];
     if (w.defence) RC.police.leaveCover(w);
+    /* the pistol's parts are shared: not to be freed with him */
+    if (w.drawn) w.drawn.parent.remove(w.drawn);
     disposeWalker(w.root);
     delete occupied[w.id];
     walkers.splice(i, 1);
@@ -2325,6 +2339,8 @@ RC.pedestrians = (function () {
       d >= SPAWN_MIN && d <= SPAWN_MAX;
   }
 
+  var drawn = {};      /* slot id -> its lot: asked for every slot, often */
+
   function trySpawn(sc, px, pz) {
     var list = routeData();
     if (!list.length) return false;
@@ -2342,7 +2358,9 @@ RC.pedestrians = (function () {
         for (var s = 0; s < entry.slots.length; s++) {
           var slotId = entry.slots[s];
           if (occupied[slotId]) continue;
-          if (hash01('walk|' + slotId) >= chance) continue;
+          var lot = drawn[slotId];
+          if (lot === undefined) lot = drawn[slotId] = hash01('walk|' + slotId);
+          if (lot >= chance) continue;
           var wp = route.waypoints[s];
           var d2 = dist2(wp.x, wp.z, px, pz);
           var vis = inView(wp.x, 1, wp.z);
@@ -2934,7 +2952,11 @@ RC.pedestrians = (function () {
       }
       if (!w.bailout && !w.task && walkers.length >= MAX_WALKERS && w.age > RECYCLE_AGE && !seen &&
           (d2 > RECYCLE_AFTER * RECYCLE_AFTER ||
-           (!ahead && d2 > RECYCLE_BEHIND * RECYCLE_BEHIND))) {
+           (!ahead && d2 > RECYCLE_BEHIND * RECYCLE_BEHIND)) &&
+          /* not from beside a friend who is somewhere else */
+          friends.every(function (f) {
+            return dist2(w.x, w.z, f.x, f.z) > RECYCLE_BEHIND * RECYCLE_BEHIND;
+          })) {
         removeWalker(i);
       }
     }
@@ -2995,6 +3017,24 @@ RC.pedestrians = (function () {
   }
 
   /* A guest's passers-by: the host's, drawn where it has them. */
+  /* the host's arresting officer: posed and armed as he is there */
+  function strike(w, stance) {
+    w.root.position.y = stance.y;
+    if (!w.rig) return;
+    Object.keys(stance.joints).forEach(function (name) {
+      var j = stance.joints[name];
+      if (w.rig[name]) w.rig[name].rotation.set(j[0], j[1], j[2]);
+    });
+    if (!w.drawn && stance.gun && RC.models.pistol && w.rig.palmR) {
+      w.drawn = RC.models.pistol(null, true);
+      w.drawn.rotation.x = -Math.PI / 2;
+      w.drawn.position.copy(w.rig.palmR).add(new THREE.Vector3(0, 0.015, -0.075));
+      w.drawn.userData.flash.visible = false;
+      w.rig.armR.add(w.drawn);
+    }
+    if (w.drawn) w.drawn.visible = stance.gun;
+  }
+
   function mirror(rows, dt) {
     var sc = scene(), list = routeData(), have = {}, i;
     if (!sc || !list.length) return;
@@ -3026,13 +3066,15 @@ RC.pedestrians = (function () {
       w.root.position.set(w.x, w.groundY + (r.down ? 0.2 : 0), w.z);
       w.root.rotation.set(r.down ? -Math.PI / 2 : 0, r.h, 0);
       if (w.gait && !r.down) w.gait.step(dt, w.x, w.groundY, w.z, r.h, surfaceY);
+      if (r.stance && !r.down) strike(w, r.stance);
     });
     for (i = walkers.length - 1; i >= 0; i--) {
       if (have[walkers[i].net] === walkers[i]) removeWalker(i);
     }
   }
 
-  return { update: update, reset: reset, gone: gone, maySpawn: maySpawn, sample: sample, mirror: mirror, walking: function () { return walkers; }, rigWalker: rigWalker, disposeWalker: disposeWalker,
+  return {
+    surfaceY: surfaceY, update: update, reset: reset, gone: gone, maySpawn: maySpawn, sample: sample, mirror: mirror, walking: function () { return walkers; }, rigWalker: rigWalker, disposeWalker: disposeWalker,
     meetPlayer: meetPlayer,
     balance: { create: createBalance, before: beforeWalk, clearStride: clearStride,
       after: afterWalk, stop: stopBalance, brush: brush },

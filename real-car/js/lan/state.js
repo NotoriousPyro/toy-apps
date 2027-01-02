@@ -102,9 +102,9 @@ RC.lanState = (function () {
   }
 
   /* A guest asks the host instead of doing it: true when he did. */
-  function forward(kind, d) {
+  function forward(kind, d, spared) {
     if (!guest()) return false;
-    RC.lan.send('blow', [kind, d]);
+    RC.lan.send('blow', spared >= 0 ? [kind, d, spared] : [kind, d]);
     return true;
   }
 
@@ -113,7 +113,8 @@ RC.lanState = (function () {
     ['blast', 'hit', 'porch', 'post', 'rotor', 'clear'].forEach(function (name) { own[name] = damage[name]; });
     damage.blast = function (p, radius, joules, sees) {
       var d = [p.x, p.y, p.z, radius, joules];
-      if (forward('blast', d)) return 0;
+      /* not the building the jet that bursts here flew into (blast-effects.js) */
+      if (guest()) return forward('blast', d, sees && sees.spared ? indexOfBody(sees.spared) : -1), 0;
       /* which buildings it reached, to forget one that is mended again */
       var reached = [];
       var count = own.blast(p, radius, joules, function (body, near) {
@@ -440,8 +441,9 @@ RC.lanState = (function () {
       var d = m[1];
       if (m[0] === 'blast') {
         var at = { x: d[0], y: d[1], z: d[2] };
+        var spared = all()[m[2]] && RC.buildingDamage.bodyOf(all()[m[2]]);
         RC.buildingDamage.blast(at, d[3], d[4], RC.blast && function (body, near) {
-          return RC.blast.clear(at, near, body);
+          return body !== spared && RC.blast.clear(at, near, body);
         });
       }
       else {
@@ -458,7 +460,12 @@ RC.lanState = (function () {
     lan.on('from', function (n, from) { if (lan.role === 'host') sent[from] = Math.min(n, log.length); });
     lan.on('clock', function (t) { if (guest() && RC.daycycle) RC.daycycle.setTime(t); });
     lan.on('spots', function (left) { if (RC.weapons && RC.weapons.takeSpots) RC.weapons.takeSpots(left); });
-    lan.on('join', function (id) { sent[id] = 0; taken = guns = burning = ''; });
+    lan.on('join', function (id) {
+      sent[id] = 0;
+      taken = guns = burning = '';
+      /* at once: he must not watch clear skies over a storm meanwhile */
+      if (lan.role === 'host' && RC.daycycle) lan.send('clock', Math.round(RC.daycycle.time() * 10) / 10, id);
+    });
     lan.on('leave', function (id) { delete sent[id]; });
     lan.on('welcome', function () {
       RC.save.hold();

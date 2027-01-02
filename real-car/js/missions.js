@@ -80,6 +80,9 @@ RC.missions = (function () {
   var ESCORT_NODES = ['C33', 'C32', 'C31', 'C41', 'C51', 'C52', 'C53',
     'N9', 'N10', 'N20', 'N21', 'N22', 'N7', 'N6', 'N2'];
 
+  var PLACE_NAMES = { hospital: 'Hospital', clinic: 'Clinic', blueHouse: 'Blue house',
+    airport: 'Airport', station: 'Station', shop: 'Corner shop' };
+
   var scene = null;
   var markers = {};        /* poiId -> THREE.Group, built lazily */
   var escortMarker = null; /* moving marker that rides the ambulance */
@@ -95,6 +98,7 @@ RC.missions = (function () {
   var cardQuest = null;    /* quest whose card is open */
   var card5 = null;        /* card-5 vignette state while it shows */
   var lastState = null;    /* app state at the last update, for refreshes */
+  var wasSolo = true;      /* alone at the last update, for marker refreshes */
   var ambulance = null;    /* { mesh, pts, idx, x, z, heading, arrived } */
   var ambFlashT = 0;       /* lightbar flash clock for the escort */
   var escortArrived = false; /* ambulance reached the clinic endpoint */
@@ -116,6 +120,12 @@ RC.missions = (function () {
   function appState() {
     return (RC.app && typeof RC.app.getState === 'function') ?
       RC.app.getState() : null;
+  }
+
+  /* solo story and jobs stay out of a shared game: the state freezes
+     while he is in one and picks up where it was when he leaves */
+  function solo() {
+    return !(RC.lan && RC.lan.role);
   }
 
   function playerReady() {
@@ -217,7 +227,7 @@ RC.missions = (function () {
   }
 
   function syncEscortMarker() {
-    var on = !!(activeQuest && activeQuest.id === 'ambulanceEscort' &&
+    var on = !!(solo() && activeQuest && activeQuest.id === 'ambulanceEscort' &&
       ambulance && !ambulance.arrived && appState() === 'play');
     if (on) {
       buildEscortMarker();
@@ -251,6 +261,7 @@ RC.missions = (function () {
      follow phase the moving marker rides the ambulance instead, so no
      static column shows until it reaches the clinic. */
   function visiblePois() {
+    if (!solo()) return [];
     var st = appState();
     if (card5) return [];
     if (!introSeen()) {
@@ -278,6 +289,7 @@ RC.missions = (function () {
   /* ---------- HUD polls ---------- */
 
   function getObjective() {
+    if (!solo()) return '';
     if (card5) return '';
     if (!introSeen()) {
       return appState() === 'play' ? cardText(3) : '';
@@ -289,6 +301,7 @@ RC.missions = (function () {
   /* The one target everything points at: the minimap dot, the HUD
      arrow and, during the escort, the moving marker. */
   function currentTarget() {
+    if (!solo()) return null;
     var p = pois();
     if (!p || card5) return null;
     var st = appState();
@@ -326,6 +339,30 @@ RC.missions = (function () {
 
   function getMarker() {
     return currentTarget();
+  }
+
+  /* Where a running mission or job wants him, for the satnav to lead there
+     (js/mission-guide.js): { key, x, z, name, radius }, or null while he is
+     free to choose. */
+  function objectiveTarget() {
+    if (!solo()) return null;
+    var p = pois();
+    if (!p || card5 || cardQuest) return null;
+    function at(id, name) {
+      var q = p[id];
+      return q ? { key: id, x: q.x, z: q.z, name: name, radius: q.radius } : null;
+    }
+    if (!introSeen()) return appState() === 'intro' ? null : at('hospital', 'Hospital');
+    if (activeQuest) {
+      if (activeQuest.id === 'ambulanceEscort' && ambulance && !ambulance.arrived) {
+        return { key: 'escort', x: ambulance.x, z: ambulance.z, name: 'Ambulance', radius: 12 };
+      }
+      var id = currentStep().poi;
+      return at(id, PLACE_NAMES[id] || activeQuest.title);
+    }
+    var job = RC.jobs && (RC.jobs.target() || RC.jobs.pickup());
+    return job ? { key: job.x + ',' + job.z, x: job.x, z: job.z, name: job.name || 'Objective',
+      radius: 6 } : null;
   }
 
   function isActive() {
@@ -702,6 +739,7 @@ RC.missions = (function () {
       start.z += dz / length * advance;
     }
     mesh.name = 'quest-ambulance';
+    if (mesh.crew) mesh.crew.forEach(function (one) { one.visible = true; });
     mesh.position.set(pts[0].x, 0, pts[0].z);
     scene.add(mesh);
     /* Solid to the player's car while it exists: registered as a movable
@@ -714,6 +752,15 @@ RC.missions = (function () {
       x: pts[0].x, z: pts[0].z, heading: 0, arrived: false, holding: false
     };
     syncAmbulance(pts[1]);
+  }
+
+  /* the escort ambulance is his own: neither seen nor solid in a shared game */
+  function parkEscort(here) {
+    if (!ambulance) return;
+    ambulance.mesh.visible = here;
+    if (!RC.car) return;
+    var solid = here ? RC.car.addDynamicStatic : RC.car.removeDynamicStatic;
+    if (solid) solid(ambulance.mesh);
   }
 
   function despawnAmbulance() {
@@ -894,6 +941,16 @@ RC.missions = (function () {
     if (!scene || !carState) return;
     var st = appState();
     if (st !== 'play') return;
+    var isSolo = solo();
+    if (isSolo !== wasSolo) {
+      /* joining or leaving a shared game: the markers and the arrow change */
+      wasSolo = isSolo;
+      closeCard();           /* an open offer does not follow him */
+      parkEscort(isSolo);
+      refreshMarkers();
+      syncHudArrow();
+    }
+    if (!isSolo) return;   /* the solo story freezes in a shared game */
     var foot = onFoot();
     if (foot !== wasOnFoot) {
       wasOnFoot = foot;
@@ -985,6 +1042,7 @@ RC.missions = (function () {
     update: update,
     isActive: isActive,
     getMarker: getMarker,
+    objectiveTarget: objectiveTarget,
     getObjective: getObjective,
     /* for a job that stops at a giver: its card waits until he has left */
     passBy: function (id) { dismissedPoi = id; },

@@ -13,8 +13,9 @@
  *                      are the caller's to check
  *   tank.update(dt)    follows the state (however it was moved) over the
  *                      ground; tracks, wheels, springs and lamps
- *   tank.aim(point, dt)  turns turret and gun towards a world point, at their
- *                      own pace; returns how far off they still point, rad
+ *   tank.aim(point, dt, rate)  turns turret and gun towards a world point at
+ *                      `rate` rad/s (default 0.7, the AI's pace); returns how
+ *                      far off they still point, rad
  *   tank.muzzle        Object3D at the mouth of the gun, -z along the bore
  *   tank.turret, tank.barrel   the two pivots
  *   tank.bounds        { halfWidth, halfLength, height } of the hull
@@ -522,20 +523,25 @@ RC.models.armyTank = (function () {
     }
 
     var mark = new THREE.Vector3();
-    function aim(point, dt) {
+    function aim(point, dt, rate) {
+      /* rate is the turret's slew in rad/s; the AI keeps the old 0.7,
+         the player's hand is brisker (js/tank-drive.js) */
+      rate = rate || 0.7;
       group.updateMatrixWorld(true);
       group.worldToLocal(mark.copy(point)).sub(turret.position);
       var yaw = Math.atan2(-mark.x, -mark.z);
       var off = Math.atan2(Math.sin(yaw - turret.rotation.y), Math.cos(yaw - turret.rotation.y));
-      turret.rotation.y += clamp(off, -0.7 * dt, 0.7 * dt);
+      var step = clamp(off, -rate * dt, rate * dt);
+      turret.rotation.y += step;
       /* kept within half a turn: after a full one it still knows which way is aft */
       turret.rotation.y = Math.atan2(Math.sin(turret.rotation.y), Math.cos(turret.rotation.y));
       var rise = Math.atan2(mark.y - barrel.position.y, Math.max(0.1, Math.hypot(mark.x, mark.z) + barrel.position.z));
       /* low over the engine deck the gun cannot go */
       var floor = Math.abs(turret.rotation.y) > 2.2 ? 0.02 : -0.14;
       var wanted = clamp(rise, floor, 0.35);
-      barrel.rotation.x += clamp(wanted - barrel.rotation.x, -0.35 * dt, 0.35 * dt);
-      return Math.hypot(off - clamp(off, -0.7 * dt, 0.7 * dt), rise - barrel.rotation.x);
+      var lift = clamp(wanted - barrel.rotation.x, -rate * 0.5 * dt, rate * 0.5 * dt);
+      barrel.rotation.x += lift;
+      return Math.hypot(off - step, rise - barrel.rotation.x);
     }
 
     function corners() {

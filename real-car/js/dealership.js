@@ -14,8 +14,9 @@ window.RC = window.RC || {};
 RC.dealership = (function () {
   'use strict';
 
-  var PRICE_SEDAN = 150;   /* wallet starts at 200 (RC.save defaults) */
-  var PRICE_VAN = 180;
+  /* US new-car benchmarks; every paint variant of a model costs the same */
+  var PRICE_SEDAN = 22325;
+  var PRICE_VAN = 47400;
   var BUY_RADIUS = 6;    /* m from the display car's center */
   var STOP_KMH = 5;        /* shop rule: stop inside the marker to buy */
   var TOAST_MS = 3500;
@@ -31,16 +32,24 @@ RC.dealership = (function () {
     { id: 'van', model: 'vehicles.van', name: 'Van', price: PRICE_VAN,
       x: -274, z: -72, rotationY: Math.PI / 2, board: [-277.0, -74.0] },
     { id: 'sedan-blue', model: 'vehicles.sedan', name: 'Blue sedan', variant: 0x4f86c6,
-      price: 165, x: -274, z: -48, rotationY: Math.PI / 2, board: [-277.0, -46.0] },
+      price: PRICE_SEDAN, x: -274, z: -48, rotationY: Math.PI / 2, board: [-277.0, -46.0] },
     { id: 'sedan-green', model: 'vehicles.sedan', name: 'Green sedan', variant: 0x3f6b4f,
-      price: 170, x: -274, z: -84, rotationY: Math.PI / 2, board: [-277.0, -86.5] },
+      price: PRICE_SEDAN, x: -274, z: -84, rotationY: Math.PI / 2, board: [-277.0, -86.5] },
     { id: 'hatch', model: 'vehicles.hatch', name: 'Hot hatch', variant: 0x8c3a3a,
-      price: 180, x: -274, z: -54, rotationY: Math.PI / 2, board: [-277.0, -52.0] },
+      price: 33640, x: -274, z: -54, rotationY: Math.PI / 2, board: [-277.0, -52.0] },
     { id: 'estate', model: 'vehicles.estate', name: 'Estate', variant: 0xb8bcc0,
-      price: 195, x: -274, z: -66, rotationY: Math.PI / 2, board: [-277.0, -64.0] },
+      price: 31195, x: -274, z: -66, rotationY: Math.PI / 2, board: [-277.0, -64.0] },
     { id: 'coupe', model: 'vehicles.coupe', name: 'Muscle coupe', variant: 0x2e3438,
-      price: 320, x: -274, z: -78, rotationY: Math.PI / 2, board: [-277.0, -76.0] }
+      price: 46560, x: -274, z: -78, rotationY: Math.PI / 2, board: [-277.0, -76.0] }
   ];
+
+  /* one formatting for every displayed amount: signs, menus, wallet
+     warnings, receipts */
+  function money(n) {
+    var s = String(Math.round(n)), out = '';
+    while (s.length > 3) { out = ',' + s.slice(-3) + out; s = s.slice(0, -3); }
+    return '$' + s + out;
+  }
 
   var initialized = false;
   var built = false;
@@ -99,6 +108,12 @@ RC.dealership = (function () {
       e.rotationY = pose.heading || 0;
     }
     RC.save.saveOwnedCar(recordFor(e));
+  }
+
+  /* js/garage-paint.js gave a bought car another colour */
+  function repainted(e, colour) {
+    e.variant = colour;
+    persistOwned(e, RC.car && RC.car.state);
   }
 
   function saveCurrentOwned() {
@@ -190,6 +205,10 @@ RC.dealership = (function () {
         }
         e.x = s.x; e.z = s.z; e.rotationY = s.rotationY;
         e.owned = false; e.forsale = true;
+        if (s.variant !== undefined) {
+          e.variant = s.variant;
+          if (mesh && RC.garagePaint) RC.garagePaint.paint(mesh, s.variant);
+        }
         continue;
       }
       var dx = e.x - start.x, dz = e.z - start.z;
@@ -254,7 +273,7 @@ RC.dealership = (function () {
         typeof RC.models.street.signPost === 'function') {
       for (var b = 0; b < STOCK.length; b++) {
         if (!STOCK[b].entry.forsale) continue;
-        var board = RC.models.street.signPost('$' + STOCK[b].price);
+        var board = RC.models.street.signPost(money(STOCK[b].price));
         board.position.set(STOCK[b].board[0], 0, STOCK[b].board[1]);
         board.rotation.y = Math.PI / 2;
         board.name = 'dealership-price-' + b;
@@ -325,15 +344,15 @@ RC.dealership = (function () {
     else if (!pp.onFoot && pp.speed * 3.6 >= STOP_KMH) reason = 'stop the car to buy';
     else if (RC.save && typeof RC.save.wallet === 'function' &&
              RC.save.wallet() < s.price) {
-      reason = 'wallet $' + RC.save.wallet() + ', need $' + s.price;
+      reason = 'wallet ' + money(RC.save.wallet()) + ', need ' + money(s.price);
     }
     return { index: i, name: s.name, price: s.price, reason: reason,
       phone: isPhoneLike() };
   }
 
   function hintText(h) {
-    if (h.reason) return h.name + ' $' + h.price + ' - ' + h.reason;
-    return h.name + ' $' + h.price + ' - ' +
+    if (h.reason) return h.name + ' ' + money(h.price) + ' - ' + h.reason;
+    return h.name + ' ' + money(h.price) + ' - ' +
       (h.phone ? 'tap Buy' : 'press E to buy');
   }
 
@@ -367,7 +386,7 @@ RC.dealership = (function () {
           if (input.checked) { selected = index; picked = true; }
         });
         var text = document.createElement('span');
-        text.textContent = s.name + ' — $' + s.price;
+        text.textContent = s.name + ' — ' + money(s.price);
         label.appendChild(input); label.appendChild(text);
         choiceEl.appendChild(label);
         s.choiceInput = input; s.choiceLabel = label;
@@ -426,7 +445,7 @@ RC.dealership = (function () {
     }
     if (!RC.save || typeof RC.save.spendWallet !== 'function') return false;
     if (typeof RC.save.wallet === 'function' && RC.save.wallet() < s.price) {
-      toast('Need $' + s.price + ' — wallet $' + RC.save.wallet());
+      toast('Need ' + money(s.price) + ' — wallet ' + money(RC.save.wallet()));
       return false;
     }
     if (!RC.save.spendWallet(s.price)) return false;
@@ -434,7 +453,7 @@ RC.dealership = (function () {
     entry.forsale = false; entry.owned = true;
     persistOwned(entry, null);
     selected = -1; picked = false;
-    toast('Bought ' + s.name + ' $' + s.price + ' — ' +
+    toast('Bought ' + s.name + ' ' + money(s.price) + ' — ' +
       (isPhoneLike() ? 'tap Enter' : 'press F') + ' near the car');
     if (RC.audio && typeof RC.audio.click === 'function') {
       try { RC.audio.click(); } catch (e) { /* a broken sound never blocks */ }
@@ -473,6 +492,8 @@ RC.dealership = (function () {
     update: update,
     hint: hint,
     parked: parked,
+    repainted: repainted,
+    money: money,
     stock: STOCK
   };
 })()

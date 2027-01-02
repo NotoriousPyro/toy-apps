@@ -143,10 +143,12 @@ RC.models.commercialDetail = (function () {
   }
 
   var BUILDERS = {
-    /* 12 x 10, walls 5, shop front on -X; the other walls carry windows
-       painted two rows high, one every bay of about 3 m */
+    /* 10 x 12, walls 5, shop front on +Z; the other walls carry windows
+       painted two rows high, one every bay of about 3 m. The model is
+       authored in this frame and placements.js turns it (-pi/2), so every
+       part below stands where it stood before the turn. */
     shop: function (c) {
-      var walls = { '+x': [6, 10], '+z': [5, 12], '-z': [5, 12] };
+      var walls = { '-z': [6, 10], '+x': [5, 12], '-x': [5, 12] };
       Object.keys(walls).forEach(function (name) {
         var side = wall(c, name, walls[name][0]), width = walls[name][1];
         var bays = Math.round(width / 3), bay = width / bays;
@@ -154,24 +156,29 @@ RC.models.commercialDetail = (function () {
           var u = -width / 2 + bay * (i + 0.5);
           for (var row = 0; row < 2; row++) {
             /* the sign on this wall stands where these would */
-            if (name === '+z' && row === 1 && Math.abs(u) < 3) continue;
+            if (name === '+x' && row === 1 && Math.abs(u) < 3) continue;
             side.reveal(PALE, u, row * 2.5 + 1.25, bay / 2, 2.5 * 36 / 64);
+            /* the pane inside the frame, as the painted facade had it */
+            var pw = bay / 2 - 0.04, ph = 2.5 * 36 / 64 - 0.04, py = row * 2.5 + 1.25;
+            side.box(0x3a4a5a, pw, ph, 0.02, u, py, 0.01);
+            side.box(0x596774, pw, ph * 0.45, 0.02, u, py + ph * 0.275, 0.02);
           }
         }
         plinth(side, -width / 2, width / 2, 0.38);
         side.box(0xb89a72, width, 0.14, 0.07, 0, 2.5);
         [-1, 1].forEach(function (s) { side.pipe(s * (width / 2 - 0.2), 5); });
       });
-      var back = wall(c, '+x', 6);
+      var back = wall(c, '-z', 6);
       back.door(0x2f5d3a, -10 / 6);
       back.meter(10 / 6);
-      var north = wall(c, '-z', 5);
-      north.bin(0x35573f, 3);
-      north.bin(0x4a4f55, -3);
+      var west = wall(c, '-x', 5);
+      west.bin(0x35573f, 3);
+      west.bin(0x4a4f55, -3);
 
-      /* the shop front: frame, glazing bars, stall riser and door */
-      var front = wall(c, '-x', 6);
-      var glass = -2.4;           /* the window's middle along the wall */
+      /* the shop front: stall riser, glazing bars, awning valance and the
+         paving from the door; the hinged leaf itself is the model's */
+      var front = wall(c, '+z', 6);
+      var glass = -2.2;           /* the window's middle along the wall */
       front.box(0x2f5d3a, 5.3, 0.86, 0.12, glass, 0.43);
       [-1.74, 0, 1.74].forEach(function (k) {
         front.box(0xb7a474, 1.5, 0.6, 0.02, glass + k, 0.45, 0.13);
@@ -188,21 +195,16 @@ RC.models.commercialDetail = (function () {
       front.box(PALE, 5.4, 0.09, 0.34, glass, 0.9);
       [-2.62, -0.86, 0.86, 2.62].forEach(function (k) { front.box(PALE, 0.08, 2.3, 0.09, glass + k, 2.1, 0.24); });
       front.box(PALE, 5.3, 0.07, 0.09, glass, 2.75, 0.24);
-      [-1, 1].forEach(function (s) { front.box(PALE, 0.16, 2.72, 0.18, 2.8 + s * 0.88, 1.36); });
-      front.box(PALE, 1.92, 0.14, 0.2, 2.8, 2.68);
-      front.box(0x8fb2bd, 0.86, 1.15, 0.015, 2.8, 1.65, 0.235);
-      front.box(BRASS, 0.07, 0.34, 0.09, 3.33, 1.15, 0.27);
-      front.box(BRASS, 1.5, 0.18, 0.014, 2.8, 0.18, 0.235);
       front.box(STONE, 2, 0.08, 0.7, 2.8, 0.04);
       [-1, 1].forEach(function (s) { front.pipe(s * 4.8, 5); });
       front.lamp(4.2, 2.9);
 
-      coping(c, 0xcdb795, 12.4, 10.4, 5.74);
-      cooler(c, 2.6, 5.6, 2);
-      cooler(c, 2.6, 5.6, -0.4);
-      flue(c, -1.5, 5.6, -3, 0.7);
-      c.box(0x5b6064, 1.3, 0.22, 1.3, -2, 5.71, 2.2, true);
-      c.box(0x9fc0cc, 1.1, 0.08, 1.1, -2, 5.86, 2.2, true);
+      coping(c, 0xcdb795, 10.4, 12.4, 5.74);
+      cooler(c, 2, 5.6, -2.6);
+      cooler(c, -0.4, 5.6, -2.6);
+      flue(c, -3, 5.6, 1.5, 0.7);
+      c.box(0x5b6064, 1.3, 0.22, 1.3, 2.2, 5.71, 2, true);
+      c.box(0x9fc0cc, 1.1, 0.08, 1.1, 2.2, 5.86, 2, true);
     },
 
     /* 10 x 8, walls 4.35, shop windows on +Z and +X */

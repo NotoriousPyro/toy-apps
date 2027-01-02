@@ -22,7 +22,7 @@ RC.bankRobbery = (function () {
   'use strict';
 
   var PAY = { drawer: 60, vault: 200, till: 45 };
-  var REACH = 1.15, DOOR_REACH = 1.6, TILL_REACH = 7;   /* m */
+  var REACH = 1.15, DOOR_REACH = 1.6;   /* m */
   var CRACK = 9;                   /* s at the vault door */
   var ALARM = { drawer: 8, vault: 1, till: 5 };         /* s until it calls */
   var CLEAR = 4;                   /* s with no police before the bag is his */
@@ -65,7 +65,13 @@ RC.bankRobbery = (function () {
     var aiming = !!(RC.weapons && RC.weapons.state.aiming);
     var shop = RC.data.pois.shop;
     if (aiming) {
-      return !gone(TILL) && Math.hypot(ps.pos.x - shop.x, ps.pos.z - shop.z) <= TILL_REACH ?
+      /* at the counter inside the corner shop, not through the wall */
+      var rooms = RC.legacyShopRooms;
+      var b = shop.building || shop;
+      var shell = rooms && rooms.shellAt('buildings.shop', b.x, b.z);
+      var c = shell && rooms.counter(shell);
+      return !gone(TILL) && shell && c && rooms.inside(shell, ps.pos) &&
+        Math.hypot(ps.pos.x - c.x, ps.pos.z - c.z) <= 2.4 ?
         { n: TILL, kind: 'till', name: 'Hold up the till', label: 'Rob till' } : null;
     }
     var bank = RC.models.bank;

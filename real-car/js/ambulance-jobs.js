@@ -78,13 +78,6 @@ RC.ambulanceJobs = (function () {
     });
   }
 
-  function guide(to, name) { RC.satnav.start({ x: to.x, z: to.z, name: name }); }
-
-  function unguide() {
-    var s = RC.satnav.state, to = state.phase === 'going' ? state.call && state.call.stop : bay();
-    if (s.target && to && Math.hypot(s.target.x - to.x, s.target.z - to.z) < 1) RC.satnav.stop();
-  }
-
   /* ---- the crew and the cot ---- */
 
   function bringCrew() {
@@ -234,7 +227,6 @@ RC.ambulanceJobs = (function () {
     lastId = call.id;
     amb = car();
     layPatient(call);
-    guide(call.stop, call.place);
     RC.jobs.start(api, {
       objective: function () {
         var p = state.phase;
@@ -246,14 +238,15 @@ RC.ambulanceJobs = (function () {
           'Wait while the patient is taken in';
       },
       target: function () {
-        return state.phase === 'going' ? state.call.stop :
-          state.phase === 'carrying' ? bay() : null;
+        if (state.phase === 'going') return { x: state.call.stop.x, z: state.call.stop.z, name: 'Patient' };
+        if (state.phase !== 'carrying') return null;
+        var door = bay();
+        return { x: door.x, z: door.z, name: hospital().half ? 'Triage tent' : 'Hospital' };
       }
     });
   }
 
   function over(text) {
-    unguide();
     sendCrewAway();
     state.phase = 'none';
     parked = null;
@@ -348,8 +341,7 @@ RC.ambulanceJobs = (function () {
       if (!driving()) { last = null; return; }
       feel(dt);
       if (standing > 0.6 && atDoor() && roomBehind()) {
-        unguide();
-        bringCrew();
+            bringCrew();
         crew.dock(amb);
         crew.handover(0);
         t = 0;

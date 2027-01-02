@@ -245,6 +245,7 @@ RC.models.fracturedWall = (function () {
     corners.forEach(function (a, i) {
       for (var j = 0; j < i; j++) if (a.face !== corners[j].face) join(a, corners[j]);
     });
+    if (RC.models.structuralDeformation) RC.models.structuralDeformation.measurePieces(wall.pieces);
   }
 
   // Only nearby buildings need individual joints in their close LOD.
@@ -263,6 +264,9 @@ RC.models.fracturedWall = (function () {
   function restore(wall) {
     wall.ready = false;
     wall.job = null;
+    wall.think = 0;
+    var activeAt = active.indexOf(wall);
+    if (activeAt >= 0) active.splice(activeAt, 1);
     wall.meshes.forEach(function (m) {
       if (m.mesh.geometry === m.geo) m.mesh.geometry = m.src;
       m.geo.dispose();
@@ -278,12 +282,37 @@ RC.models.fracturedWall = (function () {
     wall.faces = null;
   }
 
+  function fractureCube() {
+    var geo = new THREE.BoxGeometry(1, 1, 1, 2, 2, 2).toNonIndexed();
+    var at = geo.attributes.position;
+    for (var i = 0; i < at.count; i++) {
+      var x = at.getX(i), y = at.getY(i), z = at.getZ(i);
+      /* The same original corner gets the same offset on every face. */
+      at.setXYZ(i,
+        Math.max(-0.5, Math.min(0.5, x + Math.sin(y * 19.3 + z * 23.1 + x * 7.7) * 0.018)),
+        Math.max(-0.5, Math.min(0.5, y + Math.sin(z * 17.7 + x * 29.2 + y * 5.3) * 0.018)),
+        Math.max(-0.5, Math.min(0.5, z + Math.sin(x * 21.1 + y * 13.9 + z * 6.1) * 0.018)));
+    }
+    geo.computeVertexNormals();
+    var normal = geo.attributes.normal, colours = new Float32Array(at.count * 3);
+    for (var j = 0; j < at.count; j++) {
+      var fresh = Math.abs(normal.getY(j)) > 0.55 ? 1 : 0;
+      colours[j * 3] = 1 + fresh * 0.15;
+      colours[j * 3 + 1] = 1 + fresh * 0.07;
+      colours[j * 3 + 2] = 1 - fresh * 0.04;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colours, 3));
+    geo.computeBoundingBox();
+    geo.computeBoundingSphere();
+    return geo;
+  }
+
   function expose(wall, p) {
     if (p.removed || p.slot !== undefined) return;
     if (!wall.batch || wall.batch.count === wall.batch.instanceMatrix.count) {
       var old = wall.batch;
-      cube = cube || new THREE.BoxGeometry();
-      material = material || new THREE.MeshStandardMaterial({ roughness: 0.94 });
+      cube = cube || fractureCube();
+      material = material || new THREE.MeshStandardMaterial({ roughness: 0.94, vertexColors: true });
       var batch = wall.batch = new THREE.InstancedMesh(cube, material, old ? old.count * 2 : 128);
       batch.count = 0;
       // Include the short flight of fragments beyond the footprint.
@@ -324,6 +353,11 @@ RC.models.fracturedWall = (function () {
     pose.position.copy(p.position);
     pose.rotation.copy(p.rotation);
     pose.scale.copy(p.size).multiplyScalar(p.shifted ? 0.945 : 0.975);
+    if (!p.detached) {
+      var strain = p.poseStrain || 0, seam = p.poseSeam || 0;
+      pose.scale.y *= Math.max(0.72, 1 - strain * 0.22);
+      pose.scale[p.face.nx ? 'z' : 'x'] *= Math.max(0.88, 1 - seam * 0.1);
+    }
     /* a brick still in the wall ends before the plaster of the room */
     if (!p.detached) {
       var out = p.face.nx || p.face.nz, axis = p.face.nx ? 'x' : 'z';
@@ -333,6 +367,22 @@ RC.models.fracturedWall = (function () {
     pose.updateMatrix();
     wall.batch.setMatrixAt(p.slot, pose.matrix);
     wall.batch.instanceMatrix.needsUpdate = true;
+  }
+
+  function bent(wall, p) {
+    var n = p.face, wobble = Math.sin(17 * p.col + 91 * p.row);
+    var strain = p.poseStrain || 0, seam = p.poseSeam || 0;
+    var amount = p.damage * (0.052 + wobble * 0.024) + strain * (0.045 + wobble * 0.012);
+    p.position.copy(p.center);
+    /* The lower bed stays on its support while the piece compresses. */
+    p.position.y -= p.size.y * strain * 0.11;
+    p.position.x -= n.nx * (amount + seam * 0.025);
+    p.position.z -= n.nz * (amount + seam * 0.025);
+    p.position[n.nx ? 'z' : 'x'] += wobble * seam * 0.02;
+    p.rotation.y = wobble * (amount + seam * 0.02) * 3;
+    p.rotation.x = n.nz * wobble * (amount + strain * 0.03) * 4 + n.nz * strain * 0.12 * wobble;
+    p.rotation.z = -n.nx * wobble * (amount + strain * 0.03) * 4 - n.nx * strain * 0.12 * wobble;
+    place(wall, p);
   }
 
   function disturb(wall, p, impulse, speed) {
@@ -349,14 +399,7 @@ RC.models.fracturedWall = (function () {
     }
     var n = p.face, wobble = Math.sin(17 * p.col + 91 * p.row);
     if (p.damage < 1) {
-      var amount = p.damage * (0.052 + wobble * 0.024);
-      p.position.copy(p.center);
-      p.position.x -= n.nx * amount;
-      p.position.z -= n.nz * amount;
-      p.rotation.y = wobble * amount * 3;
-      p.rotation.x = n.nz * wobble * amount * 4;
-      p.rotation.z = -n.nx * wobble * amount * 4;
-      place(wall, p);
+      bent(wall, p);
       return;
     }
     p.links.forEach(function (link) { link.bond.strength = 0; });
@@ -541,7 +584,30 @@ RC.models.fracturedWall = (function () {
   }
 
   function update(dt) {
-    active.forEach(function (wall) { if (wall.moving.length) move(wall, dt); });
+    var deformation = RC.models.structuralDeformation;
+    active.forEach(function (wall) {
+      if (wall.moving.length) move(wall, dt);
+      if (!deformation) return;
+      wall.think = (wall.think || 0) + dt;
+      if (wall.think >= 0.12) {
+        wall.think = 0;
+        deformation.measurePieces(wall.pieces);
+        var lost = [];
+        wall.pieces.forEach(function (p) {
+          if (!p.detached && !p.removed && p.slot !== undefined && p.support <= 0.08) lost.push(p);
+        });
+        lost.forEach(function (p) {
+          p.damage = 1;
+          var n = p.face;
+          disturb(wall, p, new THREE.Vector3(n.nx, 0, n.nz), 6);
+        });
+        if (lost.length) changed(wall.body, wall, lost.length);
+      }
+      wall.pieces.forEach(function (p) {
+        if (p.detached || p.removed || p.slot === undefined) return;
+        if (deformation.advancePiece(p, dt)) bent(wall, p);
+      });
+    });
     var pos = RC.car.state.pos, closest = 54, next;
     nearby.forEach(function (wall) {
       var body = wall.body;
@@ -564,7 +630,9 @@ RC.models.fracturedWall = (function () {
     p.velocity = new THREE.Vector3(n.nx * out + n.nz * odd * 0.5, odd * 0.4,
       n.nz * out + n.nx * odd * 0.5);
     p.spin = new THREE.Vector3(n.nz * 3 * odd, odd * 2, -n.nx * 3 * odd);
-    p.wait = Math.max(0, p.center.y - low) * 0.09 + Math.abs(odd) * 0.12;
+    if (RC.models.structuralDeformation) {
+      p.wait = Math.max(0, p.center.y - low) * 0.06 + RC.models.structuralDeformation.releaseDelay(p) + Math.abs(odd) * 0.08;
+    } else p.wait = Math.max(0, p.center.y - low) * 0.09 + Math.abs(odd) * 0.12;
     wall.moving.push(p);
   }
 
@@ -573,6 +641,7 @@ RC.models.fracturedWall = (function () {
   function collapse(body, down) {
     var wall = walls.get(body);
     if (!wall) return;
+    if (RC.models.structuralDeformation) RC.models.structuralDeformation.measurePieces(wall.pieces);
     wall.pieces.forEach(function (p) {
       if (p.detached || p.removed) return;
       var at = body.localToWorld(p.center.clone());

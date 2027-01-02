@@ -129,13 +129,15 @@ RC.models.trees = (function () {
         if (plainMesh) return plainMesh.clone();
       }
       var positions = [], normals = [], colors = [], indices = [], uvs = [];
-      function append(geo, tint) {
+      /* under: how much darker what faces down is, as inside a crown */
+      function append(geo, tint, under) {
         var p = geo.attributes.position, n = geo.attributes.normal;
         var offset = positions.length / 3;
         for (var j = 0; j < p.count; j++) {
           positions.push(p.getX(j), p.getY(j), p.getZ(j));
           normals.push(n.getX(j), n.getY(j), n.getZ(j));
-          colors.push(tint.r, tint.g, tint.b);
+          var lit = 1 - (under || 0) * (0.5 - 0.5 * n.getY(j));
+          colors.push(tint.r * lit, tint.g * lit, tint.b * lit);
           uvs.push(0.01, 0.98);
         }
         var count = geo.index ? geo.index.count : p.count;
@@ -201,7 +203,7 @@ RC.models.trees = (function () {
           var grow = 0.8 + hash(x + index * 2.9, z) * 0.45;
           blob.scale(c.rx * grow, c.ry * grow, c.rz * grow);
           blob.translate(c.x, c.y, c.z);
-          append(blob, shade.clone().lerp(light, hash(index + x, z + 12) * 0.6 + treeTint));
+          append(blob, shade.clone().lerp(light, hash(index + x, z + 12) * 0.6 + treeTint), 0.45);
         });
       } else if (conifer) {
         /* Close by, more boughs, closer together towards the top, at uneven
@@ -247,7 +249,7 @@ RC.models.trees = (function () {
           var core = new THREE.IcosahedronGeometry(1, 0);
           core.scale(c.rx * 0.6, c.ry * 0.6, c.rz * 0.6);
           core.translate(c.x, c.y, c.z);
-          append(core, dark);
+          append(core, dark, 0.35);
           var leaves = sparse && band === 2 ? 11 : 30;
           for (var l = 0; l < leaves; l++) {
             var r1 = hash(x + index * 5.3, z + l * 1.9), r2 = hash(z + l * 3.7, x + index);
@@ -307,5 +309,75 @@ RC.models.trees = (function () {
     return lod;
   }
 
-  return { tree: tree };
+  /* ---- a tree whose detail comes and goes (js/world/streaming.js) ---- */
+
+  var templates = [], shapes = [], skins = [], unseen = null;
+
+  /* one sparse tree of each kind: what all the far ones are drawn with */
+  function template(variant) {
+    if (!templates[variant]) {
+      var lod = tree(variant, 1, 1, true), far = lod.levels[2].object;
+      far.castShadow = far.receiveShadow = false;
+      templates[variant] = { geometry: far.geometry, material: far.material, turn: far.rotation.y,
+        scale: lod.scale.x, size: lod.userData.size };
+    }
+    return templates[variant];
+  }
+
+  /* trunk and crown, roughly, in the template's own measure: what shots meet */
+  function shape(variant) {
+    if (shapes[variant]) return shapes[variant];
+    var t = template(variant), h = t.size.height / t.scale, w = t.size.x / t.scale / 2;
+    var d = t.size.z / t.scale / 2;
+    var trunk = new THREE.CylinderGeometry(0.2, 0.3, h * 0.4, 6).translate(0, h * 0.2, 0);
+    var crown = new THREE.IcosahedronGeometry(1, 1).scale(w, h * 0.34, d).translate(0, h * 0.66, 0);
+    var position = [];
+    [trunk, crown].forEach(function (part) {
+      var flat = part.index ? part.toNonIndexed() : part;
+      Array.prototype.push.apply(position, flat.attributes.position.array);
+    });
+    var geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+    geometry.computeVertexNormals();
+    return (shapes[variant] = geometry);
+  }
+
+  /* The tree as it stays in the world: named and sized like any tree, solid
+     to shots through a shape all its kind share, and with nothing drawn. */
+  function node(variant, x, z) {
+    variant = Math.abs(Math.floor(Number(variant) || 0)) % names.length;
+    var t = template(variant), size = 0.92 + hash(x, z) * 0.16;
+    var lod = new THREE.LOD();
+    lod.name = names[variant];
+    lod.userData.variant = variant;
+    lod.userData.detail = { x: x, z: z, template: t };
+    lod.scale.setScalar(size);
+    var grow = size / t.scale;
+    lod.userData.size = { x: t.size.x * grow, z: t.size.z * grow, height: t.size.height * grow };
+    unseen = unseen || new THREE.MeshBasicMaterial({ visible: false });
+    var solid = new THREE.Mesh(shape(variant), unseen);
+    solid.name = 'tree-solid';
+    lod.add(solid);
+    return lod;
+  }
+
+  /* its three levels, to hang on the node; shots pass to the solid shape */
+  function detail(node) {
+    var at = node.userData.detail;
+    var levels = tree(node.userData.variant, at.x, at.z).levels;
+    levels.forEach(function (l, i) {
+      l.object.raycast = function () {};
+      /* their colours are in their shapes, so all trees share a material to a
+         level: letting one go then never has the shader made again */
+      skins[i] = skins[i] || l.object.material;
+      l.object.material = skins[i];
+    });
+    return levels;
+  }
+
+  function colour(variant) {
+    return new THREE.Color(palettes[variant][0]).lerp(new THREE.Color(palettes[variant][1]), 0.5);
+  }
+
+  return { tree: tree, node: node, detail: detail, template: template, colour: colour };
 })();

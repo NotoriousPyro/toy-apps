@@ -1,0 +1,24 @@
+/* Real Car — the workshop's comparison: cool blue is the car now, warm amber
+   the chosen part. */
+.wg-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.wg-table th, .wg-table td { text-align: right; white-space: nowrap; padding: 3px 0 3px 7px; }
+.wg-table tr { border-bottom: 1px solid #333a44; }
+.wg-table th { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; }
+/* the narrow panel of a phone held sideways: all four columns must fit */
+@media (max-height: 520px) {
+  .wg-table th { font-size: 10px; letter-spacing: 0; }
+  .wg-table th, .wg-table td { padding-left: 4px; }
+  .wg-table { font-size: 12px; }
+}
+.wg-table { font-variant-numeric: tabular-nums; }
+.wg-table td:first-child { text-align: left; padding-left: 0; color: #d5dae0; }
+.wg-table small { color: #8d96a3; }
+.wg-now { color: #6fc3ff; }
+.wg-next { color: #ffc54d; }
+.wg-up { color: #7fe093; font-weight: bold; }
+.wg-down { color: #ff8a7d; font-weight: bold; }
+.wg-same { color: #8d96a3; }
+.wg-note { margin: 6px 0; font-size: 13px; }
+.wg-title { margin: 8px 0 2px; font-size: 13px; color: #eef1f4; }
+.wg-chart { display: block; width: 100%; touch-action: none; cursor: crosshair; }
+.wg-read { font-size: 13px; color: #fff; font-variant-numeric: tabular-nums; }

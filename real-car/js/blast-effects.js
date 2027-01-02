@@ -115,7 +115,7 @@ RC.blast = (function () {
   /* One draw call for all puffs of a kind: squares that face the camera (or
      lie flat on the ground), each with a torn flame or a turning billow of
      smoke on it (flame-texture.js). */
-  function puffs(additive, order, shapeOf) {
+  function puffs(additive, order, shapeOf, allowance) {
     var quad = new THREE.PlaneGeometry(1, 1), geo = new THREE.InstancedBufferGeometry();
     geo.index = quad.index;
     geo.setAttribute('position', quad.attributes.position);
@@ -174,14 +174,28 @@ RC.blast = (function () {
         if (!live.length && !mesh.visible) return;
         var n = 0;
         live = live.filter(function (p) { return (p.t += dt) < p.life; });
-        live.forEach(function (p) {
-          if (p.t < 0) return;
+        var view = allowance && allowance();
+        function where(p) {
           var k = p.t / p.life, slow = (1 - Math.exp(-p.drag * p.t)) / p.drag;
-          at.setXYZ(n, p.x + p.vx * slow, p.y + p.vy * slow + (p.lift || 0) * p.t, p.z + p.vz * slow);
+          return [p.x + p.vx * slow, p.y + p.vy * slow + (p.lift || 0) * p.t, p.z + p.vz * slow,
+            p.size * (1 + (p.grow || 0) * Math.sqrt(k))];
+        }
+        var fits = view && view.newest(live, function (p) {
+          if (p.t < 0 || p.flat) return null;
+          var s = where(p);
+          s[3] /= 2;
+          return s;
+        });
+        live.forEach(function (p, i) {
+          if (p.t < 0) return;
+          var fit = fits ? fits[i] : 1;
+          if (!fit) return;
+          var k = p.t / p.life, s = where(p), x = s[0], y = s[1], z = s[2], size = s[3];
+          at.setXYZ(n, x, y, z);
           var c = p.colour, to = p.to || c, mix = Math.min(1, k * 2);
           look.setXYZW(n, c[0] + (to[0] - c[0]) * mix, c[1] + (to[1] - c[1]) * mix, c[2] + (to[2] - c[2]) * mix,
-            p.alpha * Math.min(1, p.t / (p.rise || 0.04)) * (1 - k * k));
-          shape.setXYZW(n, p.size * (1 + (p.grow || 0) * Math.sqrt(k)), p.seed, p.flat ? 1 : 0,
+            fit * p.alpha * Math.min(1, p.t / (p.rise || 0.04)) * (1 - k * k));
+          shape.setXYZW(n, size, p.seed, p.flat ? 1 : 0,
             p.floor === undefined ? -1000 : p.floor);
           age.setX(n, p.flat ? 0 : k);
           n++;
@@ -303,7 +317,10 @@ RC.blast = (function () {
   function smoke() {
     var b = build();
     if (!b.smoke) {
-      b.smoke = puffs(false, 3, function (i) { return RC.flameTexture.smoke(i); });
+      b.smoke = puffs(false, 3, function (i) { return RC.flameTexture.smoke(i); }, function () {
+        var q = RC.effectsQuality;
+        return q && q.smoke(0.15, RC.camera && RC.camera.camera);
+      });
       RC.core.scene.add(b.smoke.mesh);
     }
     return b.smoke;
@@ -545,11 +562,14 @@ RC.blast = (function () {
       RC.lanCombat.blasted(at, kind.radius, inner, outer, e.remote, kind.cars);
     }
     if (!e.remote && RC.buildingDamage && RC.buildingDamage.blast) {
-      RC.buildingDamage.blast(at, kind.radius, kind.joules, function (body, near) {
+      function sees(body, near) {
         if (body === e.spared) return false;
         var d = apart(near, at);
         return d >= inner && d < outer && clear(at, near, body);
-      });
+      }
+      /* a LAN guest's blow is dealt by the host, who must spare it too */
+      sees.spared = e.spared;
+      RC.buildingDamage.blast(at, kind.radius, kind.joules, sees);
     }
     /* after the walls: it reaches in where they gave way */
     if (!e.remote && RC.furnitureImpact && outer >= kind.radius) RC.furnitureImpact.blast(at, kind.radius, kind.joules);
